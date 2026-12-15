@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:'DMS guardrails block local tool calls. Ask the project owner to handle this action.'}}))\"",
+            "timeout": 5,
+            "statusMessage": "Checking DMS project guardrails"
+          }
+        ]
+      }
+    ]
+  }
+}

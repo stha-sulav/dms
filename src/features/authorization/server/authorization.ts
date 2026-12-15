@@ -1,0 +1,65 @@
+import "server-only";
+
+import { getSession } from "@/features/auth/server/session";
+import {
+  type DashboardPath,
+  getDashboardPath,
+  hasPermission,
+  type Permission,
+} from "../role-policy";
+
+const failureStatus = {
+  unauthenticated: 401,
+  renewable: 401,
+  forbidden: 403,
+  unavailable: 503,
+} as const;
+
+type AuthorizationFailure = keyof typeof failureStatus;
+
+export class AuthorizationError extends Error {
+  readonly status: (typeof failureStatus)[AuthorizationFailure];
+
+  constructor(readonly code: AuthorizationFailure) {
+    super("Access could not be granted.");
+    this.name = "AuthorizationError";
+    this.status = failureStatus[code];
+  }
+}
+
+export async function getPermissionAccess(permission: Permission) {
+  const session = await getSession();
+  switch (session.status) {
+    case "authenticated": {
+      const dashboardPath = getDashboardPath(session.user.role);
+      if (dashboardPath && hasPermission(session.user.role, permission))
+        return {
+          status: "allowed",
+          user: session.user,
+          identity: session.identity,
+          dashboardPath,
+        } as const;
+      return { status: "forbidden", dashboardPath } as const;
+    }
+    case "signed-out":
+      return { status: "unauthenticated" } as const;
+    case "renewable":
+      return { status: "renewable" } as const;
+    case "unavailable":
+    case "database-unavailable":
+    case "database-error":
+      return { status: "unavailable" } as const;
+    default:
+      return { status: "forbidden", dashboardPath: undefined } as const;
+  }
+}
+
+export type ProtectedAccessFailure =
+  | { status: "renewable" | "unavailable" }
+  | { status: "forbidden"; dashboardPath?: DashboardPath };
+
+export async function requirePermission(permission: Permission) {
+  const access = await getPermissionAccess(permission);
+  if (access.status !== "allowed") throw new AuthorizationError(access.status);
+  return access.user;
+}

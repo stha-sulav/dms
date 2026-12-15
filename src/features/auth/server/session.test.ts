@@ -1,0 +1,1422 @@
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+import {
+  ChallengeNameType,
+  InitiateAuthCommand,
+  InternalErrorException,
+  InvalidParameterException,
+  NotAuthorizedException,
+  PasswordResetRequiredException,
+  RevokeTokenCommand,
+  TooManyRequestsException,
+  UserNotConfirmedException,
+  UserNotFoundException,
+} from "@aws-sdk/client-cognito-identity-provider";
+import { FetchError } from "aws-jwt-verify/error";
+import { QueryBuilder } from "drizzle-orm/pg-core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import LoginPage from "@/app/(auth)/login/page";
+import AdminDashboardPage from "@/app/(dashboard)/admin/dashboard/page";
+import DoctorDashboardPage from "@/app/(dashboard)/doctor/dashboard/page";
+import NutritionistDashboardPage from "@/app/(dashboard)/nutritionist/dashboard/page";
+import PatientDashboardPage from "@/app/(dashboard)/patient/dashboard/page";
+import { glucoseReadings } from "@/db/schema/glucose-readings";
+import { AccountDetails } from "@/features/auth/components/account-details";
+import { loginSchema } from "@/features/auth/schemas/login-schema";
+import type {
+  ApplicationRole,
+  DashboardPath,
+  ProviderRecordPermission,
+} from "@/features/authorization/role-policy";
+import {
+  AuthorizationError,
+  requirePermission,
+} from "@/features/authorization/server/authorization";
+import {
+  patientOwnershipScope,
+  requireActiveCareAssignment,
+  requirePatientOwnership,
+} from "@/features/authorization/server/patient-record-access";
+import { createCognitoTokenVerifier } from "@/server/auth/cognito-tokens";
+import { authenticateWithPassword } from "./cognito-authentication";
+import { getSession, refreshSession } from "./session";
+import {
+  renewSessionAction,
+  submitLogin,
+  submitLogout,
+} from "./session-actions";
+import { cookieName, epochSeconds, REFRESH_LIFETIME } from "./session-cookies";
+import {
+  applicationUser,
+  config,
+  cookieJar,
+  createPublicPatient,
+  findUserByCognitoSub,
+  getCognitoConnection,
+  initiate,
+  issuer,
+  jwksFetch,
+  lockUserByCognitoSub,
+  requestHeaders,
+  revoke,
+  setCookie,
+  signJwt,
+} from "./session-test-setup.mjs";
+
+const email = "patient@example.test";
+const password = "  a  ";
+const sub = "d7757457-2039-45d6-9094-0148b0320340";
+const refreshToken = "synthetic-private-refresh";
+const identity = { sub, email, emailVerified: true, name: "Synthetic Patient" };
+const authenticatedSession = {
+  status: "authenticated",
+  identity,
+  user: applicationUser,
+};
+const signInFailure =
+  "Sign-in failed. Check your email and password, and make sure your email is verified.";
+const errorMetadata = {
+  $metadata: {},
+  message: "synthetic-private-provider-detail",
+};
+
+const dashboardRoutes = [
+  ["PATIENT", "/patient/dashboard", "Patient", PatientDashboardPage],
+  ["DOCTOR", "/doctor/dashboard", "Doctor", DoctorDashboardPage],
+  [
+    "NUTRITIONIST",
+    "/nutritionist/dashboard",
+    "Nutritionist",
+    NutritionistDashboardPage,
+  ],
+  ["ADMIN", "/admin/dashboard", "Administrator", AdminDashboardPage],
+] as const satisfies ReadonlyArray<
+  readonly [ApplicationRole, DashboardPath, string, typeof PatientDashboardPage]
+>;
+
+const patientProfileId = "f0c64858-0a7b-4fd5-962f-19c23437b014";
+const otherProfileId = "83ad194e-9b00-4f5b-94cb-2cf1c5f340fd";
+const otherProviderId = "06314c69-ba78-4eac-a614-d46a679d0fa6";
+let queryUsers: typeof import("./session-test-setup.mjs").queryUsers;
+
+function useDatabaseRole(role: ApplicationRole) {
+  const user = { ...applicationUser, role };
+  const lookup = async (subject: string) =>
+    subject === user.cognitoSub ? user : undefined;
+  lockUserByCognitoSub.mock.mockImplementation(lookup);
+  findUserByCognitoSub.mock.mockImplementation(lookup);
+}
+
+function accessFailure(code: AuthorizationError["code"], status: number) {
+  return (error: unknown) =>
+    error instanceof AuthorizationError &&
+    error.code === code &&
+    error.status === status &&
+    error.message === "Access could not be granted.";
+}
+
+function form(fields = { email: "  Patient@Example.TEST  ", password }) {
+  const values = new FormData();
+  for (const [key, value] of Object.entries(fields)) values.set(key, value);
+  return values;
+}
+
+function redirectTo(path: string) {
+  return (error: unknown) =>
+    error instanceof Error &&
+    "digest" in error &&
+    typeof error.digest === "string" &&
+    error.digest.startsWith(`NEXT_REDIRECT;replace;${path};`);
+}
+
+function access(claims: Record<string, unknown> = {}, wrongKey = false) {
+  return signJwt(
+    {
+      iss: issuer,
+      exp: epochSeconds() + 300,
+      sub,
+      client_id: config.clientId,
+      token_use: "access",
+      ...claims,
+    },
+    wrongKey,
+  );
+}
+
+function id(claims: Record<string, unknown> = {}) {
+  return signJwt({
+    iss: issuer,
+    exp: epochSeconds() + 600,
+    sub,
+    aud: config.clientId,
+    token_use: "id",
+    email,
+    email_verified: true,
+    name: identity.name,
+    "cognito:groups": ["ADMIN"],
+    ...claims,
+  });
+}
+
+function authResult(
+  AuthenticationResult = {
+    AccessToken: access(),
+    IdToken: id(),
+    RefreshToken: refreshToken,
+  },
+) {
+  return { AuthenticationResult };
+}
+
+async function signIn(
+  response = authResult(),
+  path: DashboardPath = "/patient/dashboard",
+) {
+  initiate.mock.mockImplementationOnce(async () => response);
+  await assert.rejects(
+    submitLogin({ status: "idle" }, form()),
+    redirectTo(path),
+  );
+}
+
+function getCookie(name: Parameters<typeof cookieName>[0]) {
+  const cookie = cookieJar.get(cookieName(name));
+  assert.ok(cookie);
+  return cookie;
+}
+
+function expireShortCookies() {
+  cookieJar.delete(cookieName("access"));
+  cookieJar.delete(cookieName("id"));
+}
+
+beforeEach(async () => {
+  ({ queryUsers } = await import("./session-test-setup.mjs"));
+  cookieJar.clear();
+  requestHeaders.set("origin", "https://example.test");
+  process.env.AUTH_SESSION_SECRET = "ab".repeat(32);
+  process.env.AWS_REGION = "us-east-1";
+  process.env.COGNITO_USER_POOL_ID = config.userPoolId;
+  process.env.COGNITO_CLIENT_ID = config.clientId;
+  process.env.COGNITO_CLIENT_SECRET = config.clientSecret;
+  Object.assign(process.env, { NODE_ENV: "test" });
+  for (const fn of [
+    initiate,
+    revoke,
+    setCookie,
+    jwksFetch,
+    getCognitoConnection,
+    createPublicPatient,
+    findUserByCognitoSub,
+    lockUserByCognitoSub,
+    queryUsers,
+  ]) {
+    fn.mock.restore();
+    fn.mock.resetCalls();
+  }
+});
+
+test("login normalizes email and preserves the exact password without complexity rules", () => {
+  assert.deepEqual(
+    loginSchema.parse({ email: "  Patient@Example.TEST  ", password }),
+    { email, password },
+  );
+  assert.equal(loginSchema.parse({ email, password: " " }).password, " ");
+});
+
+test("login returns inline errors for invalid email and missing password", async () => {
+  const state = await submitLogin(
+    { status: "idle" },
+    form({ email: "invalid", password: "" }),
+  );
+  assert.equal(state.status, "error");
+  assert.ok(state.fieldErrors?.email?.length);
+  assert.ok(state.fieldErrors?.password?.length);
+  assert.equal(initiate.mock.callCount(), 0);
+});
+
+test("login rejects role injection, duplicate fields, and files without sending them to Cognito", async () => {
+  const withRole = form();
+  withRole.append("role", "ADMIN");
+  const duplicate = form();
+  duplicate.append("email", email);
+  const file = form();
+  file.set("password", new File(["fixture"], "fixture.txt"));
+  for (const data of [withRole, duplicate, file]) {
+    const state = await submitLogin({ status: "idle" }, data);
+    assert.equal(state.status, "error");
+    assert.doesNotMatch(JSON.stringify(state), /ADMIN|fixture\.txt/);
+  }
+  assert.equal(initiate.mock.callCount(), 0);
+});
+
+test("login handles Next metadata and establishes a session using the correct password auth payload", async () => {
+  const data = form();
+  data.append("$ACTION_REF_1", "framework-metadata");
+  initiate.mock.mockImplementationOnce(async () => authResult());
+  await assert.rejects(
+    submitLogin({ status: "idle" }, data),
+    redirectTo("/patient/dashboard"),
+  );
+  const [[command]] = initiate.mock.calls.map(({ arguments: args }) => args);
+  assert.ok(command instanceof InitiateAuthCommand);
+  assert.deepEqual(command.input, {
+    ClientId: config.clientId,
+    AuthFlow: "USER_PASSWORD_AUTH",
+    AuthParameters: {
+      USERNAME: email,
+      PASSWORD: password,
+      SECRET_HASH: "FKkVOYCZuvMklqCOa74z6+dX7k+esC0oyd7uvnv7PVU=",
+    },
+  });
+  assert.deepEqual(await getSession(), authenticatedSession);
+});
+
+for (const [label, Exception, status] of [
+  ["wrong password", NotAuthorizedException, "invalid-credentials"],
+  ["unknown account", UserNotFoundException, "invalid-credentials"],
+  ["unconfirmed account", UserNotConfirmedException, "verify-email"],
+  [
+    "required password reset",
+    PasswordResetRequiredException,
+    "password-reset-required",
+  ],
+  ["invalid parameters", InvalidParameterException, "invalid-parameters"],
+  ["throttling", TooManyRequestsException, "rate-limited"],
+  ["internal error", InternalErrorException, "unavailable"],
+] as const) {
+  test(`login safely handles ${label}`, async () => {
+    const fail = async () => {
+      throw new Exception(errorMetadata);
+    };
+    initiate.mock.mockImplementation(fail);
+    assert.deepEqual(await authenticateWithPassword({ email, password }), {
+      status,
+    });
+    const state = await submitLogin({ status: "idle" }, form());
+    assert.equal(state.status, "error");
+    if (
+      [
+        "invalid-credentials",
+        "verify-email",
+        "password-reset-required",
+        "invalid-parameters",
+      ].includes(status)
+    )
+      assert.equal(state.message, signInFailure);
+    assert.doesNotMatch(JSON.stringify(state), /synthetic-private/);
+    assert.equal(cookieJar.size, 0);
+  });
+}
+
+test("login hides unexpected runtime errors", async () => {
+  initiate.mock.mockImplementationOnce(async () => {
+    throw new Error(errorMetadata.message);
+  });
+  const state = await submitLogin({ status: "idle" }, form());
+  assert.equal(state.status, "error");
+  assert.doesNotMatch(JSON.stringify(state), /synthetic-private/);
+  assert.equal(cookieJar.size, 0);
+});
+
+for (const ChallengeName of [
+  ChallengeNameType.NEW_PASSWORD_REQUIRED,
+  ChallengeNameType.SMS_MFA,
+  ChallengeNameType.SOFTWARE_TOKEN_MFA,
+]) {
+  test(`login rejects the ${ChallengeName} challenge even when tokens are present`, async () => {
+    initiate.mock.mockImplementationOnce(async () => ({
+      ...authResult(),
+      ChallengeName,
+      Session: "synthetic-private-challenge",
+    }));
+    const state = await submitLogin({ status: "idle" }, form());
+    assert.equal(state.status, "error");
+    assert.match(state.message, /additional step/);
+    assert.doesNotMatch(JSON.stringify(state), /synthetic-private/);
+    assert.equal(cookieJar.size, 0);
+  });
+}
+
+test("login fails safely on missing configuration, missing signing key, and incomplete results", async () => {
+  getCognitoConnection.mock.mockImplementationOnce(() => null);
+  assert.deepEqual(await authenticateWithPassword({ email, password }), {
+    status: "unavailable",
+  });
+  delete process.env.AUTH_SESSION_SECRET;
+  assert.equal((await submitLogin({ status: "idle" }, form())).status, "error");
+  assert.equal(initiate.mock.callCount(), 0);
+  process.env.AUTH_SESSION_SECRET = "ab".repeat(32);
+  for (const result of [
+    {},
+    { AuthenticationResult: { AccessToken: access(), IdToken: id() } },
+  ]) {
+    initiate.mock.mockImplementationOnce(async () => result);
+    assert.deepEqual(await authenticateWithPassword({ email, password }), {
+      status: "invalid-response",
+    });
+  }
+  assert.equal(cookieJar.size, 0);
+});
+
+test("login, renewal and logout reject missing or opaque origins without mutating cookies", async () => {
+  await signIn();
+  setCookie.mock.resetCalls();
+  for (const origin of ["", "null"]) {
+    requestHeaders.set("origin", origin);
+    assert.equal(
+      (await submitLogin({ status: "idle" }, form())).status,
+      "error",
+    );
+    assert.equal(await renewSessionAction(), "unavailable");
+    await assert.rejects(submitLogout(), redirectTo("/login"));
+  }
+  assert.equal(initiate.mock.callCount(), 1);
+  assert.equal(revoke.mock.callCount(), 0);
+  assert.equal(setCookie.mock.callCount(), 0);
+});
+
+test("the login page renders links, autocomplete fields and an accessible password toggle", () => {
+  const markup = renderToStaticMarkup(createElement(LoginPage));
+  for (const expected of [
+    /Welcome back/,
+    /href="\/register"/,
+    /href="\/verify-email"/,
+    /autoComplete="username"/i,
+    /autoComplete="current-password"/i,
+    /aria-label="Show password"/,
+  ])
+    assert.match(markup, expected);
+});
+
+test("real JWT verification accepts both signed token types and caches JWKS", async () => {
+  const verify = createCognitoTokenVerifier(config);
+  const now = epochSeconds();
+  const accessToken = access({ exp: now + 300 });
+  const idToken = id({ exp: now + 600 });
+  for (let attempt = 0; attempt < 2; attempt++)
+    assert.deepEqual(await verify(accessToken, idToken), {
+      status: "verified",
+      identity,
+      accessExpiresAt: now + 300,
+      idExpiresAt: now + 600,
+    });
+  assert.equal(jwksFetch.mock.callCount(), 1);
+});
+
+for (const [label, accessToken, idToken, status] of [
+  ["invalid signature", () => access({}, true), id, "invalid"],
+  [
+    "wrong issuer",
+    () => access({ iss: issuer.replace("SyntheticPool", "OtherPool") }),
+    id,
+    "invalid",
+  ],
+  ["wrong access client", () => access({ client_id: "other" }), id, "invalid"],
+  ["wrong ID client", access, () => id({ aud: "other" }), "invalid"],
+  ["wrong token type", id, id, "invalid"],
+  [
+    "expired access token",
+    () => access({ exp: epochSeconds() - 1 }),
+    id,
+    "expired",
+  ],
+  [
+    "expired ID token",
+    access,
+    () => id({ exp: epochSeconds() - 1 }),
+    "expired",
+  ],
+  ["missing expiry", () => access({ exp: undefined }), id, "invalid"],
+  ["missing subject", () => access({ sub: undefined }), id, "invalid"],
+  [
+    "mismatched subjects",
+    access,
+    () => id({ sub: "different-sub" }),
+    "invalid",
+  ],
+  ["missing email", access, () => id({ email: undefined }), "unverified-email"],
+  [
+    "missing email verification",
+    access,
+    () => id({ email_verified: undefined }),
+    "unverified-email",
+  ],
+  [
+    "unverified email",
+    access,
+    () => id({ email_verified: false }),
+    "unverified-email",
+  ],
+  ["malformed token", () => "not-a-jwt", id, "invalid"],
+] as const) {
+  test(`real JWT verification rejects ${label}`, async () => {
+    assert.deepEqual(
+      await createCognitoTokenVerifier(config)(accessToken(), idToken()),
+      { status },
+    );
+  });
+}
+
+test("JWT verification treats temporary JWKS fetch failure as unavailable", async () => {
+  jwksFetch.mock.mockImplementationOnce(async (uri) => {
+    throw new FetchError(uri, "synthetic outage");
+  });
+  assert.deepEqual(await createCognitoTokenVerifier(config)(access(), id()), {
+    status: "unavailable",
+  });
+});
+
+test("invalid or unverified JWTs cannot reach synchronization or establish a session", async () => {
+  for (const response of [
+    {
+      AccessToken: access({}, true),
+      IdToken: id(),
+      RefreshToken: refreshToken,
+    },
+    {
+      AccessToken: access(),
+      IdToken: id({ email_verified: false }),
+      RefreshToken: refreshToken,
+    },
+    {
+      AccessToken: access(),
+      IdToken: id({ sub: "395b8f88-2837-4199-abcb-320e8e150a3a" }),
+      RefreshToken: refreshToken,
+    },
+  ]) {
+    initiate.mock.mockImplementationOnce(async () => authResult(response));
+    assert.equal(
+      (await submitLogin({ status: "idle" }, form())).status,
+      "error",
+    );
+    assert.equal(cookieJar.size, 0);
+    assert.equal(lockUserByCognitoSub.mock.callCount(), 0);
+  }
+});
+
+test("production cookies use host-only, HTTP-only, Secure and Lax attributes with bounded expiries", async () => {
+  Object.assign(process.env, { NODE_ENV: "production" });
+  const now = epochSeconds();
+  await signIn(
+    authResult({
+      AccessToken: access({ exp: now + 300 }),
+      IdToken: id({ exp: now + 7200 }),
+      RefreshToken: refreshToken,
+    }),
+  );
+  assert.equal(cookieJar.size, 4);
+  for (const { name, options } of cookieJar.values()) {
+    assert.match(name, /^__Host-dms-/);
+    assert.equal(options.httpOnly, true);
+    assert.equal(options.secure, true);
+    assert.equal(options.sameSite, "lax");
+    assert.equal(options.path, "/");
+    assert.equal(options.domain, undefined);
+  }
+  assert.equal(
+    getCookie("access").options.expires?.getTime(),
+    (now + 300) * 1000,
+  );
+  const idExpiry = getCookie("id").options.expires?.getTime() ?? 0;
+  assert.ok(
+    idExpiry >= (now + 3600) * 1000 &&
+      idExpiry <= (epochSeconds() + 3600) * 1000,
+  );
+  const refreshExpiry = getCookie("refresh").options.expires?.getTime() ?? 0;
+  assert.equal(getCookie("session").options.expires?.getTime(), refreshExpiry);
+  assert.ok(
+    refreshExpiry >= (now + REFRESH_LIFETIME) * 1000 &&
+      refreshExpiry <= (epochSeconds() + REFRESH_LIFETIME) * 1000,
+  );
+});
+
+test("development cookies omit Secure and oversized cookies fail before writing", async () => {
+  for (const result of [
+    {
+      AccessToken: access({ extra: "x".repeat(4000) }),
+      IdToken: id(),
+      RefreshToken: refreshToken,
+    },
+    {
+      AccessToken: access({ extra: "x".repeat(2200) }),
+      IdToken: id({ extra: "x".repeat(2200) }),
+      RefreshToken: refreshToken,
+    },
+  ]) {
+    initiate.mock.mockImplementationOnce(async () => authResult(result));
+    assert.equal(
+      (await submitLogin({ status: "idle" }, form())).status,
+      "error",
+    );
+    assert.equal(setCookie.mock.callCount(), 0);
+  }
+  await signIn();
+  assert.equal(getCookie("access").options.secure, false);
+});
+
+test("the account read is anonymous without cookies and redirects to login", async () => {
+  assert.deepEqual(await getSession(), { status: "signed-out" });
+  await assert.rejects(AccountDetails(), redirectTo("/login"));
+});
+
+test("the account shows verified email and database profile, role and status without session identifiers", async () => {
+  await signIn();
+  const markup = renderToStaticMarkup(await AccountDetails());
+  for (const expected of [
+    "Signed in",
+    applicationUser.fullName,
+    email,
+    "Verified",
+    "PATIENT",
+    "ACTIVE",
+    "Sign out",
+  ])
+    assert.ok(markup.includes(expected), expected);
+  for (const secret of [
+    sub,
+    applicationUser.id,
+    "ADMIN",
+    refreshToken,
+    getCookie("access").value,
+    getCookie("id").value,
+    getCookie("session").value,
+  ])
+    assert.equal(markup.includes(secret), false);
+  assert.equal(setCookie.mock.callCount(), 4);
+});
+
+test("first login synchronizes the verified identity before writing cookies", async () => {
+  lockUserByCognitoSub.mock.mockImplementationOnce(async () => undefined);
+  createPublicPatient.mock.mockImplementationOnce(async (claims) => {
+    assert.deepEqual(claims, {
+      cognitoSub: sub,
+      email,
+      fullName: identity.name,
+    });
+    assert.equal(setCookie.mock.callCount(), 0);
+    return { ...applicationUser, ...claims };
+  });
+  await signIn();
+  assert.equal(createPublicPatient.mock.callCount(), 1);
+  assert.equal(setCookie.mock.callCount(), 4);
+});
+
+test("a database failure during login revokes only the unused token and keeps existing cookies", async () => {
+  await signIn();
+  const previousCookies = [...cookieJar];
+  setCookie.mock.resetCalls();
+  lockUserByCognitoSub.mock.mockImplementationOnce(async () => {
+    throw new Error("synthetic-private-db-detail");
+  });
+  const unusedRefreshToken = "synthetic-unused-refresh";
+  initiate.mock.mockImplementationOnce(async () =>
+    authResult({
+      AccessToken: access(),
+      IdToken: id(),
+      RefreshToken: unusedRefreshToken,
+    }),
+  );
+  const result = await submitLogin({ status: "idle" }, form());
+  assert.deepEqual(result, {
+    status: "error",
+    message: "Sign-in is temporarily unavailable. Try again later.",
+  });
+  assert.equal(setCookie.mock.callCount(), 0);
+  assert.deepEqual([...cookieJar], previousCookies);
+  const command = revoke.mock.calls[0]?.arguments[0];
+  assert.ok(command instanceof RevokeTokenCommand);
+  assert.equal(command.input.Token, unusedRefreshToken);
+  assert.equal(revoke.mock.callCount(), 1);
+});
+
+test("a suspended user cannot establish new cookies", async () => {
+  lockUserByCognitoSub.mock.mockImplementationOnce(async () => ({
+    ...applicationUser,
+    status: "SUSPENDED",
+  }));
+  initiate.mock.mockImplementationOnce(async () => authResult());
+  assert.deepEqual(await submitLogin({ status: "idle" }, form()), {
+    status: "error",
+    message:
+      "We could not sign you in to the application. Contact your account administrator for help.",
+  });
+  assert.equal(setCookie.mock.callCount(), 0);
+});
+
+test("protected access and renewal check for suspension even when both JWTs are valid", async () => {
+  await signIn();
+  assert.deepEqual(await getSession(), authenticatedSession);
+  findUserByCognitoSub.mock.mockImplementation(async () => ({
+    ...applicationUser,
+    status: "SUSPENDED",
+  }));
+  assert.deepEqual(await getSession(), { status: "suspended" });
+  const markup = renderToStaticMarkup(await AccountDetails());
+  assert.match(markup, /Your account cannot access the application/);
+  assert.doesNotMatch(
+    markup,
+    /patient@example\.test|Established Patient Name|PATIENT/,
+  );
+  assert.equal(await renewSessionAction(), "denied");
+  assert.equal(initiate.mock.callCount(), 1);
+  assert.equal(setCookie.mock.callCount(), 4);
+});
+
+for (const status of [
+  "suspended",
+  "inactive",
+  "missing-user",
+  "database-unavailable",
+] as const) {
+  test(`renewal after JWT expiry handles ${status} without writing cookies or recreating the account`, async () => {
+    await signIn();
+    expireShortCookies();
+    const previousCookies = [...cookieJar];
+    setCookie.mock.resetCalls();
+    findUserByCognitoSub.mock.mockImplementationOnce(async () => {
+      switch (status) {
+        case "suspended":
+          return { ...applicationUser, status: "SUSPENDED" };
+        case "inactive":
+          return { ...applicationUser, status: "INACTIVE" };
+        case "database-unavailable":
+          throw Object.assign(new Error("synthetic-private-db-detail"), {
+            code: "ECONNREFUSED",
+          });
+      }
+    });
+    initiate.mock.mockImplementationOnce(async () => authResult());
+    assert.equal(await refreshSession(), status);
+    assert.equal(setCookie.mock.callCount(), 0);
+    assert.deepEqual([...cookieJar], previousCookies);
+    assert.equal(lockUserByCognitoSub.mock.callCount(), 1);
+    assert.equal(createPublicPatient.mock.callCount(), 0);
+    if (status === "database-unavailable") {
+      initiate.mock.mockImplementationOnce(async () => authResult());
+      assert.equal(await renewSessionAction(), "authenticated");
+    }
+  });
+}
+
+test("protected access gives a safe response during a database outage and preserves cookies", async () => {
+  await signIn();
+  findUserByCognitoSub.mock.mockImplementation(async () => {
+    throw Object.assign(new Error("synthetic-private-db-detail"), {
+      code: "57P01",
+    });
+  });
+  assert.deepEqual(await getSession(), { status: "database-unavailable" });
+  const markup = renderToStaticMarkup(await AccountDetails());
+  assert.match(markup, /Your session could not be checked/);
+  assert.doesNotMatch(
+    markup,
+    /synthetic-private-db-detail|patient@example\.test|Established Patient Name/,
+  );
+  assert.equal(setCookie.mock.callCount(), 4);
+});
+
+for (const name of ["access", "id", "refresh", "session"] as const) {
+  test(`a tampered ${name} cookie is rejected without attempting refresh`, async () => {
+    await signIn();
+    getCookie(name).value += "x";
+    assert.deepEqual(await getSession(), { status: "signed-out" });
+    await assert.rejects(renewSessionAction(), redirectTo("/login"));
+    assert.equal(initiate.mock.callCount(), 1);
+    assert.equal(cookieJar.size, 0);
+  });
+}
+
+test("a missing signed subject prevents refresh even when the refresh token is present", async () => {
+  await signIn();
+  expireShortCookies();
+  cookieJar.delete(cookieName("session"));
+  assert.deepEqual(await getSession(), { status: "signed-out" });
+  await assert.rejects(renewSessionAction(), redirectTo("/login"));
+  assert.equal(initiate.mock.callCount(), 1);
+});
+
+test("an expired absolute refresh deadline prevents renewal and clears cookies on POST", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  await signIn();
+  t.mock.timers.setTime(getCookie("refresh").options.expires?.getTime() ?? 0);
+  assert.deepEqual(await getSession(), { status: "signed-out" });
+  await assert.rejects(renewSessionAction(), redirectTo("/login"));
+  assert.equal(initiate.mock.callCount(), 1);
+  assert.equal(cookieJar.size, 0);
+});
+
+test("refresh from missing short-lived cookies hashes the verified sub, preserves refresh token and deadline, and does not loop", async () => {
+  await signIn();
+  const originalExpiry = getCookie("refresh").options.expires?.getTime();
+  expireShortCookies();
+  assert.deepEqual(await getSession(), { status: "renewable" });
+  assert.match(
+    renderToStaticMarkup(await AccountDetails()),
+    /Restoring your session/,
+  );
+  assert.equal(initiate.mock.callCount(), 1);
+  const accessToken = access({ jti: "renewed-access" });
+  initiate.mock.mockImplementationOnce(async () => ({
+    AuthenticationResult: { AccessToken: accessToken, IdToken: id() },
+  }));
+  assert.equal(await renewSessionAction(), "authenticated");
+  const command = initiate.mock.calls[1]?.arguments[0];
+  assert.ok(command instanceof InitiateAuthCommand);
+  assert.deepEqual(command.input, {
+    ClientId: config.clientId,
+    AuthFlow: "REFRESH_TOKEN_AUTH",
+    AuthParameters: {
+      REFRESH_TOKEN: refreshToken,
+      SECRET_HASH: "NjPmCewW00nX61Ya2Jui4hz20jENz70Y7tdtYp/80Ko=",
+    },
+  });
+  assert.equal(getCookie("access").value, accessToken);
+  assert.equal(getCookie("refresh").value, refreshToken);
+  assert.equal(getCookie("refresh").options.expires?.getTime(), originalExpiry);
+  assert.equal(getCookie("session").options.expires?.getTime(), originalExpiry);
+  assert.deepEqual(await getSession(), authenticatedSession);
+  assert.equal(await renewSessionAction(), "authenticated");
+  assert.equal(initiate.mock.callCount(), 2);
+});
+
+for (const token of ["access", "id"] as const) {
+  test(`a genuine expired ${token} JWT is renewable while the other JWT is still valid`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"] });
+    const now = epochSeconds();
+    await signIn(
+      authResult({
+        AccessToken: access({ exp: now + (token === "access" ? 30 : 600) }),
+        IdToken: id({ exp: now + (token === "id" ? 30 : 600) }),
+        RefreshToken: refreshToken,
+      }),
+    );
+    t.mock.timers.setTime((now + 31) * 1000);
+    assert.deepEqual(await getSession(), { status: "renewable" });
+    initiate.mock.mockImplementationOnce(async () => authResult());
+    assert.equal(await renewSessionAction(), "authenticated");
+    assert.equal(initiate.mock.callCount(), 2);
+  });
+}
+
+for (const label of ["invalid", "revoked"]) {
+  test(`a refresh token marked ${label} ends the local session without repeated Cognito calls`, async () => {
+    await signIn();
+    expireShortCookies();
+    initiate.mock.mockImplementationOnce(async () => {
+      throw new NotAuthorizedException({ ...errorMetadata, message: label });
+    });
+    await assert.rejects(renewSessionAction(), redirectTo("/login"));
+    await assert.rejects(renewSessionAction(), redirectTo("/login"));
+    assert.equal(initiate.mock.callCount(), 2);
+    assert.equal(cookieJar.size, 0);
+  });
+}
+
+test("a temporary refresh failure preserves the existing cookies for an explicit retry", async () => {
+  await signIn();
+  expireShortCookies();
+  const metadata = getCookie("session").value;
+  setCookie.mock.resetCalls();
+  initiate.mock.mockImplementationOnce(async () => {
+    throw new InternalErrorException(errorMetadata);
+  });
+  assert.equal(await renewSessionAction(), "unavailable");
+  assert.equal(setCookie.mock.callCount(), 0);
+  assert.equal(getCookie("session").value, metadata);
+  initiate.mock.mockImplementationOnce(async () => authResult());
+  assert.equal(await renewSessionAction(), "authenticated");
+});
+
+test("renewal does not reissue an unchanged refresh cookie after concurrent logout", async () => {
+  await signIn();
+  expireShortCookies();
+  initiate.mock.mockImplementationOnce(async () => {
+    await assert.rejects(submitLogout(), redirectTo("/login"));
+    return authResult();
+  });
+  assert.equal(await renewSessionAction(), "authenticated");
+  assert.equal(cookieJar.has(cookieName("refresh")), false);
+  assert.deepEqual(await getSession(), { status: "signed-out" });
+});
+
+test("renewal binds a replacement refresh token to the original absolute deadline", async () => {
+  await signIn();
+  expireShortCookies();
+  const expiry = getCookie("refresh").options.expires.getTime();
+  const replacement = "synthetic-replacement-refresh";
+  initiate.mock.mockImplementationOnce(async () =>
+    authResult({
+      AccessToken: access(),
+      IdToken: id(),
+      RefreshToken: replacement,
+    }),
+  );
+  assert.equal(await renewSessionAction(), "authenticated");
+  assert.equal(getCookie("refresh").value, replacement);
+  assert.equal(getCookie("refresh").options.expires.getTime(), expiry);
+  assert.deepEqual(await getSession(), authenticatedSession);
+});
+
+test("renewal rejects a changed subject and incomplete provider results", async () => {
+  for (const result of [
+    {
+      AccessToken: access({ sub: "other-user" }),
+      IdToken: id({ sub: "other-user" }),
+    },
+    { AccessToken: access() },
+    { AccessToken: access(), IdToken: id(), RefreshToken: 123 },
+  ]) {
+    await signIn();
+    expireShortCookies();
+    initiate.mock.mockImplementationOnce(async () => ({
+      AuthenticationResult: result,
+    }));
+    await assert.rejects(renewSessionAction(), redirectTo("/login"));
+    assert.equal(cookieJar.size, 0);
+  }
+});
+
+test("logout revokes the current refresh token, clears all cookies, and redirects to login", async () => {
+  await signIn();
+  setCookie.mock.resetCalls();
+  await assert.rejects(submitLogout(), redirectTo("/login"));
+  const command = revoke.mock.calls[0]?.arguments[0];
+  assert.ok(command instanceof RevokeTokenCommand);
+  assert.deepEqual(command.input, {
+    Token: refreshToken,
+    ClientId: config.clientId,
+    ClientSecret: config.clientSecret,
+  });
+  assert.equal(cookieJar.size, 0);
+  assert.equal(setCookie.mock.callCount(), 4);
+  for (const { arguments: args } of setCookie.mock.calls) {
+    assert.equal(args[1], "");
+    assert.equal(args[2].expires.getTime(), 0);
+    assert.equal(args[2].path, "/");
+  }
+  await assert.rejects(submitLogout(), redirectTo("/login"));
+  assert.equal(revoke.mock.callCount(), 1);
+});
+
+test("logout still clears local cookies when revocation fails or the refresh token is missing", async () => {
+  await signIn();
+  expireShortCookies();
+  revoke.mock.mockImplementationOnce(async () => {
+    throw new InternalErrorException(errorMetadata);
+  });
+  await assert.rejects(submitLogout(), redirectTo("/login"));
+  assert.equal(cookieJar.size, 0);
+  await signIn();
+  cookieJar.delete(cookieName("refresh"));
+  await assert.rejects(submitLogout(), redirectTo("/login"));
+  assert.equal(cookieJar.size, 0);
+  assert.equal(revoke.mock.callCount(), 1);
+});
+
+for (const [role, path] of dashboardRoutes) {
+  test(`login and account navigation use the database path for ${role}`, async () => {
+    useDatabaseRole(role);
+    await signIn(authResult(), path);
+    assert.equal(setCookie.mock.callCount(), 4);
+    assert.ok(
+      renderToStaticMarkup(await AccountDetails()).includes(`href="${path}"`),
+    );
+  });
+
+  for (const [routeRole, route, label, page] of dashboardRoutes) {
+    test(`direct request to ${route} as ${role}`, async () => {
+      useDatabaseRole(role);
+      await signIn(authResult(), path);
+      const markup = renderToStaticMarkup(await page());
+      if (role === routeRole) {
+        assert.ok(markup.includes(`${label} dashboard`));
+        assert.ok(markup.includes(applicationUser.fullName));
+        assert.match(markup, /href="\/account"/);
+        assert.match(markup, /Sign out/);
+        assert.doesNotMatch(markup, /patient@example\.test/);
+      } else {
+        assert.match(markup, /Access denied/);
+        assert.ok(markup.includes(`href="${path}"`));
+        assert.ok(!markup.includes(applicationUser.fullName));
+        assert.ok(!markup.includes(`${label} dashboard`));
+        assert.doesNotMatch(markup, /href="\/account"/);
+      }
+      assert.ok(!markup.includes(applicationUser.id));
+      assert.ok(!markup.includes(sub));
+    });
+  }
+}
+
+test("each dashboard redirects anonymous requests to login and API guards return 401", async () => {
+  for (const [, , , page] of dashboardRoutes)
+    await assert.rejects(page(), redirectTo("/login"));
+  await assert.rejects(
+    requirePermission("account:view-own"),
+    accessFailure("unauthenticated", 401),
+  );
+});
+
+for (const status of [
+  "missing",
+  "INACTIVE",
+  "SUSPENDED",
+  "unknown-role",
+  "database-failure",
+] as const) {
+  test(`dashboard and API access fail safely for ${status}`, async () => {
+    await signIn();
+    const previousCookies = [...cookieJar];
+    findUserByCognitoSub.mock.mockImplementation(async () => {
+      switch (status) {
+        case "missing":
+          return undefined;
+        case "unknown-role":
+          return { ...applicationUser, role: "OWNER" as ApplicationRole };
+        case "database-failure":
+          throw Object.assign(new Error("synthetic-private-db-detail"), {
+            code: "ETIMEDOUT",
+          });
+        default:
+          return { ...applicationUser, status };
+      }
+    });
+
+    const unavailable = status === "database-failure";
+    const markup = renderToStaticMarkup(await PatientDashboardPage());
+    assert.match(
+      markup,
+      unavailable ? /Reload this page to try again/ : /Access denied/,
+    );
+    assert.doesNotMatch(
+      markup,
+      /Established Patient Name|synthetic-private-db-detail|Go to your dashboard/,
+    );
+    await assert.rejects(
+      requirePermission("account:view-own"),
+      unavailable
+        ? accessFailure("unavailable", 503)
+        : accessFailure("forbidden", 403),
+    );
+    assert.equal(createPublicPatient.mock.callCount(), 0);
+    assert.deepEqual([...cookieJar], previousCookies);
+  });
+}
+
+test("login rejects a redirect-like database role before issuing session cookies", async () => {
+  useDatabaseRole("//outside.example.test" as ApplicationRole);
+  initiate.mock.mockImplementationOnce(async () => authResult());
+  const result = await submitLogin({ status: "idle" }, form());
+  assert.equal(result.status, "error");
+  assert.equal(setCookie.mock.callCount(), 0);
+  assert.equal(revoke.mock.callCount(), 1);
+});
+
+test("login rejects a client-supplied redirect destination", async () => {
+  const values = form();
+  values.set("next", "//outside.example.test");
+  assert.equal((await submitLogin({ status: "idle" }, values)).status, "error");
+  assert.equal(initiate.mock.callCount(), 0);
+  assert.equal(setCookie.mock.callCount(), 0);
+});
+
+for (const [role, path, label, page] of dashboardRoutes) {
+  test(`${path} gates data until renewal and applies the current ${role} role`, async () => {
+    useDatabaseRole(role);
+    await signIn(authResult(), path);
+    const originalDeadline = getCookie("refresh").options.expires.getTime();
+    cookieJar.delete(
+      cookieName(role === "PATIENT" || role === "DOCTOR" ? "id" : "access"),
+    );
+    const initial = renderToStaticMarkup(await page());
+    assert.match(initial, /Restoring your session/);
+    assert.doesNotMatch(initial, /Established Patient Name|href="\/account"/);
+    await assert.rejects(
+      requirePermission("account:view-own"),
+      accessFailure("renewable", 401),
+    );
+    assert.equal(initiate.mock.callCount(), 1);
+
+    initiate.mock.mockImplementationOnce(async () => authResult());
+    assert.equal(await renewSessionAction(), "authenticated");
+    assert.equal(
+      getCookie("refresh").options.expires.getTime(),
+      originalDeadline,
+    );
+    const restored = renderToStaticMarkup(await page());
+    assert.ok(restored.includes(`${label} dashboard`));
+    assert.match(restored, /Established Patient Name/);
+    assert.doesNotMatch(restored, /Restoring your session/);
+    assert.equal(await renewSessionAction(), "authenticated");
+    assert.equal(initiate.mock.callCount(), 2);
+  });
+}
+
+test("a role change takes effect on subsequent dashboard requests and after renewal", async () => {
+  await signIn();
+  useDatabaseRole("DOCTOR");
+  let markup = renderToStaticMarkup(await PatientDashboardPage());
+  assert.match(markup, /Access denied|Go to your dashboard/);
+  assert.match(markup, /href="\/doctor\/dashboard"/);
+  assert.doesNotMatch(markup, /Established Patient Name/);
+
+  expireShortCookies();
+  useDatabaseRole("NUTRITIONIST");
+  initiate.mock.mockImplementationOnce(async () => authResult());
+  assert.equal(await renewSessionAction(), "authenticated");
+  markup = renderToStaticMarkup(await DoctorDashboardPage());
+  assert.match(markup, /Access denied/);
+  assert.match(markup, /href="\/nutritionist\/dashboard"/);
+  assert.doesNotMatch(
+    markup,
+    /Established Patient Name|Restoring your session/,
+  );
+  assert.match(
+    renderToStaticMarkup(await NutritionistDashboardPage()),
+    /Established Patient Name/,
+  );
+});
+
+test("dashboard renewal denies a suspended account without exposing protected content", async () => {
+  await signIn();
+  expireShortCookies();
+  findUserByCognitoSub.mock.mockImplementation(async () => ({
+    ...applicationUser,
+    status: "SUSPENDED",
+  }));
+  initiate.mock.mockImplementationOnce(async () => authResult());
+  assert.equal(await renewSessionAction(), "denied");
+  assert.doesNotMatch(
+    renderToStaticMarkup(await PatientDashboardPage()),
+    /Established Patient Name/,
+  );
+  assert.equal(setCookie.mock.callCount(), 4);
+});
+
+test("dashboard renewal preserves a recoverable session during a database outage", async () => {
+  await signIn();
+  expireShortCookies();
+  const previousCookies = [...cookieJar];
+  findUserByCognitoSub.mock.mockImplementationOnce(async () => {
+    throw new Error("synthetic-private-db-detail");
+  });
+  initiate.mock.mockImplementationOnce(async () => authResult());
+  assert.equal(await renewSessionAction(), "unavailable");
+  assert.deepEqual([...cookieJar], previousCookies);
+  assert.doesNotMatch(
+    renderToStaticMarkup(await PatientDashboardPage()),
+    /Established Patient Name/,
+  );
+
+  initiate.mock.mockImplementationOnce(async () => authResult());
+  assert.equal(await renewSessionAction(), "authenticated");
+  assert.match(
+    renderToStaticMarkup(await PatientDashboardPage()),
+    /Established Patient Name/,
+  );
+});
+
+test("invalid and absolutely expired sessions redirect dashboard requests without attempting renewal", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  await signIn();
+  const metadata = getCookie("session");
+  metadata.value += "x";
+  await assert.rejects(PatientDashboardPage(), redirectTo("/login"));
+  metadata.value = metadata.value.slice(0, -1);
+  t.mock.timers.setTime(getCookie("refresh").options.expires.getTime());
+  await assert.rejects(PatientDashboardPage(), redirectTo("/login"));
+  assert.equal(initiate.mock.callCount(), 1);
+});
+
+test("patient ownership matches the profile UUID and the authenticated application user ID", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementationOnce(async () => ({
+    rows: [[patientProfileId]],
+  }));
+  await requirePatientOwnership(patientProfileId, "profile:manage-own");
+  const call = queryUsers.mock.calls[0]?.arguments;
+  assert.ok(call);
+  const [{ text }, params] = call;
+  assert.match(
+    text,
+    /^select "id" from "patient_profiles" where "patient_profiles"\."id" in \(select "patient_profiles"\."id"/,
+  );
+  assert.match(text, /"users"\."id" = "patient_profiles"\."user_id"/);
+  assert.match(
+    text,
+    /"patient_profiles"\."id" = \$1 and "patient_profiles"\."user_id" = \$2/,
+  );
+  assert.match(text, /"users"\."status" = \$3 and "users"\."role" = \$4/);
+  assert.deepEqual(params, [
+    patientProfileId,
+    applicationUser.id,
+    "ACTIVE",
+    "PATIENT",
+    1,
+  ]);
+  assert.ok(!text.includes(patientProfileId));
+  assert.ok(!params.includes(sub));
+});
+
+for (const [scenario, requestedProfile] of [
+  ["another patient's profile", otherProfileId],
+  ["no profile after sign-in", patientProfileId],
+  ["an application user ID passed as the profile ID", applicationUser.id],
+  ["a Cognito subject passed as the profile ID", sub],
+] as const) {
+  test(`patient ownership denies ${scenario} without revealing existence`, async () => {
+    await signIn();
+    queryUsers.mock.mockImplementationOnce(async () => ({ rows: [] }));
+    await assert.rejects(
+      requirePatientOwnership(requestedProfile, "glucose:manage-own"),
+      accessFailure("forbidden", 403),
+    );
+    assert.deepEqual(queryUsers.mock.calls[0]?.arguments[1], [
+      requestedProfile,
+      applicationUser.id,
+      "ACTIVE",
+      "PATIENT",
+      1,
+    ]);
+    assert.equal(createPublicPatient.mock.callCount(), 0);
+  });
+}
+
+test("invalid record identifiers are denied before a database lookup", async () => {
+  await signIn();
+  await assert.rejects(
+    requirePatientOwnership("invalid", "glucose:manage-own"),
+    accessFailure("forbidden", 403),
+  );
+  await assert.rejects(
+    requireActiveCareAssignment("invalid", "patients:view-assigned"),
+    accessFailure("forbidden", 403),
+  );
+  assert.equal(findUserByCognitoSub.mock.callCount(), 0);
+  assert.equal(queryUsers.mock.callCount(), 0);
+});
+
+test("a patient scope can constrain the record query itself", async () => {
+  await signIn();
+  const scope = await patientOwnershipScope(
+    patientProfileId,
+    "glucose:manage-own",
+    glucoseReadings.patientId,
+  );
+  const { sql, params } = new QueryBuilder()
+    .select({ id: glucoseReadings.id })
+    .from(glucoseReadings)
+    .where(scope)
+    .toSQL();
+  assert.match(
+    sql,
+    /from "glucose_readings" where "glucose_readings"\."patient_id" in \(select "patient_profiles"\."id"/,
+  );
+  assert.deepEqual(params, [
+    patientProfileId,
+    applicationUser.id,
+    "ACTIVE",
+    "PATIENT",
+  ]);
+  assert.equal(queryUsers.mock.callCount(), 0);
+});
+
+const assignedPatient = {
+  patientId: patientProfileId,
+  providerId: applicationUser.id,
+  status: "ACTIVE",
+  revokedAt: null as Date | null,
+};
+
+const assignmentScenarios = [
+  [
+    "assigned doctor",
+    "DOCTOR",
+    "prescriptions:manage-assigned",
+    assignedPatient,
+    true,
+  ],
+  [
+    "assigned nutritionist",
+    "NUTRITIONIST",
+    "nutrition:analyze-assigned",
+    assignedPatient,
+    true,
+  ],
+  [
+    "assigned nutritionist managing diet plans",
+    "NUTRITIONIST",
+    "diet-plans:manage-assigned",
+    assignedPatient,
+    true,
+  ],
+  ["unassigned doctor", "DOCTOR", "patients:view-assigned", null, false],
+  [
+    "unassigned nutritionist",
+    "NUTRITIONIST",
+    "patients:view-assigned",
+    null,
+    false,
+  ],
+  [
+    "pending assignment",
+    "DOCTOR",
+    "patients:view-assigned",
+    { ...assignedPatient, status: "PENDING" },
+    false,
+  ],
+  [
+    "revoked assignment",
+    "DOCTOR",
+    "patients:view-assigned",
+    { ...assignedPatient, status: "REVOKED", revokedAt: new Date(0) },
+    false,
+  ],
+  [
+    "unknown assignment status",
+    "DOCTOR",
+    "patients:view-assigned",
+    { ...assignedPatient, status: "UNKNOWN" },
+    false,
+  ],
+  [
+    "active assignment with a revocation timestamp",
+    "DOCTOR",
+    "patients:view-assigned",
+    { ...assignedPatient, revokedAt: new Date(0) },
+    false,
+  ],
+  [
+    "another provider's assignment",
+    "DOCTOR",
+    "patients:view-assigned",
+    { ...assignedPatient, providerId: otherProviderId },
+    false,
+  ],
+  [
+    "assignment to another profile",
+    "DOCTOR",
+    "patients:view-assigned",
+    { ...assignedPatient, patientId: otherProfileId },
+    false,
+  ],
+] as const satisfies ReadonlyArray<
+  readonly [
+    string,
+    "DOCTOR" | "NUTRITIONIST",
+    ProviderRecordPermission,
+    typeof assignedPatient | null,
+    boolean,
+  ]
+>;
+
+for (const [
+  scenario,
+  role,
+  operation,
+  assignment,
+  permitted,
+] of assignmentScenarios) {
+  test(`provider assignment authorization handles ${scenario}`, async () => {
+    const path =
+      role === "DOCTOR" ? "/doctor/dashboard" : "/nutritionist/dashboard";
+    useDatabaseRole(role);
+    await signIn(authResult(), path);
+    queryUsers.mock.mockImplementationOnce(
+      async (_query, [profileId, providerId, status]) => ({
+        rows:
+          assignment &&
+          assignment.patientId === profileId &&
+          assignment.providerId === providerId &&
+          assignment.status === status &&
+          assignment.revokedAt === null
+            ? [[patientProfileId]]
+            : [],
+      }),
+    );
+    const result = requireActiveCareAssignment(patientProfileId, operation);
+    if (permitted) await result;
+    else await assert.rejects(result, accessFailure("forbidden", 403));
+    assert.equal(queryUsers.mock.callCount(), 1);
+    const call = queryUsers.mock.calls[0]?.arguments;
+    assert.ok(call);
+    const [{ text }, params] = call;
+    assert.match(
+      text,
+      /^select "id" from "patient_profiles" where "patient_profiles"\."id" in \(select "patient_profiles"\."id"/,
+    );
+    assert.match(
+      text,
+      /"care_assignments"\."patient_id" = "patient_profiles"\."id"/,
+    );
+    assert.match(text, /"users"\."id" = "care_assignments"\."provider_id"/);
+    assert.match(
+      text,
+      /"patient_profiles"\."id" = \$1 and "care_assignments"\."provider_id" = \$2 and "care_assignments"\."status" = \$3 and "care_assignments"\."revoked_at" is null/,
+    );
+    assert.match(text, /"users"\."status" = \$4 and "users"\."role" = \$5/);
+    assert.deepEqual(params, [
+      patientProfileId,
+      applicationUser.id,
+      "ACTIVE",
+      "ACTIVE",
+      role,
+      1,
+    ]);
+    assert.ok(!text.includes(patientProfileId));
+    assert.ok(!text.includes(applicationUser.id));
+  });
+}
+
+for (const [role, path, operation] of [
+  ["NUTRITIONIST", "/nutritionist/dashboard", "prescriptions:manage-assigned"],
+  ["DOCTOR", "/doctor/dashboard", "diet-plans:manage-assigned"],
+  ["ADMIN", "/admin/dashboard", "patients:view-assigned"],
+  ["PATIENT", "/patient/dashboard", "patients:view-assigned"],
+] as const) {
+  test(`${role} cannot use an assignment to obtain ${operation}`, async () => {
+    useDatabaseRole(role);
+    await signIn(authResult(), path);
+    await assert.rejects(
+      requireActiveCareAssignment(patientProfileId, operation),
+      accessFailure("forbidden", 403),
+    );
+    await assert.rejects(
+      requireActiveCareAssignment(
+        patientProfileId,
+        "account:view-own" as ProviderRecordPermission,
+      ),
+      accessFailure("forbidden", 403),
+    );
+    assert.equal(queryUsers.mock.callCount(), 0);
+  });
+}
+
+test("a suspended provider cannot reach the assignment query", async () => {
+  useDatabaseRole("DOCTOR");
+  await signIn(authResult(), "/doctor/dashboard");
+  findUserByCognitoSub.mock.mockImplementation(async () => ({
+    ...applicationUser,
+    role: "DOCTOR",
+    status: "SUSPENDED",
+  }));
+  await assert.rejects(
+    requireActiveCareAssignment(patientProfileId, "patients:view-assigned"),
+    accessFailure("forbidden", 403),
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+});
+
+test("a scoped record query failure returns a typed retry response and preserves cookies", async () => {
+  await signIn();
+  const previousCookies = [...cookieJar];
+  queryUsers.mock.mockImplementationOnce(async () => {
+    throw new Error("synthetic-private-db-detail");
+  });
+  await assert.rejects(
+    requirePatientOwnership(patientProfileId, "glucose:manage-own"),
+    accessFailure("unavailable", 503),
+  );
+  assert.deepEqual([...cookieJar], previousCookies);
+});

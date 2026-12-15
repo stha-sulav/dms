@@ -1,0 +1,126 @@
+import "server-only";
+
+import { CognitoJwtVerifier } from "aws-jwt-verify";
+import {
+  FetchError,
+  JwtBaseError,
+  JwtExpiredError,
+  ParameterValidationError,
+  WaitPeriodNotYetEndedJwkError,
+} from "aws-jwt-verify/error";
+import { SimpleJwksCache } from "aws-jwt-verify/jwk";
+import { z } from "zod";
+import { readCognitoConfig } from "@/server/config/cognito-config";
+
+export type AuthenticatedIdentity = {
+  sub: string;
+  email: string;
+  emailVerified: true;
+  name?: string;
+};
+
+export type VerifiedTokens = {
+  status: "verified";
+  identity: AuthenticatedIdentity;
+  accessExpiresAt: number;
+  idExpiresAt: number;
+};
+
+type VerificationFailure = {
+  status: "invalid" | "expired" | "unverified-email" | "unavailable";
+};
+
+const requiredClaims = z.object({
+  sub: z
+    .string()
+    .min(1)
+    .max(255)
+    .refine((sub) => sub === sub.trim()),
+  exp: z.int().positive(),
+});
+const verifiedEmailSchema = z.email().max(255);
+
+export function createCognitoTokenVerifier(
+  config: { userPoolId: string; clientId: string },
+  jwksCache = new SimpleJwksCache(),
+) {
+  const accessVerifier = CognitoJwtVerifier.create(
+    { ...config, tokenUse: "access" },
+    { jwksCache },
+  );
+  const idVerifier = CognitoJwtVerifier.create(
+    { ...config, tokenUse: "id" },
+    { jwksCache },
+  );
+
+  return async function verify(
+    accessToken: string,
+    idToken: string,
+  ): Promise<VerifiedTokens | VerificationFailure> {
+    const results = await Promise.allSettled([
+      accessVerifier.verify(accessToken),
+      idVerifier.verify(idToken),
+    ]);
+    const failures = results.flatMap((result) => {
+      if (result.status === "fulfilled") return [];
+      const error: unknown = result.reason;
+      if (error instanceof JwtExpiredError) return ["expired"];
+      if (
+        error instanceof FetchError ||
+        error instanceof WaitPeriodNotYetEndedJwkError ||
+        !(error instanceof JwtBaseError)
+      )
+        return ["unavailable"];
+      return ["invalid"];
+    });
+    if (failures.includes("invalid")) return { status: "invalid" };
+    if (failures.includes("unavailable")) return { status: "unavailable" };
+    const [accessResult, idResult] = results;
+    if (accessResult.status !== "fulfilled" || idResult.status !== "fulfilled")
+      return { status: "expired" };
+
+    const access = requiredClaims.safeParse(accessResult.value);
+    const id = requiredClaims.safeParse(idResult.value);
+    if (!access.success || !id.success || access.data.sub !== id.data.sub)
+      return { status: "invalid" };
+
+    const { email, email_verified: emailVerified, name } = idResult.value;
+    const verifiedEmail = verifiedEmailSchema.safeParse(email);
+    if (emailVerified !== true || !verifiedEmail.success)
+      return { status: "unverified-email" };
+
+    return {
+      status: "verified",
+      identity: {
+        sub: id.data.sub,
+        email: verifiedEmail.data,
+        emailVerified,
+        ...(typeof name === "string" && name.trim() ? { name } : {}),
+      },
+      accessExpiresAt: access.data.exp,
+      idExpiresAt: id.data.exp,
+    };
+  };
+}
+
+let verifier: ReturnType<typeof createCognitoTokenVerifier> | undefined;
+
+export async function verifyCognitoTokens(
+  accessToken: string,
+  idToken: string,
+) {
+  if (!verifier) {
+    const config = readCognitoConfig();
+    if (!config) return { status: "unavailable" } as const;
+    try {
+      verifier = createCognitoTokenVerifier({
+        userPoolId: config.userPoolId,
+        clientId: config.clientId,
+      });
+    } catch (error) {
+      if (!(error instanceof ParameterValidationError)) throw error;
+      return { status: "unavailable" } as const;
+    }
+  }
+  return verifier(accessToken, idToken);
+}

@@ -1,0 +1,24 @@
+import "server-only";
+
+import { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
+import { readCognitoConfig } from "@/server/config/cognito-config";
+
+let connection:
+  | {
+      client: CognitoIdentityProviderClient;
+      config: NonNullable<ReturnType<typeof readCognitoConfig>>;
+    }
+  | undefined;
+
+export function getCognitoConnection() {
+  if (connection) return connection;
+
+  const config = readCognitoConfig();
+  if (!config) return null;
+
+  connection = {
+    config,
+    client: new CognitoIdentityProviderClient({ region: config.region }),
+  };
+  return connection;
+}
