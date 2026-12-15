@@ -218,6 +218,7 @@ test("unconfirmed signup sends only the required Cognito fields", async () => {
     UserAttributes: [
       { Name: "email", Value: "patient@example.test" },
       { Name: "name", Value: "Sample Patient" },
+      { Name: "custom:dms_public_signup", Value: "v1" },
     ],
   });
 });

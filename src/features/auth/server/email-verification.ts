@@ -49,6 +49,7 @@ type ConfirmationOutcome =
 export async function confirmRegistration(
   { email, code }: EmailConfirmationInput,
   getConnection: () => CognitoVerificationConnection<ConfirmSignUpCommand> | null = getCognitoConnection,
+  username = email,
 ): Promise<ConfirmationOutcome> {
   try {
     const connection = getConnection();
@@ -57,7 +58,7 @@ export async function confirmRegistration(
     const { client, config } = connection;
     await client.send(
       new ConfirmSignUpCommand({
-        ...verificationCommandInput(email, config),
+        ...verificationCommandInput(username, config),
         ConfirmationCode: code,
         ForceAliasCreation: false,
       }),

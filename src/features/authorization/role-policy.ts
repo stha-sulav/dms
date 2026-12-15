@@ -1,6 +1,4 @@
-import type { User } from "@/db/schema/users";
-
-export type ApplicationRole = User["role"];
+export type ApplicationRole = "PATIENT" | "DOCTOR" | "NUTRITIONIST" | "ADMIN";
 
 const dashboardPaths = {
   PATIENT: "/patient/dashboard",

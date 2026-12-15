@@ -2,20 +2,18 @@ import "server-only";
 
 import { cookies } from "next/headers";
 import { cache } from "react";
+import { getDashboardPath } from "@/features/authorization/role-policy";
 import {
-  getDashboardPath,
-  isApplicationRole,
-} from "@/features/authorization/role-policy";
-import {
-  getActiveApplicationUser,
+  getApplicationProfile,
   synchronizeUser,
 } from "@/features/users/server/user-synchronization";
 import {
-  type AuthenticatedIdentity,
+  type VerifiedTokens,
   verifyCognitoTokens,
 } from "@/server/auth/cognito-tokens";
 import { readSessionKey } from "@/server/config/session-config";
 import type { LoginInput } from "../schemas/login-schema";
+import { checkCognitoAccess } from "./cognito-access";
 import {
   authenticateWithPassword,
   renewCognitoTokens,
@@ -41,10 +39,15 @@ async function inspectSession(store: Awaited<ReturnType<typeof cookies>>) {
   if (access && id) {
     const verified = await verifyCognitoTokens(access, id);
     switch (verified.status) {
-      case "verified":
-        return verified.identity.sub === metadata.sub
-          ? authorizeSession(verified.identity)
-          : ({ status: "signed-out" } as const);
+      case "verified": {
+        if (verified.identity.sub !== metadata.sub)
+          return { status: "signed-out" } as const;
+        const authorized = await authorizeSession(verified, access);
+        if (authorized.status === "token-rejected")
+          return { status: "signed-out" } as const;
+        if (authorized.status === "stale-role") break;
+        return authorized;
+      }
       case "expired":
         break;
       case "unavailable":
@@ -56,12 +59,24 @@ async function inspectSession(store: Awaited<ReturnType<typeof cookies>>) {
   return { status: "renewable", key, refresh, metadata } as const;
 }
 
-async function authorizeSession(identity: AuthenticatedIdentity) {
-  const account = await getActiveApplicationUser(identity);
-  if (account.status !== "active") return { status: account.status } as const;
-  if (!isApplicationRole(account.user.role))
-    return { status: "unsupported-role" } as const;
-  return { status: "authenticated", identity, user: account.user } as const;
+async function authorizeSession(
+  verified: VerifiedTokens,
+  accessToken: string,
+  synchronize = false,
+) {
+  const access = await checkCognitoAccess(verified, accessToken);
+  if (access.status !== "allowed") return { status: access.status } as const;
+  const { identity } = verified;
+  const account = synchronize
+    ? await synchronizeUser(identity, access.role)
+    : await getApplicationProfile(identity);
+  if (account.status !== "found") return { status: account.status } as const;
+  return {
+    status: "authenticated",
+    identity,
+    user: account.user,
+    role: access.role,
+  } as const;
 }
 
 type Session =
@@ -81,28 +96,29 @@ export async function startSession(credentials: LoginInput) {
   const outcome = await authenticateWithPassword(credentials);
   if (outcome.status !== "authenticated") return { status: outcome.status };
 
+  const { tokens } = outcome;
   const verified = await verifyCognitoTokens(
-    outcome.tokens.accessToken,
-    outcome.tokens.idToken,
+    tokens.accessToken,
+    tokens.idToken,
   );
   if (verified.status === "unverified-email")
     return { status: "verify-email" } as const;
   if (verified.status !== "verified") return { status: "unavailable" } as const;
 
-  const account = await synchronizeUser(verified.identity);
-  if (account.status !== "active") {
-    await revokeCognitoToken(outcome.tokens.refreshToken);
+  const account = await authorizeSession(verified, tokens.accessToken, true);
+  if (account.status !== "authenticated") {
+    await revokeCognitoToken(tokens.refreshToken);
     return { status: account.status };
   }
 
-  const dashboardPath = getDashboardPath(account.user.role);
+  const dashboardPath = getDashboardPath(account.role);
   if (!dashboardPath) {
-    await revokeCognitoToken(outcome.tokens.refreshToken);
+    await revokeCognitoToken(tokens.refreshToken);
     return { status: "unsupported-role" } as const;
   }
   const written = setSessionCookies(
     await cookies(),
-    outcome.tokens,
+    tokens,
     verified,
     refreshExpiresAt,
     key,
@@ -133,7 +149,11 @@ export async function refreshSession() {
         verified.status === "verified" &&
         verified.identity.sub === metadata.sub
       ) {
-        const account = await authorizeSession(verified.identity);
+        const account = await authorizeSession(verified, tokens.accessToken);
+        if (account.status === "token-rejected") {
+          clearSessionCookies(store);
+          return "signed-out";
+        }
         if (account.status !== "authenticated") return account.status;
         if (
           setSessionCookies(

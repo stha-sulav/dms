@@ -42,9 +42,11 @@ import {
 } from "./password-recovery-actions";
 import { cookieName, epochSeconds, setSessionCookies } from "./session-cookies";
 import {
+  addToGroup,
+  adminGetUser,
   confirmReset,
   cookieJar,
-  createPublicPatient,
+  createProfile,
   findUserByCognitoSub,
   getCognitoConnection,
   getUser,
@@ -54,7 +56,6 @@ import {
   requestReset,
   revoke,
   setCookie,
-  updateEmail,
 } from "./session-test-setup.mjs";
 
 const email = "  Patient@Example.TEST  ";
@@ -112,6 +113,8 @@ beforeEach(() => {
   process.env.AUTH_SESSION_SECRET = key.toString("hex");
   cookieJar.clear();
   for (const operation of [
+    addToGroup,
+    adminGetUser,
     requestReset,
     confirmReset,
     getUser,
@@ -119,8 +122,7 @@ beforeEach(() => {
     revoke,
     setCookie,
     findUserByCognitoSub,
-    createPublicPatient,
-    updateEmail,
+    createProfile,
     queryUsers,
   ])
     operation.mock.resetCalls();
@@ -309,12 +311,13 @@ test("reset sends only the normalized username, code, exact password and confide
   });
   assert.equal(cookieJar.size, 0);
   for (const operation of [
+    addToGroup,
+    adminGetUser,
     initiate,
     revoke,
     setCookie,
     findUserByCognitoSub,
-    createPublicPatient,
-    updateEmail,
+    createProfile,
     queryUsers,
   ]) {
     assert.equal(operation.mock.callCount(), 0);
@@ -401,7 +404,6 @@ function seedSession() {
         refreshToken: "synthetic-refresh",
       },
       {
-        status: "verified",
         identity: {
           sub: sessionSubject,
           email: normalizedEmail,

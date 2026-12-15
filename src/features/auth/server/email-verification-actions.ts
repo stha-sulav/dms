@@ -6,10 +6,13 @@ import {
   type ResendConfirmationInput,
   resendConfirmationSchema,
 } from "@/features/auth/schemas/email-verification-schema";
+import { loginSchema } from "../schemas/login-schema";
+import { hasActionOrigin } from "./auth-action-origin";
+import { resendConfirmationCode } from "./email-verification";
 import {
-  confirmRegistration,
-  resendConfirmationCode,
-} from "./email-verification";
+  confirmAndProvisionPublicPatient,
+  retryPublicPatientProvisioning,
+} from "./public-patient-provisioning";
 import { validateAuthForm } from "./validate-auth-form";
 
 type FormError<Field extends string> = {
@@ -20,6 +23,7 @@ type FormError<Field extends string> = {
 
 export type EmailConfirmationResult =
   | { status: "verified" }
+  | { status: "setup-retry" | "setup-support"; message: string }
   | FormError<keyof EmailConfirmationInput>;
 
 export type ResendConfirmationResult =
@@ -32,10 +36,22 @@ export async function submitEmailConfirmation(
   const parsed = validateAuthForm(emailConfirmationSchema, formData);
   if (!parsed.success) return parsed.error;
 
-  const outcome = await confirmRegistration(parsed.data);
+  const outcome = await confirmAndProvisionPublicPatient(parsed.data);
   switch (outcome) {
     case "verified":
       return { status: "verified" };
+    case "setup-retry":
+      return {
+        status: outcome,
+        message:
+          "Email verified. Patient account setup is temporarily unavailable. Use Retry patient account setup below.",
+      };
+    case "setup-support":
+      return {
+        status: outcome,
+        message:
+          "Email verified. Contact your account administrator for help with patient account setup.",
+      };
     case "invalid-code":
       return {
         status: "error",
@@ -57,6 +73,47 @@ export async function submitEmailConfirmation(
         status: "error",
         message:
           "Email verification is temporarily unavailable. Try again later.",
+      };
+  }
+}
+
+export type PatientSetupState = {
+  status: "idle" | "ready" | "error";
+  message?: string;
+};
+
+export async function submitPatientSetupRetry(
+  _previous: PatientSetupState,
+  formData: FormData,
+): Promise<PatientSetupState> {
+  if (!(await hasActionOrigin()))
+    return { status: "error", message: "Reload this page and try again." };
+
+  const parsed = validateAuthForm(loginSchema, formData);
+  if (!parsed.success)
+    return {
+      status: "error",
+      message: "Enter your email address and password.",
+    };
+
+  const result = await retryPublicPatientProvisioning(parsed.data);
+  switch (result) {
+    case "ready":
+      return {
+        status: "ready",
+        message: "Patient account setup is complete. You can now sign in.",
+      };
+    case "unavailable":
+      return {
+        status: "error",
+        message:
+          "Patient account setup is temporarily unavailable. Try again later.",
+      };
+    case "support":
+      return {
+        status: "error",
+        message:
+          "We could not complete patient account setup. Check your credentials or contact your account administrator.",
       };
   }
 }

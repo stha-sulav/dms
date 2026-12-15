@@ -3,6 +3,7 @@ import {
   DashboardEntry,
   getDashboardEntryData,
 } from "@/features/authorization/components/dashboard-entry";
+import { PatientOverview } from "@/features/dashboards/patient-overview";
 
 export const metadata: Metadata = {
   title: "Patient dashboard | Diabetes Management System",
@@ -10,5 +11,9 @@ export const metadata: Metadata = {
 
 export default async function PatientDashboardPage() {
   const entry = await getDashboardEntryData("PATIENT");
-  return <DashboardEntry entry={entry} />;
+  return (
+    <DashboardEntry entry={entry}>
+      <PatientOverview />
+    </DashboardEntry>
+  );
 }

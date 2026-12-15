@@ -177,7 +177,11 @@ test("confirmation sends the normalized email, exact code and expected secret ha
     SecretHash: expectedHash,
     ForceAliasCreation: false,
   });
-  assert.deepEqual(result, { status: "verified" });
+  assert.deepEqual(result, {
+    status: "setup-retry",
+    message:
+      "Email verified. Patient account setup is temporarily unavailable. Use Retry patient account setup below.",
+  });
 });
 
 test("resend sends only the confidential client fields and omits Cognito delivery details from the public result", async () => {
@@ -304,7 +308,9 @@ test("unconfirmed registration, duplicate signup and delivery failure share a ve
     );
   }
   assert.deepEqual(await submitEmailConfirmation(formDataFor(confirmation)), {
-    status: "verified",
+    status: "setup-retry",
+    message:
+      "Email verified. Patient account setup is temporarily unavailable. Use Retry patient account setup below.",
   });
 });
 

@@ -22,6 +22,9 @@ export type AuthenticatedIdentity = {
 export type VerifiedTokens = {
   status: "verified";
   identity: AuthenticatedIdentity;
+  username: string;
+  groups: unknown;
+  canCheckSession: boolean;
   accessExpiresAt: number;
   idExpiresAt: number;
 };
@@ -39,17 +42,18 @@ const requiredClaims = z.object({
   exp: z.int().positive(),
 });
 const verifiedEmailSchema = z.email().max(255);
+const usernameSchema = z.string().min(1).max(128);
 
 export function createCognitoTokenVerifier(
   config: { userPoolId: string; clientId: string },
   jwksCache = new SimpleJwksCache(),
 ) {
   const accessVerifier = CognitoJwtVerifier.create(
-    { ...config, tokenUse: "access" },
+    { ...config, tokenUse: "access", includeRawJwtInErrors: true },
     { jwksCache },
   );
   const idVerifier = CognitoJwtVerifier.create(
-    { ...config, tokenUse: "id" },
+    { ...config, tokenUse: "id", includeRawJwtInErrors: true },
     { jwksCache },
   );
 
@@ -61,10 +65,23 @@ export function createCognitoTokenVerifier(
       accessVerifier.verify(accessToken),
       idVerifier.verify(idToken),
     ]);
-    const failures = results.flatMap((result) => {
+    const failures = results.flatMap((result, index) => {
       if (result.status === "fulfilled") return [];
       const error: unknown = result.reason;
-      if (error instanceof JwtExpiredError) return ["expired"];
+      if (error instanceof JwtExpiredError) {
+        // The verifier checks expiry before token use and app client, after signature.
+        const payload = error.rawJwt?.payload;
+        const claims = requiredClaims.safeParse(payload);
+        const isAccess = index === 0;
+        if (
+          !claims.success ||
+          payload?.token_use !== (isAccess ? "access" : "id") ||
+          (isAccess ? payload.client_id : payload.aud) !== config.clientId ||
+          (payload.nbf !== undefined && payload.nbf > Date.now() / 1000)
+        )
+          return ["invalid"];
+        return ["expired"];
+      }
       if (
         error instanceof FetchError ||
         error instanceof WaitPeriodNotYetEndedJwkError ||
@@ -81,7 +98,13 @@ export function createCognitoTokenVerifier(
 
     const access = requiredClaims.safeParse(accessResult.value);
     const id = requiredClaims.safeParse(idResult.value);
-    if (!access.success || !id.success || access.data.sub !== id.data.sub)
+    const username = usernameSchema.safeParse(accessResult.value.username);
+    if (
+      !access.success ||
+      !id.success ||
+      !username.success ||
+      access.data.sub !== id.data.sub
+    )
       return { status: "invalid" };
 
     const { email, email_verified: emailVerified, name } = idResult.value;
@@ -91,6 +114,12 @@ export function createCognitoTokenVerifier(
 
     return {
       status: "verified",
+      username: username.data,
+      groups: accessResult.value["cognito:groups"],
+      canCheckSession:
+        accessResult.value.scope
+          ?.split(" ")
+          .includes("aws.cognito.signin.user.admin") ?? false,
       identity: {
         sub: id.data.sub,
         email: verifiedEmail.data,

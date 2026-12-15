@@ -236,6 +236,17 @@
   outline-offset: 2px;
 }
 
+@media (width < 64rem) {
+  html:has(.dms-patient-content) {
+    --dms-bottom-clearance: calc(4rem + env(safe-area-inset-bottom) + 1rem);
+    scroll-padding-bottom: var(--dms-bottom-clearance);
+  }
+
+  .dms-patient-content {
+    padding-bottom: max(3rem, var(--dms-bottom-clearance));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

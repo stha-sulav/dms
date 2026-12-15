@@ -102,7 +102,10 @@ export function readSessionMetadata(
 export function setSessionCookies(
   store: Pick<CookieStore, "set">,
   tokens: SessionTokens,
-  verified: VerifiedTokens,
+  verified: Pick<
+    VerifiedTokens,
+    "identity" | "accessExpiresAt" | "idExpiresAt"
+  >,
   refreshExpiresAt: number,
   key: Buffer,
   previousRefreshToken?: string,

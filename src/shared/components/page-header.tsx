@@ -1,0 +1,39 @@
+import type { ReactNode } from "react";
+
+export function PageHeader({
+  title,
+  description,
+  metadata,
+  primaryAction,
+  secondaryActions,
+}: {
+  title: string;
+  description?: string;
+  metadata?: ReactNode;
+  primaryAction?: ReactNode;
+  secondaryActions?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-4 pb-6 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+      <div className="min-w-0 space-y-2 wrap-anywhere">
+        <h1 className="text-dms-h1 tracking-tight">{title}</h1>
+        {description && (
+          <p className="max-w-prose text-dms-body text-muted-foreground">
+            {description}
+          </p>
+        )}
+        {metadata && (
+          <div className="text-dms-secondary text-muted-foreground">
+            {metadata}
+          </div>
+        )}
+      </div>
+      {(primaryAction || secondaryActions) && (
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {primaryAction}
+          {secondaryActions}
+        </div>
+      )}
+    </div>
+  );
+}

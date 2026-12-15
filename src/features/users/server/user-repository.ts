@@ -2,20 +2,19 @@ import "server-only";
 
 import { eq, sql } from "drizzle-orm";
 import type { db } from "@/db";
+import { patientProfiles } from "@/db/schema/patient-profiles";
 import { type User, users } from "@/db/schema/users";
+import type { ApplicationRole } from "@/features/authorization/role-policy";
 
 export type ApplicationUser = Pick<
   User,
-  "id" | "cognitoSub" | "fullName" | "email" | "role" | "status" | "timezone"
+  "id" | "cognitoSub" | "fullName" | "timezone"
 >;
 
 const userColumns = {
   id: users.id,
   cognitoSub: users.cognitoSub,
   fullName: users.fullName,
-  email: users.email,
-  role: users.role,
-  status: users.status,
   timezone: users.timezone,
 };
 
@@ -36,11 +35,11 @@ export async function findUserByCognitoSub(
 
 export interface UserSynchronizationQueries {
   lockUserByCognitoSub(sub: string): Promise<ApplicationUser | undefined>;
-  findEmailOwner(email: string): Promise<string | undefined>;
-  createPublicPatient(
-    identity: Pick<ApplicationUser, "cognitoSub" | "email" | "fullName">,
+  createProfile(
+    identity: { cognitoSub: string; fullName: string },
+    claims: { email: string; role: ApplicationRole },
   ): Promise<ApplicationUser | undefined>;
-  updateEmail(sub: string, email: string): Promise<ApplicationUser | undefined>;
+  ensurePatientProfile(userId: string): Promise<void>;
 }
 
 export async function withUserSynchronization<T>(
@@ -54,33 +53,35 @@ export async function withUserSynchronization<T>(
           const [user] = await selectBySubject(tx, sub).for("update");
           return user;
         },
-        async findEmailOwner(email) {
-          const [owner] = await tx
-            .select({ cognitoSub: users.cognitoSub })
-            .from(users)
-            .where(sql`lower(${users.email}) = lower(${email})`);
-          return owner?.cognitoSub;
-        },
-        async createPublicPatient(identity) {
+        async createProfile(identity, claims) {
+          const legacy = await tx.execute(sql`
+              SELECT attname FROM pg_attribute
+              WHERE attrelid = 'users'::regclass AND NOT attisdropped
+                AND attname IN ('email', 'role', 'status')
+            `);
+          if (legacy.rows.length === 3) {
+            const inserted = await tx.execute<ApplicationUser>(sql`
+                INSERT INTO users (cognito_sub, full_name, email, role)
+                VALUES (${identity.cognitoSub}, ${identity.fullName}, ${claims.email}, ${claims.role})
+                ON CONFLICT (cognito_sub) DO NOTHING
+                RETURNING id, cognito_sub AS "cognitoSub", full_name AS "fullName", timezone
+              `);
+            return inserted.rows[0];
+          }
+          if (legacy.rows.length !== 0)
+            throw new Error("Unexpected users schema for profile creation");
           const [user] = await tx
             .insert(users)
-            .values({
-              cognitoSub: identity.cognitoSub,
-              email: identity.email,
-              fullName: identity.fullName,
-              role: "PATIENT",
-            })
-            .onConflictDoNothing()
+            .values(identity)
+            .onConflictDoNothing({ target: users.cognitoSub })
             .returning(userColumns);
           return user;
         },
-        async updateEmail(sub, email) {
-          const [user] = await tx
-            .update(users)
-            .set({ email })
-            .where(eq(users.cognitoSub, sub))
-            .returning(userColumns);
-          return user;
+        async ensurePatientProfile(userId) {
+          await tx
+            .insert(patientProfiles)
+            .values({ userId })
+            .onConflictDoNothing({ target: patientProfiles.userId });
         },
       });
     },

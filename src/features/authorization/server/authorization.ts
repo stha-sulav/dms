@@ -31,11 +31,12 @@ export async function getPermissionAccess(permission: Permission) {
   const session = await getSession();
   switch (session.status) {
     case "authenticated": {
-      const dashboardPath = getDashboardPath(session.user.role);
-      if (dashboardPath && hasPermission(session.user.role, permission))
+      const dashboardPath = getDashboardPath(session.role);
+      if (dashboardPath && hasPermission(session.role, permission))
         return {
           status: "allowed",
           user: session.user,
+          role: session.role,
           identity: session.identity,
           dashboardPath,
         } as const;
@@ -61,5 +62,5 @@ export type ProtectedAccessFailure =
 export async function requirePermission(permission: Permission) {
   const access = await getPermissionAccess(permission);
   if (access.status !== "allowed") throw new AuthorizationError(access.status);
-  return access.user;
+  return { ...access.user, role: access.role };
 }

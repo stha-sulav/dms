@@ -29,11 +29,11 @@ export async function AccountDetails() {
             </div>
             <div>
               <dt className="font-medium">Application role</dt>
-              <dd>{access.user.role}</dd>
+              <dd>{access.role}</dd>
             </div>
             <div>
               <dt className="font-medium">Account status</dt>
-              <dd>{access.user.status}</dd>
+              <dd>Enabled</dd>
             </div>
           </dl>
           <Link

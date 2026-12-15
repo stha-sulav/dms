@@ -1,12 +1,19 @@
 "use client";
 
 import { CheckCircle2, LoaderCircle } from "lucide-react";
-import { useEffect, useRef, useState, useTransition } from "react";
+import {
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import {
   type EmailConfirmationResult,
   type ResendConfirmationResult,
   submitConfirmationResend,
   submitEmailConfirmation,
+  submitPatientSetupRetry,
 } from "@/features/auth/server/email-verification-actions";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
@@ -114,8 +121,7 @@ function EmailVerificationForm({ initialEmail }: { initialEmail: string }) {
             className="mt-1 text-sm leading-relaxed text-muted-foreground"
             id="verification-success"
           >
-            Your email has been verified successfully. You can now sign in to
-            your account.
+            Your patient account is ready. You can now sign in.
           </p>
         </div>
       </div>
@@ -237,7 +243,7 @@ function EmailVerificationForm({ initialEmail }: { initialEmail: string }) {
           {feedback && "message" in feedback && (
             <p
               className={
-                feedback.status === "error"
+                feedback.status !== "accepted"
                   ? "mt-4 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
                   : "mt-4 rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm dark:border-teal-900 dark:bg-teal-950/50"
               }
@@ -256,6 +262,56 @@ function EmailVerificationForm({ initialEmail }: { initialEmail: string }) {
               : "You can resend now.")}
         </output>
       </form>
+      <PatientSetupRetry email={email} />
     </>
+  );
+}
+
+function PatientSetupRetry({ email }: { email: string }) {
+  const [state, retry, pending] = useActionState(submitPatientSetupRetry, {
+    status: "idle",
+  });
+  return (
+    <details className="mt-5">
+      <summary className="cursor-pointer text-sm font-medium">
+        Retry patient account setup
+      </summary>
+      <form action={retry} className="mt-3 space-y-3">
+        <fieldset
+          className="space-y-3"
+          disabled={pending || state.status === "ready"}
+        >
+          <div className="space-y-2">
+            <Label htmlFor="setup-email">Email address</Label>
+            <Input
+              autoComplete="email"
+              defaultValue={email}
+              id="setup-email"
+              name="email"
+              required
+              type="email"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="setup-password">Password</Label>
+            <Input
+              autoComplete="current-password"
+              id="setup-password"
+              name="password"
+              required
+              type="password"
+            />
+          </div>
+          <Button type="submit" variant="outline">
+            {pending ? "Retrying…" : "Complete setup"}
+          </Button>
+        </fieldset>
+        {state.message && (
+          <p aria-live="polite" className="text-sm">
+            {state.message}
+          </p>
+        )}
+      </form>
+    </details>
   );
 }

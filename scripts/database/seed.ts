@@ -32,13 +32,10 @@ SELECT n, pg_temp.demo('u'||n) uid, pg_temp.demo('p'||n) pid,
  pg_temp.demo('u'||(36+(n-1)%3)) nutritionist
 FROM generate_series(1,30) n;
 
-INSERT INTO users(id,cognito_sub,full_name,email,role,timezone,created_at)
-SELECT pg_temp.demo('u'||i),pg_temp.demo('sub'||i),
+INSERT INTO users(id,full_name,timezone,created_at)
+SELECT pg_temp.demo('u'||i),
  (ARRAY['Asha','Samir','Nisha','Kiran','Riya','Milan','Sita','Arun'])[(i-1)%8+1] ||
  ' ' || (ARRAY['Thapa','Gurung','Rai','Shah','Karki'])[(i-1)/8+1] || ' (Demo)',
- 'dms.demo.'||i||'@example.test',
- (CASE WHEN i<=30 THEN 'PATIENT' WHEN i<=35 THEN 'DOCTOR'
- WHEN i<=38 THEN 'NUTRITIONIST' ELSE 'ADMIN' END)::user_role,
  'Asia/Kathmandu',current_date-80
 FROM generate_series(1,40) i;
 

@@ -1,0 +1,174 @@
+import "server-only";
+
+import {
+  type ApplicationRole,
+  getDashboardPath,
+  hasPermission,
+  type Permission,
+} from "@/features/authorization/role-policy";
+import type { SidebarIcon } from "./sidebar-icons";
+import type { SidebarRoute } from "./sidebar-route";
+
+type ItemDetails = {
+  id: string;
+  label: string;
+  icon: SidebarIcon;
+  breadcrumbLabel?: string;
+};
+
+type NavigationItem = ItemDetails & {
+  destination: "dashboard" | (SidebarRoute & { permission: Permission }) | null;
+};
+
+export type SidebarNavigation = {
+  workspace: string;
+  groups: {
+    id: string;
+    label: string;
+    items: (ItemDetails & SidebarRoute)[];
+  }[];
+};
+
+const workspaces = {
+  PATIENT: "Patient workspace",
+  DOCTOR: "Doctor workspace",
+  NUTRITIONIST: "Nutritionist workspace",
+  ADMIN: "Administrator workspace",
+} satisfies Record<ApplicationRole, string>;
+
+const allRoles: readonly ApplicationRole[] = [
+  "PATIENT",
+  "DOCTOR",
+  "NUTRITIONIST",
+  "ADMIN",
+];
+
+const profile: NavigationItem = {
+  id: "profile",
+  label: "Profile",
+  breadcrumbLabel: "Account",
+  icon: "user",
+  destination: {
+    href: "/account",
+    match: "exact",
+    permission: "account:view-own",
+  },
+};
+
+function planned(id: string, label: string, icon: SidebarIcon): NavigationItem {
+  return { id, label, icon, destination: null };
+}
+
+const notifications = planned("notifications", "Notifications", "bell");
+const myPatients = planned("my-patients", "My Patients", "users");
+
+const navigation: readonly {
+  id: string;
+  label: string;
+  roles: readonly ApplicationRole[];
+  items: readonly NavigationItem[];
+}[] = [
+  {
+    id: "overview",
+    label: "Overview",
+    roles: allRoles,
+    items: [
+      {
+        id: "dashboard",
+        label: "Dashboard",
+        icon: "dashboard",
+        destination: "dashboard",
+      },
+    ],
+  },
+  {
+    id: "health-tracking",
+    label: "Health tracking",
+    roles: ["PATIENT"],
+    items: [
+      planned("blood-glucose", "Blood Glucose", "activity"),
+      planned("meal-tracking", "Meal Tracking", "utensils"),
+      planned("exercise", "Exercise", "activity"),
+      planned("medication-adherence", "Medication Adherence", "pill"),
+    ],
+  },
+  {
+    id: "my-care",
+    label: "My care",
+    roles: ["PATIENT"],
+    items: [
+      planned("prescriptions", "Prescriptions", "pill"),
+      planned("diet-plans", "Diet Plans", "utensils"),
+      planned("medical-feedback", "Medical Feedback", "notes"),
+    ],
+  },
+  {
+    id: "resources",
+    label: "Resources",
+    roles: ["PATIENT"],
+    items: [planned("education", "Education", "book"), notifications, profile],
+  },
+  {
+    id: "patient-care",
+    label: "Patient care",
+    roles: ["DOCTOR"],
+    items: [
+      myPatients,
+      planned("health-monitoring", "Health Monitoring", "activity"),
+      planned("prescriptions", "Prescriptions", "pill"),
+      planned("medication-adherence", "Medication Adherence", "pill"),
+      planned("medical-notes", "Medical Notes", "notes"),
+    ],
+  },
+  {
+    id: "patient-care",
+    label: "Patient care",
+    roles: ["NUTRITIONIST"],
+    items: [
+      myPatients,
+      planned("meal-history", "Meal History", "utensils"),
+      planned("nutritional-analysis", "Nutritional Analysis", "chart"),
+      planned("diet-plans", "Diet Plans", "utensils"),
+      planned("dietary-recommendations", "Dietary Recommendations", "notes"),
+    ],
+  },
+  {
+    id: "management",
+    label: "Management",
+    roles: ["ADMIN"],
+    items: [
+      planned("user-management", "User Management", "users"),
+      planned("care-assignments", "Care Assignments", "users"),
+      planned("educational-content", "Educational Content", "book"),
+      planned("system-statistics", "System Statistics", "chart"),
+    ],
+  },
+  {
+    id: "account",
+    label: "Account",
+    roles: ["DOCTOR", "NUTRITIONIST", "ADMIN"],
+    items: [notifications, profile],
+  },
+];
+
+export function getSidebarNavigation(role: ApplicationRole): SidebarNavigation {
+  const groups: SidebarNavigation["groups"] = [];
+  for (const group of navigation) {
+    if (!group.roles.includes(role)) continue;
+
+    const items: (typeof groups)[number]["items"] = [];
+    for (const { destination, ...item } of group.items) {
+      if (destination === "dashboard") {
+        const href = getDashboardPath(role);
+        if (href && hasPermission(role, `dashboard:${role.toLowerCase()}`))
+          items.push({ ...item, href, match: "exact" });
+      } else if (destination && hasPermission(role, destination.permission)) {
+        const { href, match } = destination;
+        items.push({ ...item, href, match });
+      }
+    }
+
+    if (items.length) groups.push({ id: group.id, label: group.label, items });
+  }
+  return { workspace: workspaces[role], groups };
+}

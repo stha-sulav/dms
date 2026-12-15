@@ -15,6 +15,13 @@
       "when": 1797273025748,
       "tag": "0001_updated_at",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797339621527,
+      "tag": "0002_cognito_user_identity",
+      "breakpoints": true
     }
   ]
 }

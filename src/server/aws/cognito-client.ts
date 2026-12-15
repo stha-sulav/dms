@@ -18,7 +18,11 @@ export function getCognitoConnection() {
 
   connection = {
     config,
-    client: new CognitoIdentityProviderClient({ region: config.region }),
+    client: new CognitoIdentityProviderClient({
+      region: config.region,
+      maxAttempts: 3,
+      retryMode: "standard",
+    }),
   };
   return connection;
 }

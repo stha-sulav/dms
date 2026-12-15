@@ -15,7 +15,7 @@ export type RegistrationState =
   | { status: "idle" }
   | { status: "error"; message: string; fieldErrors?: RegistrationFieldErrors }
   | { status: "check-email" }
-  | { status: "confirmed" };
+  | { status: "confirmed" | "ready" };
 
 export async function submitRegistration(
   _previousState: RegistrationState,
@@ -29,6 +29,7 @@ export async function submitRegistration(
   switch (outcome) {
     case "check-email":
     case "confirmed":
+    case "ready":
       return { status: outcome };
     case "invalid-password":
       return {

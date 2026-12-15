@@ -1,15 +1,4 @@
 import { pgEnum } from "drizzle-orm/pg-core";
-export const userRoleEnum = pgEnum("user_role", [
-	"PATIENT",
-	"DOCTOR",
-	"NUTRITIONIST",
-	"ADMIN",
-]);
-export const accountStatusEnum = pgEnum("account_status", [
-	"ACTIVE",
-	"INACTIVE",
-	"SUSPENDED",
-]);
 export const diabetesTypeEnum = pgEnum("diabetes_type", [
 	"TYPE_1",
 	"TYPE_2",

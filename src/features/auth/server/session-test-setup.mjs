@@ -2,6 +2,9 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { registerHooks } from "node:module";
 import { mock } from "node:test";
 import {
+  AdminAddUserToGroupCommand,
+  AdminGetUserCommand,
+  AdminListGroupsForUserCommand,
   ConfirmForgotPasswordCommand,
   ForgotPasswordCommand,
   GetUserCommand,
@@ -70,9 +73,65 @@ export const confirmReset = mock.fn(async (_command) => ({}));
  * @returns {Promise<Pick<import("@aws-sdk/client-cognito-identity-provider").GetUserCommandOutput, "UserAttributes" | "Username">>}
  */
 async function getCurrentUser(_command) {
-  return { UserAttributes: [], Username: "synthetic-user" };
+  return {
+    UserAttributes: [{ Name: "sub", Value: applicationUser.cognitoSub }],
+    Username: "synthetic-user",
+  };
 }
 export const getUser = mock.fn(getCurrentUser);
+/** @param {AdminListGroupsForUserCommand} _command
+ * @returns {Promise<Pick<import("@aws-sdk/client-cognito-identity-provider").AdminListGroupsForUserCommandOutput, "Groups" | "NextToken">>}
+ */
+async function readGroups(_command) {
+  return { Groups: [{ GroupName: "PATIENT" }] };
+}
+export const listGroups = mock.fn(readGroups);
+/** @param {AdminGetUserCommand} _command
+ * @returns {Promise<Omit<import("@aws-sdk/client-cognito-identity-provider").AdminGetUserCommandOutput, "$metadata">>}
+ */
+async function readProvisioningUser(_command) {
+  throw new Error("Unexpected Cognito provisioning user lookup");
+}
+export const adminGetUser = mock.fn(readProvisioningUser);
+/** @param {AdminAddUserToGroupCommand} _command
+ * @returns {Promise<object>}
+ */
+async function assignGroup(_command) {
+  throw new Error("Unexpected Cognito group assignment");
+}
+export const addToGroup = mock.fn(assignGroup);
+const provisioned = new Set();
+let databaseQueue = Promise.resolve();
+export function resetProvisioning() {
+  provisioned.clear();
+  databaseQueue = Promise.resolve();
+  completeProvisioning.mock.restore();
+  completeProvisioning.mock.resetCalls();
+}
+/** @param {string} subject */
+async function recordProvisioning(subject) {
+  provisioned.add(subject);
+}
+export const completeProvisioning = mock.fn(recordProvisioning);
+/**
+ * @template T
+ * @param {string} userPoolId
+ * @param {string} sub
+ * @param {(state: {completed: boolean, hasProfile: boolean}, complete: () => Promise<void>) => Promise<T>} run
+ */
+export async function withPatientProvisioning(userPoolId, sub, run) {
+  const subject = JSON.stringify([userPoolId, sub]);
+  const pending = databaseQueue.then(() =>
+    run({ completed: provisioned.has(subject), hasProfile: false }, () =>
+      completeProvisioning(subject),
+    ),
+  );
+  databaseQueue = pending.then(
+    () => {},
+    () => {},
+  );
+  return pending;
+}
 const connection = {
   client: {
     send(command) {
@@ -83,6 +142,11 @@ const connection = {
       if (command instanceof ConfirmForgotPasswordCommand)
         return confirmReset(command);
       if (command instanceof GetUserCommand) return getUser(command);
+      if (command instanceof AdminListGroupsForUserCommand)
+        return listGroups(command);
+      if (command instanceof AdminGetUserCommand) return adminGetUser(command);
+      if (command instanceof AdminAddUserToGroupCommand)
+        return addToGroup(command);
       return getRegistrationConnection().client.send(command);
     },
   },
@@ -103,14 +167,11 @@ export const setCookie = mock.fn((name, value, options) => {
 });
 export const requestHeaders = new Headers();
 
-/** @type {import("../../users/server/user-repository").ApplicationUser} */
+/** @satisfies {import("../../users/server/user-repository").ApplicationUser} */
 export const applicationUser = {
   id: "9531065a-8046-49eb-be99-69620e979e76",
   cognitoSub: "d7757457-2039-45d6-9094-0148b0320340",
-  email: "patient@example.test",
   fullName: "Established Patient Name",
-  role: "PATIENT",
-  status: "ACTIVE",
   timezone: "UTC",
 };
 
@@ -121,37 +182,28 @@ async function lookupUser(sub) {
 
 export const findUserByCognitoSub = mock.fn(lookupUser);
 export const lockUserByCognitoSub = mock.fn(lookupUser);
-/** @type {import("../../users/server/user-repository").UserSynchronizationQueries["findEmailOwner"]} */
-async function lookupEmailOwner() {
-  return undefined;
-}
-export const findEmailOwner = mock.fn(lookupEmailOwner);
-/** @type {import("../../users/server/user-repository").UserSynchronizationQueries["createPublicPatient"]} */
+/** @type {import("../../users/server/user-repository").UserSynchronizationQueries["createProfile"]} */
 async function insertUser(identity) {
   return { ...applicationUser, ...identity };
 }
-export const createPublicPatient = mock.fn(insertUser);
-/** @type {import("../../users/server/user-repository").UserSynchronizationQueries["updateEmail"]} */
-async function changeEmail(sub, email) {
-  const user = await lookupUser(sub);
-  return user && { ...user, email };
-}
-export const updateEmail = mock.fn(changeEmail);
+export const createProfile = mock.fn(insertUser);
+/** @type {import("../../users/server/user-repository").UserSynchronizationQueries["ensurePatientProfile"]} */
+async function insertPatientProfile(_userId) {}
+export const ensurePatientProfile = mock.fn(insertPatientProfile);
 /** @template T
  * @param {(queries: import("../../users/server/user-repository").UserSynchronizationQueries) => Promise<T>} synchronize
  */
 export async function withUserSynchronization(synchronize) {
   return synchronize({
     lockUserByCognitoSub,
-    findEmailOwner,
-    createPublicPatient,
-    updateEmail,
+    createProfile,
+    ensurePatientProfile,
   });
 }
 
 /** @param {{ text: string }} _query
  * @param {unknown[]} _params
- * @returns {Promise<{ rows: unknown[][] }>}
+ * @returns {Promise<{ rows: unknown[] }>}
  */
 async function rejectUnexpectedQuery(_query, _params) {
   throw new Error("Unexpected query in mocked PostgreSQL driver.");
@@ -178,6 +230,8 @@ registerHooks({
       ["@/db", "@/server/aws/cognito-client", "next/headers"].includes(
         specifier,
       ) ||
+      (specifier === "./patient-provisioning-repository" &&
+        context.parentURL?.endsWith("/public-patient-provisioning.ts")) ||
       (specifier === "./user-repository" &&
         context.parentURL &&
         /\/users\/server\/user-synchronization\.(ts|js)$/.test(

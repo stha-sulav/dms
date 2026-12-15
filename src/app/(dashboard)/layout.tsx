@@ -1,28 +1,81 @@
-import { HeartPulse } from "lucide-react";
+import { cookies } from "next/headers";
 import { type ReactNode, Suspense } from "react";
+import { getPermissionAccess } from "@/features/authorization/server/authorization";
+import { ApplicationHeader } from "@/features/navigation/application-header";
+import { DesktopSidebar } from "@/features/navigation/desktop-sidebar";
+import {
+  PatientBottomNavigation,
+  WorkspaceMobileNavigation,
+} from "@/features/navigation/mobile-navigation";
+import { NavigationBreadcrumbs } from "@/features/navigation/navigation-breadcrumbs";
+import { getSidebarNavigation } from "@/features/navigation/sidebar-navigation";
+import {
+  isSidebarExpanded,
+  SIDEBAR_PREFERENCE_COOKIE,
+} from "@/features/navigation/sidebar-preference";
+import { ApplicationShell } from "@/shared/components/application-shell";
+
+async function AuthenticatedShell({ children }: { children: ReactNode }) {
+  const access = await getPermissionAccess("account:view-own");
+  const profile =
+    access.status === "allowed"
+      ? {
+          fullName: access.user.fullName,
+          email: access.identity.email,
+          role: access.role,
+        }
+      : undefined;
+  const navigation = profile ? getSidebarNavigation(profile.role) : undefined;
+  const isPatient = profile?.role === "PATIENT";
+  const sidebar = navigation ? (
+    <DesktopSidebar
+      initiallyExpanded={isSidebarExpanded(
+        (await cookies()).get(SIDEBAR_PREFERENCE_COOKIE)?.value,
+      )}
+      navigation={navigation}
+    />
+  ) : undefined;
+
+  return (
+    <ApplicationShell
+      bottomNavigation={
+        navigation && isPatient ? (
+          <PatientBottomNavigation navigation={navigation} />
+        ) : undefined
+      }
+      header={
+        <ApplicationHeader
+          breadcrumbs={
+            navigation && <NavigationBreadcrumbs navigation={navigation} />
+          }
+          hasDesktopSidebar={Boolean(sidebar)}
+          navigation={
+            navigation && !isPatient ? (
+              <WorkspaceMobileNavigation navigation={navigation} />
+            ) : undefined
+          }
+          profile={profile}
+        />
+      }
+      sidebar={sidebar}
+    >
+      {children}
+    </ApplicationShell>
+  );
+}
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   return (
-    <main className="flex flex-1 flex-col bg-muted/50 px-4 py-8 sm:px-8 sm:py-12">
-      <div className="mx-auto w-full max-w-4xl">
-        <header className="mb-6 flex items-center gap-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-200">
-            <HeartPulse aria-hidden="true" className="size-5" />
-          </span>
-          <span className="text-sm font-semibold sm:text-base">
-            Diabetes Management System
-          </span>
-        </header>
-        <Suspense
-          fallback={
-            <output className="block text-sm text-muted-foreground">
-              Checking your session…
-            </output>
-          }
-        >
-          {children}
-        </Suspense>
-      </div>
-    </main>
+    <Suspense
+      fallback={
+        <ApplicationShell header={<ApplicationHeader />}>
+          <output className="block text-sm text-muted-foreground">
+            Checking your session…
+          </output>
+        </ApplicationShell>
+      }
+    >
+      <AuthenticatedShell>{children}</AuthenticatedShell>
+    </Suspense>
   );
 }

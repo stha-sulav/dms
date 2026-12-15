@@ -91,6 +91,8 @@ for (const [appearance, selector] of [
       checkContrast(token, "card", 3);
       checkContrast(token, "background", 3);
     }
+    checkContrast("sidebar-ring", "sidebar", 3);
+    checkContrast("sidebar-primary", "sidebar-accent", 3);
 
     for (const status of [
       "success",

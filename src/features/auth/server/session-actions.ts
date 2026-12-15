@@ -51,13 +51,17 @@ export async function submitLogin(
         status: "error",
         message: "Too many attempts. Wait a few minutes and try again.",
       };
+    case "not-provisioned":
+      return {
+        status: "error",
+        message:
+          "Your account is not set up for application access yet. If you registered as a patient, open Verify email to retry setup, or contact your account administrator.",
+      };
     case "invalid-identity":
     case "unverified-email":
-    case "identity-conflict":
     case "missing-user":
-    case "inactive":
-    case "suspended":
-    case "unsupported-status":
+    case "denied":
+    case "token-rejected":
     case "unsupported-role":
       return {
         status: "error",

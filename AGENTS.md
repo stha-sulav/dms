@@ -740,3 +740,56 @@ Do not provide long explanations, unnecessary code dumps,
 or unrelated suggestions.
 
 Omit sections that are not relevant to the task.
+
+## AWS Academy Learner Lab Constraints
+
+All cloud development, integration testing and deployment
+must use AWS Academy Learner Lab.
+
+### Mandatory requirements
+
+- Design all AWS integrations for Learner Lab compatibility.
+- Do not assume unrestricted AWS administrator permissions.
+- Do not depend on creating custom IAM users, roles or policies.
+- Reuse existing LabRole and LabInstanceProfile where permitted.
+- Verify AWS service and API permissions before relying on them.
+- Never hardcode temporary AWS credentials.
+- Do not require a separate personal AWS account.
+- Consider lab session expiry, resource quotas and budget.
+- Report permission restrictions before proposing alternatives.
+- Do not weaken security to bypass lab restrictions.
+
+### Authentication and authorization
+
+- Amazon Cognito handles authentication.
+- Cognito Groups are the authoritative application role source.
+- Use verified access-token group claims for RBAC.
+- Retain Cognito GetUser token acceptance checks.
+- Target a five-minute access-token lifetime.
+- Routine authorization must not depend on custom IAM policies.
+- PostgreSQL handles application data, record ownership
+  and patient-provider assignments.
+
+### Deployment
+
+- Amazon RDS PostgreSQL for database hosting.
+- Elastic Beanstalk as the preferred compute service.
+- Amazon EC2 as an approved alternative if required.
+- Use existing permitted service roles.
+- Verify actual Learner Lab permissions before deployment.
+
+### Task 2 integration
+
+Use permitted AWS services, including where available:
+
+- AWS Lambda
+- Amazon API Gateway
+- Amazon S3
+- Amazon SQS
+- Amazon SNS
+- Amazon CloudWatch
+
+Do not assume every service or API operation is permitted.
+
+Use synthetic patient data for all development,
+testing and demonstrations.

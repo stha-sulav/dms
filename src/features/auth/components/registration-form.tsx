@@ -44,8 +44,13 @@ export function RegistrationForm() {
     if (state.status !== "idle") feedbackRef.current?.focus();
   }, [state]);
 
-  if (state.status === "check-email" || state.status === "confirmed") {
-    const isConfirmed = state.status === "confirmed";
+  if (
+    state.status === "check-email" ||
+    state.status === "confirmed" ||
+    state.status === "ready"
+  ) {
+    const isReady = state.status === "ready";
+    const isConfirmed = state.status !== "check-email";
     const Icon = isConfirmed ? CheckCircle2 : Mail;
 
     return (
@@ -63,22 +68,26 @@ export function RegistrationForm() {
             {isConfirmed ? "Account confirmed" : "Check your email"}
           </h2>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-            {isConfirmed
-              ? "Your patient account is confirmed. No email verification is needed."
-              : "If a verification email arrives, use the code to verify your email. Check your spam folder if you do not see a message."}
+            {isReady
+              ? "Your patient account is ready. You can now sign in."
+              : isConfirmed
+                ? "Your email is confirmed. Continue to patient account setup before signing in."
+                : "If a verification email arrives, use the code to verify your email. Check your spam folder if you do not see a message."}
           </p>
-          {!isConfirmed && (
-            <Link
-              className="mt-3 inline-flex min-h-9 items-center font-medium underline underline-offset-4"
-              href="/verify-email"
-              onNavigate={() => {
-                const email = emailSchema.safeParse(identity.email);
-                setRegistrationEmail(email.success ? email.data : "");
-              }}
-            >
-              Continue to email verification
-            </Link>
-          )}
+          <Link
+            className="mt-3 inline-flex min-h-9 items-center font-medium underline underline-offset-4"
+            href={isReady ? "/login" : "/verify-email"}
+            onNavigate={() => {
+              const email = emailSchema.safeParse(identity.email);
+              setRegistrationEmail(email.success ? email.data : "");
+            }}
+          >
+            {isReady
+              ? "Sign in"
+              : isConfirmed
+                ? "Continue to patient account setup"
+                : "Continue to email verification"}
+          </Link>
         </div>
       </div>
     );

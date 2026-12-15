@@ -5,7 +5,6 @@ import { type AnyPgColumn, QueryBuilder } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { careAssignments } from "@/db/schema/care-assignments";
 import { patientProfiles } from "@/db/schema/patient-profiles";
-import { users } from "@/db/schema/users";
 import {
   isPatientRecordPermission,
   isProviderRecordPermission,
@@ -35,13 +34,10 @@ export async function patientOwnershipScope(
     query
       .select({ id: patientProfiles.id })
       .from(patientProfiles)
-      .innerJoin(users, eq(users.id, patientProfiles.userId))
       .where(
         and(
           eq(patientProfiles.id, patientProfileId),
           eq(patientProfiles.userId, user.id),
-          eq(users.status, "ACTIVE"),
-          eq(users.role, user.role),
         ),
       ),
   );
@@ -70,15 +66,12 @@ export async function activeCareAssignmentScope(
         careAssignments,
         eq(careAssignments.patientId, patientProfiles.id),
       )
-      .innerJoin(users, eq(users.id, careAssignments.providerId))
       .where(
         and(
           eq(patientProfiles.id, patientProfileId),
           eq(careAssignments.providerId, user.id),
           eq(careAssignments.status, "ACTIVE"),
           isNull(careAssignments.revokedAt),
-          eq(users.status, "ACTIVE"),
-          eq(users.role, user.role),
         ),
       ),
   );

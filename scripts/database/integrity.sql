@@ -94,9 +94,6 @@ BEGIN
  PERFORM pg_temp.reject_write($q$UPDATE prescriptions SET end_date=start_date-1 WHERE id=(SELECT id FROM prescriptions LIMIT 1)$q$, '23514', 'chk_prescriptions_dates');
  PERFORM pg_temp.reject_write($q$UPDATE prescriptions SET reminder_times=ARRAY[NULL::time] WHERE id=(SELECT id FROM prescriptions LIMIT 1)$q$, '23514', 'chk_prescriptions_reminder_times');
  PERFORM pg_temp.reject_write($q$UPDATE users SET full_name='   ' WHERE id=(SELECT id FROM users LIMIT 1)$q$, '23514', 'chk_users_full_name_not_blank');
- PERFORM pg_temp.reject_write($q$UPDATE users SET email='   ' WHERE id=(SELECT id FROM users LIMIT 1)$q$, '23514', 'chk_users_email_not_blank');
- PERFORM pg_temp.reject_write($q$UPDATE users SET email=' padded@example.test ' WHERE id=(SELECT id FROM users LIMIT 1)$q$, '23514', 'chk_users_email_trimmed');
- PERFORM pg_temp.reject_write($q$UPDATE users SET phone_number='   ' WHERE id=(SELECT id FROM users LIMIT 1)$q$, '23514', 'chk_users_phone_not_blank');
  PERFORM pg_temp.reject_write($q$UPDATE users SET timezone='   ' WHERE id=(SELECT id FROM users LIMIT 1)$q$, '23514', 'chk_users_timezone_not_blank');
  PERFORM pg_temp.reject_write($q$UPDATE care_assignments SET patient_id=gen_random_uuid() WHERE id=(SELECT id FROM care_assignments LIMIT 1)$q$, '23503', 'care_assignments_patient_id_patient_profiles_id_fk');
  PERFORM pg_temp.reject_write($q$UPDATE care_assignments SET provider_id=gen_random_uuid() WHERE id=(SELECT id FROM care_assignments LIMIT 1)$q$, '23503', 'care_assignments_provider_id_users_id_fk');
@@ -114,10 +111,14 @@ BEGIN
  PERFORM pg_temp.reject_write($q$UPDATE patient_profiles SET user_id=gen_random_uuid() WHERE id=(SELECT id FROM patient_profiles LIMIT 1)$q$, '23503', 'patient_profiles_user_id_users_id_fk');
  PERFORM pg_temp.reject_write($q$UPDATE prescriptions SET patient_id=gen_random_uuid() WHERE id=(SELECT id FROM prescriptions LIMIT 1)$q$, '23503', 'prescriptions_patient_id_patient_profiles_id_fk');
  PERFORM pg_temp.reject_write($q$UPDATE prescriptions SET doctor_id=gen_random_uuid() WHERE id=(SELECT id FROM prescriptions LIMIT 1)$q$, '23503', 'prescriptions_doctor_id_users_id_fk');
- PERFORM pg_temp.reject_write($q$INSERT INTO users(cognito_sub,full_name,email,role) SELECT gen_random_uuid(),'Demo',upper(email),role FROM users LIMIT 1$q$, '23505', 'uq_users_email');
  PERFORM pg_temp.reject_write($q$INSERT INTO care_assignments(patient_id,provider_id) SELECT patient_id,provider_id FROM care_assignments WHERE status='ACTIVE' LIMIT 1$q$, '23505', 'uq_care_current_assignment');
  PERFORM pg_temp.reject_write($q$INSERT INTO medication_logs(prescription_id,scheduled_at,status) SELECT prescription_id,scheduled_at,'MISSED' FROM medication_logs LIMIT 1$q$, '23505', 'medication_logs_prescription_id_scheduled_at_key');
- PERFORM pg_temp.reject_write($q$INSERT INTO users(cognito_sub,full_name,email,role) SELECT cognito_sub,'Demo','unique-test@example.test',role FROM users LIMIT 1$q$, '23505', 'users_cognito_sub_unique');
+ DECLARE synthetic_sub uuid := gen_random_uuid();
+ BEGIN
+   INSERT INTO users(full_name) VALUES ('Unlinked integrity fixture'), ('Second unlinked integrity fixture');
+   INSERT INTO users(cognito_sub,full_name) VALUES (synthetic_sub, 'Linked integrity fixture');
+   PERFORM pg_temp.reject_write(format('INSERT INTO users(cognito_sub,full_name) VALUES (%L,''Duplicate subject'')', synthetic_sub), '23505', 'users_cognito_sub_unique');
+ END;
  PERFORM pg_temp.reject_write($q$INSERT INTO patient_profiles(user_id) SELECT user_id FROM patient_profiles LIMIT 1$q$, '23505', 'patient_profiles_user_id_unique');
  PERFORM pg_temp.reject_write($q$INSERT INTO educational_articles(author_id,title,slug,category,content) SELECT author_id,title,slug,category,content FROM educational_articles LIMIT 1$q$, '23505', 'educational_articles_slug_unique');
  UPDATE notifications SET deduplication_key='demo-integrity-test' WHERE id=(SELECT id FROM notifications LIMIT 1);
