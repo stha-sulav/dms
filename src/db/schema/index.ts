@@ -11,4 +11,5 @@ export * from "./medication-logs";
 export * from "./notifications";
 export * from "./patient-profiles";
 export * from "./prescriptions";
+export * from "./professional-provisioning";
 export * from "./users";

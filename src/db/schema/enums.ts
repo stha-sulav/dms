@@ -7,6 +7,7 @@ export const assignmentStatusEnum = pgEnum("assignment_status", [
   "ACTIVE",
   "REVOKED",
 ]);
+export const careScopeEnum = pgEnum("care_scope", ["MEDICAL", "NUTRITION"]);
 export const glucoseContextEnum = pgEnum("glucose_context", [
   "FASTING",
   "BEFORE_MEAL",

@@ -1,6 +1,9 @@
 import "server-only";
 
-import { getSession } from "@/features/auth/server/session";
+import {
+  getFreshEnabledSession,
+  getSession,
+} from "@/features/auth/server/session";
 import {
   type DashboardPath,
   getDashboardPath,
@@ -27,8 +30,14 @@ export class AuthorizationError extends Error {
   }
 }
 
-export async function getPermissionAccess(permission: Permission) {
-  const session = await getSession();
+export async function getPermissionAccess(
+  permission: Permission,
+  options?: { requireEnabled?: boolean; requireVerifiedEmail?: boolean },
+) {
+  const session =
+    options?.requireEnabled || options?.requireVerifiedEmail
+      ? await getFreshEnabledSession(options)
+      : await getSession();
   switch (session.status) {
     case "authenticated": {
       const dashboardPath = getDashboardPath(session.role);
@@ -59,8 +68,11 @@ export type ProtectedAccessFailure =
   | { status: "renewable" | "unavailable" }
   | { status: "forbidden"; dashboardPath?: DashboardPath };
 
-export async function requirePermission(permission: Permission) {
-  const access = await getPermissionAccess(permission);
+export async function requirePermission(
+  permission: Permission,
+  options?: { requireEnabled?: boolean },
+) {
+  const access = await getPermissionAccess(permission, options);
   if (access.status !== "allowed") throw new AuthorizationError(access.status);
   return { ...access.user, role: access.role };
 }

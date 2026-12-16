@@ -6,7 +6,7 @@ import { readCognitoConfig } from "@/server/config/cognito-config";
 let connection:
   | {
       client: CognitoIdentityProviderClient;
-      challengeClient: CognitoIdentityProviderClient;
+      singleAttemptClient: CognitoIdentityProviderClient;
       config: NonNullable<ReturnType<typeof readCognitoConfig>>;
     }
   | undefined;
@@ -19,7 +19,7 @@ export function getCognitoConnection() {
 
   connection = {
     config,
-    challengeClient: new CognitoIdentityProviderClient({
+    singleAttemptClient: new CognitoIdentityProviderClient({
       region: config.region,
       maxAttempts: 1,
     }),

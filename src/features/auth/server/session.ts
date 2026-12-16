@@ -2,6 +2,7 @@ import "server-only";
 
 import { cookies } from "next/headers";
 import { cache } from "react";
+import { professionalProvisioningEnabled } from "@/features/admin-users/server/professional-provisioning";
 import { getDashboardPath } from "@/features/authorization/role-policy";
 import {
   getApplicationProfile,
@@ -31,6 +32,10 @@ import {
   discardPasswordChallenge,
 } from "./password-challenge-state";
 import {
+  beginProfessionalEmailVerification,
+  manageProfessionalVerification,
+} from "./professional-email-verification";
+import {
   clearSessionCookies,
   epochSeconds,
   REFRESH_LIFETIME,
@@ -39,12 +44,23 @@ import {
   setSessionCookies,
 } from "./session-cookies";
 
-function reportSignInFailure(stage: string, status = "unavailable") {
+function reportSignInFailure(
+  stage: string,
+  status = "unavailable",
+  code?: string,
+) {
   if (process.env.NODE_ENV === "development")
-    console.warn("Sign-in diagnostic", { stage, status });
+    console.warn("Sign-in diagnostic", {
+      stage,
+      status,
+      ...(code ? { code } : {}),
+    });
 }
 
-async function inspectSession(store: Awaited<ReturnType<typeof cookies>>) {
+async function inspectSession(
+  store: Awaited<ReturnType<typeof cookies>>,
+  freshAccount?: { requireVerifiedEmail?: boolean },
+) {
   const { access, id, refresh, session } = readSessionCookies(store);
   if (!session || !refresh) return { status: "signed-out" } as const;
   const key = readSessionKey();
@@ -62,6 +78,16 @@ async function inspectSession(store: Awaited<ReturnType<typeof cookies>>) {
         if (authorized.status === "token-rejected")
           return { status: "signed-out" } as const;
         if (authorized.status === "stale-role") break;
+        if (freshAccount && authorized.status === "authenticated") {
+          const enabled = await checkCognitoAccountEnabled(
+            verified,
+            freshAccount,
+          );
+          if (enabled.status === "unavailable")
+            return { status: "unavailable" } as const;
+          if (enabled.status !== "enabled")
+            return { status: "denied" } as const;
+        }
         return authorized;
       }
       case "expired":
@@ -82,7 +108,8 @@ async function authorizeSession(
 ) {
   const access = await checkCognitoAccess(verified, accessToken);
   if (access.status === "unavailable") {
-    if (synchronize) reportSignInFailure(access.operation);
+    if (synchronize)
+      reportSignInFailure(access.operation, access.status, access.code);
     return { status: access.status } as const;
   }
   if (access.status !== "allowed") return access;
@@ -117,6 +144,14 @@ export const getSession = cache(async (): Promise<Session> => {
   return { status: session.status };
 });
 
+export async function getFreshEnabledSession(
+  options: { requireVerifiedEmail?: boolean } = {},
+): Promise<Session> {
+  const session = await inspectSession(await cookies(), options);
+  if (session.status === "authenticated") return session;
+  return { status: session.status };
+}
+
 export async function startSession(credentials: LoginInput) {
   const key = readSessionKey();
   if (!key) {
@@ -126,6 +161,7 @@ export async function startSession(credentials: LoginInput) {
   const refreshExpiresAt = epochSeconds() + REFRESH_LIFETIME;
   const store = await cookies();
   discardPasswordChallenge(store);
+  await manageProfessionalVerification(store, "cancel");
   const outcome = await authenticateWithPassword(credentials);
   if (outcome.status === "password-challenge") {
     if (beginPasswordChallenge(store, outcome.challenge))
@@ -169,7 +205,18 @@ async function completeSignIn(
   const verified = await verifyCognitoTokens(
     tokens.accessToken,
     tokens.idToken,
+    professionalProvisioningEnabled(),
   );
+  if (verified.status === "professional-email-candidate") {
+    if (
+      (expectedUsername === undefined ||
+        expectedUsername === verified.username) &&
+      (await beginProfessionalEmailVerification(store, verified, tokens))
+    )
+      return { status: "professional-verification" } as const;
+    await revokeCognitoToken(tokens.refreshToken);
+    return { status: "unverified-email" } as const;
+  }
   if (verified.status === "unverified-email") {
     await revokeCognitoToken(tokens.refreshToken);
     return { status: "unverified-email" } as const;
@@ -183,11 +230,12 @@ async function completeSignIn(
     const state =
       verified.username === expectedUsername
         ? await checkCognitoAccountEnabled(verified)
-        : "denied";
-    if (state !== "enabled") {
-      if (state === "unavailable") reportSignInFailure("AdminGetUser");
+        : ({ status: "denied" } as const);
+    if (state.status !== "enabled") {
+      if (state.status === "unavailable")
+        reportSignInFailure("AdminGetUser", state.status, state.code);
       await revokeCognitoToken(tokens.refreshToken);
-      return { status: state };
+      return { status: state.status };
     }
   }
 
@@ -272,6 +320,7 @@ export async function endSession() {
     if (refresh) await revokeCognitoToken(refresh);
   } finally {
     discardPasswordChallenge(store);
+    await manageProfessionalVerification(store, "cancel");
     clearSessionCookies(store);
   }
 }

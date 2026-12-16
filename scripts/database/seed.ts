@@ -43,11 +43,12 @@ INSERT INTO patient_profiles(id,user_id,date_of_birth,diabetes_type,created_at)
 SELECT pid,uid, date '1970-01-01'+n*353,
  (CASE WHEN n%3=0 THEN 'TYPE_1' ELSE 'TYPE_2' END)::diabetes_type,current_date-75 FROM people;
 
-INSERT INTO care_assignments(id,patient_id,provider_id,status,assigned_at,revoked_at)
+INSERT INTO care_assignments(id,patient_id,provider_id,status,care_scope,assigned_at,revoked_at)
 SELECT pg_temp.demo('a'||n||'-'||k),pid,
  CASE WHEN k=1 THEN doctor WHEN k=2 THEN nutritionist WHEN k=3 THEN doctor
  ELSE pg_temp.demo('u'||(31+n%5)) END,
  (CASE WHEN k=3 THEN 'REVOKED' WHEN k=4 THEN 'PENDING' ELSE 'ACTIVE' END)::assignment_status,
+ (CASE WHEN k=2 THEN 'NUTRITION' ELSE 'MEDICAL' END)::care_scope,
  CASE WHEN k=3 THEN current_date-70 WHEN k=4 THEN current_date-1 ELSE current_date-50 END,
  CASE WHEN k=3 THEN current_date-60 END
 FROM people CROSS JOIN generate_series(1,4) k WHERE k<=2 OR n<=3;

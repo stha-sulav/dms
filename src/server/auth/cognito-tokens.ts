@@ -29,6 +29,16 @@ export type VerifiedTokens = {
   idExpiresAt: number;
 };
 
+export type UnverifiedEmailTokens = Omit<
+  VerifiedTokens,
+  "status" | "identity"
+> & {
+  status: "professional-email-candidate";
+  identity: Omit<AuthenticatedIdentity, "emailVerified"> & {
+    emailVerified: false;
+  };
+};
+
 type VerificationFailure = {
   status: "invalid" | "expired" | "unverified-email" | "unavailable";
 };
@@ -60,7 +70,8 @@ export function createCognitoTokenVerifier(
   return async function verify(
     accessToken: string,
     idToken: string,
-  ): Promise<VerifiedTokens | VerificationFailure> {
+    allowProfessionalEmailCandidate = false,
+  ): Promise<VerifiedTokens | VerificationFailure | UnverifiedEmailTokens> {
     const results = await Promise.allSettled([
       accessVerifier.verify(accessToken),
       idVerifier.verify(idToken),
@@ -109,25 +120,44 @@ export function createCognitoTokenVerifier(
 
     const { email, email_verified: emailVerified, name } = idResult.value;
     const verifiedEmail = verifiedEmailSchema.safeParse(email);
-    if (emailVerified !== true || !verifiedEmail.success)
-      return { status: "unverified-email" };
-
-    return {
-      status: "verified",
+    const common = {
       username: username.data,
       groups: accessResult.value["cognito:groups"],
       canCheckSession:
         accessResult.value.scope
           ?.split(" ")
           .includes("aws.cognito.signin.user.admin") ?? false,
+      accessExpiresAt: access.data.exp,
+      idExpiresAt: id.data.exp,
+    };
+    if (
+      (emailVerified === false || emailVerified === undefined) &&
+      allowProfessionalEmailCandidate &&
+      verifiedEmail.success &&
+      idResult.value["cognito:username"] === username.data
+    ) {
+      return {
+        ...common,
+        status: "professional-email-candidate",
+        identity: {
+          sub: id.data.sub,
+          email: verifiedEmail.data,
+          emailVerified: false,
+        },
+      };
+    }
+    if (emailVerified !== true || !verifiedEmail.success)
+      return { status: "unverified-email" };
+
+    return {
+      status: "verified",
+      ...common,
       identity: {
         sub: id.data.sub,
         email: verifiedEmail.data,
         emailVerified,
         ...(typeof name === "string" && name.trim() ? { name } : {}),
       },
-      accessExpiresAt: access.data.exp,
-      idExpiresAt: id.data.exp,
     };
   };
 }
@@ -137,6 +167,7 @@ let verifier: ReturnType<typeof createCognitoTokenVerifier> | undefined;
 export async function verifyCognitoTokens(
   accessToken: string,
   idToken: string,
+  allowProfessionalEmailCandidate = false,
 ) {
   if (!verifier) {
     const config = readCognitoConfig();
@@ -151,5 +182,5 @@ export async function verifyCognitoTokens(
       return { status: "unavailable" } as const;
     }
   }
-  return verifier(accessToken, idToken);
+  return verifier(accessToken, idToken, allowProfessionalEmailCandidate);
 }

@@ -19,6 +19,8 @@ test("patient Home is current on the dashboard and More contains only available 
       items.map(({ label, href }) => [label, href]),
     ),
     [
+      ["Blood Glucose", "/patient/glucose"],
+      ["My Care Team", "/patient/care-team"],
       ["Profile", "/account"],
       ["Health profile", "/patient/profile"],
     ],
@@ -38,6 +40,19 @@ test("patient Home is current on the dashboard and More contains only available 
   assert.match(trigger, /aria-label="More"/);
   assert.match(trigger, /aria-haspopup="dialog"/);
   assert.doesNotMatch(markup, /Track|Medication|Open workspace navigation/);
+});
+
+test("patient care team uses the existing More menu and generic breadcrumb", () => {
+  const navigation = getSidebarNavigation("PATIENT");
+  const markup = renderToStaticMarkup(
+    <PathnameContext.Provider value="/patient/care-team">
+      <NavigationBreadcrumbs navigation={navigation} />
+      <PatientBottomNavigation navigation={navigation} />
+    </PathnameContext.Provider>,
+  );
+  assert.match(markup, /aria-current="page"[^>]*>My Care Team<\/span>/);
+  assert.match(markup, /aria-label="More, contains current page"/);
+  assert.match(markup, /href="\/patient\/dashboard"/);
 });
 
 test("More identifies the active profile without claiming to be the current page", () => {
@@ -85,9 +100,62 @@ test("account breadcrumbs link only to the authorized role dashboard", () => {
   }
 });
 
+for (const role of ["DOCTOR", "NUTRITIONIST"] as const) {
+  test(`${role} patient breadcrumbs use generic labels and the same workspace link`, () => {
+    const directory = `/${role.toLowerCase()}/patients`;
+    const navigation = getSidebarNavigation(role);
+    for (const [path, label] of [
+      [directory, "My Patients"],
+      [`${directory}/synthetic-private-profile`, "Patient Overview"],
+    ]) {
+      const markup = renderToStaticMarkup(
+        <PathnameContext.Provider value={path}>
+          <NavigationBreadcrumbs navigation={navigation} />
+          <WorkspaceMobileNavigation navigation={navigation} />
+        </PathnameContext.Provider>,
+      );
+      assert.match(
+        markup,
+        new RegExp(`aria-current="page"[^>]*>${label}</span>`),
+      );
+      assert.match(markup, /Open workspace navigation/);
+      assert.doesNotMatch(markup, /private-profile/);
+      if (label === "Patient Overview")
+        assert.ok(markup.includes(`href="${directory}"`));
+    }
+  });
+}
+
+test("administrator assignment breadcrumbs use generic labels for list, creation and detail", () => {
+  const navigation = getSidebarNavigation("ADMIN");
+  for (const [path, label] of [
+    ["/admin/assignments", "Care Assignments"],
+    ["/admin/assignments/new", "New Assignment"],
+    ["/admin/assignments/private-assignment", "Assignment Details"],
+  ]) {
+    const markup = renderToStaticMarkup(
+      <PathnameContext.Provider value={path}>
+        <NavigationBreadcrumbs navigation={navigation} />
+        <WorkspaceMobileNavigation navigation={navigation} />
+      </PathnameContext.Provider>,
+    );
+    assert.match(
+      markup,
+      new RegExp(`aria-current="page"[^>]*>${label}</span>`),
+    );
+    assert.doesNotMatch(markup, /private-assignment/);
+    assert.match(markup, /Open workspace navigation/);
+    if (label !== "Care Assignments")
+      assert.match(markup, /href="\/admin\/assignments"/);
+  }
+});
+
 test("dynamic breadcrumbs require an explicit safe label and a filtered parent", () => {
   const navigation = getSidebarNavigation("PATIENT");
-  const route = navigation.groups[1].items[0];
+  const route = navigation.groups
+    .flatMap(({ items }) => items)
+    .find(({ id }) => id === "profile");
+  assert.ok(route);
   // Simulate a future feature with descendants without adding a route.
   route.match = "nested";
   const path = "/account/private-fixture-id";
@@ -109,9 +177,10 @@ test("dynamic breadcrumbs require an explicit safe label and a filtered parent",
   assert.doesNotMatch(markup, /private-fixture-id/);
 });
 
-test("patient profile and setup use the existing More and breadcrumb route matching", () => {
+test("patient glucose, profile and setup use More and breadcrumb route matching", () => {
   const navigation = getSidebarNavigation("PATIENT");
   for (const [path, label] of [
+    ["/patient/glucose", "Blood Glucose"],
     ["/patient/profile", "Health profile"],
     ["/patient/onboarding/", "Complete health profile"],
   ]) {
@@ -129,5 +198,28 @@ test("patient profile and setup use the existing More and breadcrumb route match
     assert.match(markup, /href="\/patient\/dashboard"/);
     if (path.includes("onboarding"))
       assert.match(markup, /href="\/patient\/profile"/);
+  }
+});
+
+test("account details use the administrator directory breadcrumb without exposing the reference", () => {
+  const path = "/admin/users/private-reference";
+  const navigation = getSidebarNavigation("ADMIN");
+  const markup = renderToStaticMarkup(
+    <PathnameContext.Provider value={path}>
+      <NavigationBreadcrumbs navigation={navigation} />
+      <WorkspaceMobileNavigation navigation={navigation} />
+    </PathnameContext.Provider>,
+  );
+  assert.match(markup, /href="\/admin\/dashboard"/);
+  assert.match(markup, /href="\/admin\/users"/);
+  assert.match(markup, /aria-current="page"[^>]*>Account details<\/span>/);
+  assert.match(markup, /aria-label="Open workspace navigation"/);
+  assert.doesNotMatch(markup, /private-reference/);
+  for (const role of ["PATIENT", "DOCTOR", "NUTRITIONIST"] as const) {
+    assert.ok(
+      getSidebarNavigation(role).groups.every(({ items }) =>
+        items.every(({ href }) => href !== "/admin/users"),
+      ),
+    );
   }
 });

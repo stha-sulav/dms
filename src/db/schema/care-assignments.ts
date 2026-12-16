@@ -7,7 +7,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { assignmentStatusEnum } from "./enums";
+import { assignmentStatusEnum, careScopeEnum } from "./enums";
 import { patientProfiles } from "./patient-profiles";
 import { users } from "./users";
 
@@ -28,6 +28,7 @@ export const careAssignments = pgTable(
         onUpdate: "no action",
       }),
     status: assignmentStatusEnum("status").notNull().default("PENDING"),
+    careScope: careScopeEnum("care_scope"),
     assignedAt: timestamp("assigned_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

@@ -24,12 +24,24 @@ export function NavigationBreadcrumbs({
     (link) =>
       link.related && link.related.href === pathname?.replace(/\/+$/, ""),
   );
+  const descendant = links.find(
+    (link) =>
+      link.descendantLabel && getSidebarCurrent(pathname, link) === "location",
+  );
   const currentDetail =
     detail ??
+    (pathname?.replace(/\/+$/, "") === "/admin/users/new"
+      ? { parentId: "user-management", label: "Create professional account" }
+      : pathname?.startsWith("/admin/users/provisioning")
+        ? { parentId: "user-management", label: "Professional provisioning" }
+        : undefined) ??
     (related?.related && {
       parentId: related.id,
       label: related.related.label,
-    });
+    }) ??
+    (descendant?.descendantLabel
+      ? { parentId: descendant.id, label: descendant.descendantLabel }
+      : undefined);
   const parent =
     currentDetail &&
     links.find(

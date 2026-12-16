@@ -1,17 +1,31 @@
-import { Activity, ClipboardList, Pill, UsersRound } from "lucide-react";
+import { Activity, ClipboardList, Pill } from "lucide-react";
+import Link from "next/link";
+import { assignedPatientPaths } from "@/features/care-assignments/assigned-patient-types";
 import {
   DashboardSection,
   DashboardTopics,
+  QuickActions,
   StatisticCard,
 } from "@/shared/components/dashboard-presentation";
 import { EmptyState } from "@/shared/components/feedback-states";
+import { Button } from "@/shared/components/ui/button";
 
 export function DoctorOverview() {
   return (
     <>
       <DashboardSection title="Patient health overview">
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <StatisticCard icon={UsersRound} label="Assigned patients" />
+        <QuickActions label="Patient care shortcuts">
+          <Button
+            nativeButton={false}
+            render={
+              <Link href={assignedPatientPaths.DOCTOR} prefetch={false} />
+            }
+            size="action"
+          >
+            My Patients
+          </Button>
+        </QuickActions>
+        <div className="grid gap-4 sm:grid-cols-2">
           <StatisticCard icon={Activity} label="Blood glucose monitoring" />
           <StatisticCard icon={Pill} label="Medication adherence monitoring" />
         </div>

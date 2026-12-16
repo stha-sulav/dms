@@ -3,14 +3,20 @@ import { registerHooks } from "node:module";
 import { mock } from "node:test";
 import {
   AdminAddUserToGroupCommand,
+  AdminCreateUserCommand,
+  AdminDisableUserCommand,
+  AdminEnableUserCommand,
   AdminGetUserCommand,
   AdminListGroupsForUserCommand,
   ConfirmForgotPasswordCommand,
   ForgotPasswordCommand,
+  GetUserAttributeVerificationCodeCommand,
   GetUserCommand,
   InitiateAuthCommand,
+  ListUsersCommand,
   RespondToAuthChallengeCommand,
   RevokeTokenCommand,
+  VerifyUserAttributeCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { FetchError } from "aws-jwt-verify/error";
 import { SimpleJwksCache as ActualJwksCache } from "aws-jwt-verify/jwk";
@@ -102,6 +108,27 @@ async function readProvisioningUser(_command) {
   throw new Error("Unexpected Cognito provisioning user lookup");
 }
 export const adminGetUser = mock.fn(readProvisioningUser);
+/** @param {AdminDisableUserCommand} _command
+ * @returns {Promise<void>}
+ */
+async function unexpectedDisable(_command) {
+  throw new Error("Unexpected Cognito disable request");
+}
+/** @param {AdminEnableUserCommand} _command
+ * @returns {Promise<void>}
+ */
+async function unexpectedEnable(_command) {
+  throw new Error("Unexpected Cognito enable request");
+}
+export const adminDisableUser = mock.fn(unexpectedDisable);
+export const adminEnableUser = mock.fn(unexpectedEnable);
+/** @param {ListUsersCommand} _command
+ * @returns {Promise<Omit<import("@aws-sdk/client-cognito-identity-provider").ListUsersCommandOutput, "$metadata">>}
+ */
+async function readDirectory(_command) {
+  throw new Error("Unexpected Cognito directory lookup");
+}
+export const listDirectoryUsers = mock.fn(readDirectory);
 /** @param {AdminAddUserToGroupCommand} _command
  * @returns {Promise<object>}
  */
@@ -109,6 +136,24 @@ async function assignGroup(_command) {
   throw new Error("Unexpected Cognito group assignment");
 }
 export const addToGroup = mock.fn(assignGroup);
+/**
+ * @param {AdminCreateUserCommand} _command
+ * @returns {Promise<Omit<import("@aws-sdk/client-cognito-identity-provider").AdminCreateUserCommandOutput, "$metadata">>}
+ */
+async function createProfessionalUser(_command) {
+  throw new Error("Unexpected Cognito account creation");
+}
+export const createProfessional = mock.fn(createProfessionalUser);
+/** @param {GetUserAttributeVerificationCodeCommand} _command */
+async function sendCode(_command) {
+  throw new Error("Unexpected Cognito email code request");
+}
+export const requestProfessionalCode = mock.fn(sendCode);
+/** @param {VerifyUserAttributeCommand} _command */
+async function verifyCode(_command) {
+  throw new Error("Unexpected Cognito email verification");
+}
+export const verifyProfessionalCode = mock.fn(verifyCode);
 const provisioned = new Set();
 let databaseQueue = Promise.resolve();
 export function resetProvisioning() {
@@ -142,10 +187,22 @@ export async function withPatientProvisioning(userPoolId, sub, run) {
   return pending;
 }
 const connection = {
-  challengeClient: {
+  singleAttemptClient: {
     send(command) {
       if (command instanceof RespondToAuthChallengeCommand)
         return respond(command);
+      if (command instanceof AdminDisableUserCommand)
+        return adminDisableUser(command);
+      if (command instanceof AdminEnableUserCommand)
+        return adminEnableUser(command);
+      if (command instanceof AdminCreateUserCommand)
+        return createProfessional(command);
+      if (command instanceof AdminAddUserToGroupCommand)
+        return addToGroup(command);
+      if (command instanceof GetUserAttributeVerificationCodeCommand)
+        return requestProfessionalCode(command);
+      if (command instanceof VerifyUserAttributeCommand)
+        return verifyProfessionalCode(command);
       throw new Error("Unexpected Cognito challenge command");
     },
   },
@@ -161,6 +218,8 @@ const connection = {
       if (command instanceof AdminListGroupsForUserCommand)
         return listGroups(command);
       if (command instanceof AdminGetUserCommand) return adminGetUser(command);
+      if (command instanceof ListUsersCommand)
+        return listDirectoryUsers(command);
       if (command instanceof AdminAddUserToGroupCommand)
         return addToGroup(command);
       return getRegistrationConnection().client.send(command);
@@ -251,7 +310,13 @@ registerHooks({
       ) ||
       (specifier === "next/cache" &&
         (context.parentURL?.endsWith("/profile-actions.ts") ||
-          context.parentURL?.endsWith("/patient-profile-actions.ts"))) ||
+          context.parentURL?.endsWith("/patient-profile-actions.ts") ||
+          context.parentURL?.endsWith("/glucose-actions.ts") ||
+          context.parentURL?.endsWith("/admin-user-actions.ts") ||
+          context.parentURL?.endsWith("/assignment-actions.ts") ||
+          context.parentURL?.endsWith(
+            "/professional-provisioning-actions.ts",
+          ))) ||
       (specifier === "./patient-provisioning-repository" &&
         context.parentURL?.endsWith("/public-patient-provisioning.ts")) ||
       (specifier === "./user-repository" &&

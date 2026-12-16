@@ -11,13 +11,18 @@ export async function listCognitoGroups(
     client: CognitoIdentityProviderClient;
     config: { userPoolId: string };
   },
+  signal?: AbortSignal,
 ): Promise<string[]> {
   const { client, config } = connection;
-  const options = { abortSignal: AbortSignal.timeout(GROUP_READ_TIMEOUT_MS) };
+  const timeout = AbortSignal.timeout(GROUP_READ_TIMEOUT_MS);
+  const options = {
+    abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  };
   const groups: string[] = [];
   const seenTokens = new Set<string>();
   let nextToken: string | undefined;
   do {
+    options.abortSignal.throwIfAborted();
     const page = await client.send(
       new AdminListGroupsForUserCommand({
         UserPoolId: config.userPoolId,
@@ -33,6 +38,8 @@ export async function listCognitoGroups(
       groups.push(GroupName);
     }
     nextToken = page.NextToken;
+    if (nextToken !== undefined && typeof nextToken !== "string")
+      throw new Error("Invalid Cognito pagination");
     if (nextToken) {
       if (seenTokens.has(nextToken))
         throw new Error("Invalid Cognito pagination");

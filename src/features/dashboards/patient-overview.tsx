@@ -7,12 +7,16 @@ import {
   Pill,
   Utensils,
 } from "lucide-react";
+import Link from "next/link";
+import { careTeamPath } from "@/features/care-assignments/care-team-types";
 import {
   ChartContainer,
   DashboardSection,
   DashboardTopics,
+  QuickActions,
   StatisticCard,
 } from "@/shared/components/dashboard-presentation";
+import { Button } from "@/shared/components/ui/button";
 
 export function PatientOverview() {
   return (
@@ -31,6 +35,17 @@ export function PatientOverview() {
       />
       <DashboardTopics
         title="Daily care and resources"
+        actions={
+          <QuickActions label="Daily care shortcuts">
+            <Button
+              nativeButton={false}
+              render={<Link href={careTeamPath} prefetch={false} />}
+              size="action"
+            >
+              My Care Team
+            </Button>
+          </QuickActions>
+        }
         topics={[
           { title: "Meal and nutrition tracking", icon: Utensils },
           { title: "Prescriptions", icon: Pill },

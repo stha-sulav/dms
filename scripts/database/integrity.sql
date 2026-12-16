@@ -1,4 +1,4 @@
--- Task 1.9.3 | Run only on the local development database immediately after seeding.
+-- Run only against a clean synthetic verification database after seeding.
 BEGIN;
 SET LOCAL search_path = public, pg_temp;
 SET LOCAL lock_timeout = '3s';
@@ -28,7 +28,8 @@ BEGIN
  INSERT INTO results VALUES ('Rows: '||r.tbl);
  END LOOP;
  FOR r IN SELECT table_name AS tbl FROM information_schema.columns
- WHERE table_schema='public' AND column_name='updated_at' LOOP
+ WHERE table_schema='public' AND column_name='updated_at'
+   AND table_name <> 'professional_provisioning_operations' LOOP
  EXECUTE format('UPDATE %I SET updated_at=timestamp ''2000-01-01'' WHERE id=(SELECT id FROM %I LIMIT 1) RETURNING updated_at',r.tbl,r.tbl) INTO stamp;
  IF stamp IS DISTINCT FROM now() THEN RAISE EXCEPTION 'Timestamp trigger failed on %',r.tbl; END IF;
  INSERT INTO results VALUES ('Trigger: '||r.tbl);
@@ -37,7 +38,7 @@ BEGIN
 END $$;
 
 -- Each expected rejection must match the SQLSTATE and constraint name.
-CREATE FUNCTION pg_temp.reject_write(stmt text, expected text, rule_name text)
+CREATE FUNCTION pg_temp.reject_write(stmt text, expected text, rule_name text, case_label text DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE actual text;
 BEGIN
@@ -48,8 +49,57 @@ BEGIN
   GET STACKED DIAGNOSTICS actual=CONSTRAINT_NAME;
   IF SQLSTATE<>expected OR actual IS DISTINCT FROM rule_name THEN RAISE; END IF;
  END;
- INSERT INTO results VALUES ('Rejected: '||rule_name);
+ INSERT INTO results VALUES ('Rejected: '||coalesce(case_label, rule_name));
 END $$;
+DO $provisioning$
+DECLARE
+ actor uuid := md5('dms-demo-v1/u1')::uuid;
+ op uuid := gen_random_uuid();
+ subject uuid := gen_random_uuid();
+ stamp timestamptz;
+BEGIN
+ INSERT INTO professional_provisioning_operations
+   (id,user_pool_id,normalized_email,requested_role,requested_by,requested_full_name)
+   VALUES (op,'integrity-fixture-pool','doctor@example.test','DOCTOR',actor,'Synthetic Doctor');
+ PERFORM pg_temp.reject_write(format(
+   'INSERT INTO professional_provisioning_operations (id,user_pool_id,normalized_email,requested_role,requested_by,requested_full_name)
+     VALUES (gen_random_uuid(),''integrity-fixture-pool'',''doctor@example.test'',''DOCTOR'',%L,''Synthetic Doctor'')',actor),
+   '23505','uq_professional_pool_email');
+ PERFORM pg_temp.reject_write(format(
+   'UPDATE professional_provisioning_operations SET requested_role=''ADMIN'' WHERE id=%L',op),
+   '23514','chk_professional_transition','change reserved professional role');
+ PERFORM pg_temp.reject_write(format(
+   'INSERT INTO professional_provisioning_operations (id,user_pool_id,normalized_email,requested_role,requested_by,requested_full_name)
+     VALUES (gen_random_uuid(),''integrity-fixture-pool'',''another@example.test'',''PATIENT'',%L,''Synthetic Patient'')',actor),
+   '23514','chk_professional_role');
+ PERFORM pg_temp.reject_write(format(
+   'INSERT INTO professional_provisioning_operations (id,user_pool_id,normalized_email,requested_role,requested_by,requested_full_name)
+     VALUES (gen_random_uuid(),''integrity-fixture-pool'',''DOCTOR@example.test'',''DOCTOR'',%L,''Synthetic Doctor'')',actor),
+   '23514','chk_professional_email');
+ PERFORM pg_temp.reject_write(format(
+   'UPDATE professional_provisioning_operations SET stage=''READY_TO_INVITE'' WHERE id=%L',op),
+   '23514','chk_professional_transition','skip professional provisioning stages');
+ UPDATE professional_provisioning_operations SET pending_write='create' WHERE id=op;
+ UPDATE professional_provisioning_operations SET stage='ACCOUNT_CREATED',
+   pending_write=NULL,cognito_sub=subject,cognito_username='fixture-username',
+   requested_full_name=NULL,updated_at='2000-01-01' WHERE id=op RETURNING updated_at INTO stamp;
+ IF stamp IS DISTINCT FROM now() THEN RAISE EXCEPTION 'Provisioning timestamp trigger failed'; END IF;
+ PERFORM pg_temp.reject_write(format(
+   'UPDATE professional_provisioning_operations SET cognito_sub=gen_random_uuid() WHERE id=%L',op),
+   '23514','chk_professional_transition','replace bound Cognito subject');
+ UPDATE professional_provisioning_operations SET stage='GROUP_ASSIGNED' WHERE id=op;
+ UPDATE professional_provisioning_operations SET stage='READY_TO_INVITE' WHERE id=op;
+ PERFORM pg_temp.reject_write(format(
+   'UPDATE professional_provisioning_operations SET pending_write=''invite'' WHERE id=%L',op),
+   '23514','chk_professional_pending_write');
+ UPDATE professional_provisioning_operations SET pending_write='invite',last_invitation_attempt_at=now() WHERE id=op;
+ UPDATE professional_provisioning_operations SET stage='INVITATION_ACCEPTED',pending_write=NULL,completed_at=now() WHERE id=op;
+ IF NOT EXISTS (SELECT FROM professional_provisioning_operations WHERE id=op
+   AND requested_full_name IS NULL AND cognito_sub=subject AND completed_at=now() AND last_invitation_attempt_at=now())
+ THEN RAISE EXCEPTION 'Provisioning completion integrity check failed'; END IF;
+ INSERT INTO results VALUES ('Provisioning: confirmed state and timestamps');
+END;
+$provisioning$;
 DO $tests$
 BEGIN
  PERFORM pg_temp.reject_write($q$UPDATE care_assignments SET status='REVOKED', revoked_at=NULL WHERE id=(SELECT id FROM care_assignments LIMIT 1)$q$, '23514', 'chk_care_assignments_revocation_status');
@@ -111,7 +161,7 @@ BEGIN
  PERFORM pg_temp.reject_write($q$UPDATE patient_profiles SET user_id=gen_random_uuid() WHERE id=(SELECT id FROM patient_profiles LIMIT 1)$q$, '23503', 'patient_profiles_user_id_users_id_fk');
  PERFORM pg_temp.reject_write($q$UPDATE prescriptions SET patient_id=gen_random_uuid() WHERE id=(SELECT id FROM prescriptions LIMIT 1)$q$, '23503', 'prescriptions_patient_id_patient_profiles_id_fk');
  PERFORM pg_temp.reject_write($q$UPDATE prescriptions SET doctor_id=gen_random_uuid() WHERE id=(SELECT id FROM prescriptions LIMIT 1)$q$, '23503', 'prescriptions_doctor_id_users_id_fk');
- PERFORM pg_temp.reject_write($q$INSERT INTO care_assignments(patient_id,provider_id) SELECT patient_id,provider_id FROM care_assignments WHERE status='ACTIVE' LIMIT 1$q$, '23505', 'uq_care_current_assignment');
+ PERFORM pg_temp.reject_write($q$INSERT INTO care_assignments(patient_id,provider_id,care_scope) SELECT patient_id,provider_id,care_scope FROM care_assignments WHERE status='ACTIVE' LIMIT 1$q$, '23505', 'uq_care_current_assignment');
  PERFORM pg_temp.reject_write($q$INSERT INTO medication_logs(prescription_id,scheduled_at,status) SELECT prescription_id,scheduled_at,'MISSED' FROM medication_logs LIMIT 1$q$, '23505', 'medication_logs_prescription_id_scheduled_at_key');
  DECLARE synthetic_sub uuid := gen_random_uuid();
  BEGIN
@@ -124,6 +174,61 @@ BEGIN
  UPDATE notifications SET deduplication_key='demo-integrity-test' WHERE id=(SELECT id FROM notifications LIMIT 1);
  PERFORM pg_temp.reject_write($q$INSERT INTO notifications(user_id,type,title,message,deduplication_key) SELECT user_id,type,title,message,'demo-integrity-test' FROM notifications LIMIT 1$q$, '23505', 'notifications_deduplication_key_unique');
 END $tests$;
+DO $assignment_scope$
+DECLARE
+ patient uuid := md5('dms-demo-v1/p1')::uuid;
+ provider uuid := md5('dms-demo-v1/u33')::uuid;
+ first_id uuid;
+ replacement_id uuid;
+ original_date timestamptz;
+BEGIN
+ IF (SELECT count(*) FROM care_assignments WHERE status='ACTIVE' AND care_scope='MEDICAL') <> 30 OR
+    (SELECT count(*) FROM care_assignments WHERE status='ACTIVE' AND care_scope='NUTRITION') <> 30 OR
+    (SELECT count(*) FROM care_assignments WHERE status='PENDING' AND care_scope='MEDICAL') <> 3 OR
+    (SELECT count(*) FROM care_assignments WHERE status='REVOKED' AND care_scope='MEDICAL') <> 3 THEN
+   RAISE EXCEPTION 'Synthetic scopes do not match fixture intent';
+ END IF;
+ INSERT INTO results VALUES ('Assignment scope: explicit fixture classification');
+ PERFORM pg_temp.reject_write(format(
+   'INSERT INTO care_assignments(patient_id,provider_id) VALUES (%L,%L)',patient,provider),
+   '23514','chk_care_assignments_new_scope');
+ BEGIN
+   INSERT INTO care_assignments(patient_id,provider_id,care_scope)
+   VALUES (patient,provider,'UNSUPPORTED');
+   RAISE EXCEPTION 'Unexpected care scope accepted';
+ EXCEPTION WHEN invalid_text_representation THEN NULL;
+ END;
+ INSERT INTO results VALUES ('Assignment scope: unsupported enum value');
+
+ INSERT INTO care_assignments(patient_id,provider_id,care_scope)
+ VALUES (patient,provider,'MEDICAL') RETURNING id, assigned_at INTO first_id, original_date;
+ IF (SELECT status <> 'PENDING' OR revoked_at IS NOT NULL FROM care_assignments WHERE id=first_id)
+ THEN RAISE EXCEPTION 'Unexpected initial assignment state'; END IF;
+ PERFORM pg_temp.reject_write(format(
+   'INSERT INTO care_assignments(patient_id,provider_id,care_scope) VALUES (%L,%L,''MEDICAL'')',patient,provider),
+   '23505','uq_care_current_assignment','duplicate pending care assignment');
+ UPDATE care_assignments SET status='ACTIVE' WHERE id=first_id;
+ PERFORM pg_temp.reject_write(format(
+   'INSERT INTO care_assignments(patient_id,provider_id,care_scope,status) VALUES (%L,%L,''MEDICAL'',''ACTIVE'')',
+   patient,provider),'23505','uq_care_current_assignment','duplicate active care assignment');
+ UPDATE care_assignments SET status='REVOKED', revoked_at=clock_timestamp() WHERE id=first_id;
+ INSERT INTO care_assignments(patient_id,provider_id,care_scope)
+ VALUES (patient,provider,'MEDICAL') RETURNING id INTO replacement_id;
+ IF replacement_id=first_id OR NOT EXISTS (
+   SELECT FROM care_assignments WHERE id=first_id AND status='REVOKED'
+     AND assigned_at=original_date AND revoked_at IS NOT NULL
+ ) THEN RAISE EXCEPTION 'Historical assignment was not preserved'; END IF;
+ INSERT INTO results VALUES ('Assignment scope: multiple relationships and replacement history');
+
+ -- Model a pre-0006 row without disabling the migration trigger.
+ UPDATE care_assignments SET care_scope=NULL WHERE id=replacement_id;
+ UPDATE care_assignments SET status='REVOKED', revoked_at=clock_timestamp()
+ WHERE id=replacement_id;
+ IF NOT EXISTS (SELECT FROM care_assignments
+   WHERE id=replacement_id AND care_scope IS NULL AND status='REVOKED' AND revoked_at IS NOT NULL
+ ) THEN RAISE EXCEPTION 'Unclassified legacy relationship cannot be retained and revoked'; END IF;
+ INSERT INTO results VALUES ('Assignment scope: legacy row remains revocable');
+END $assignment_scope$;
 SELECT split_part(test,':',1) AS category,count(*) AS passed FROM results GROUP BY 1 ORDER BY 1;
 SELECT count(*) AS total_passed FROM results;
 ROLLBACK;

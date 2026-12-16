@@ -29,6 +29,61 @@ function renderSidebar(
 for (const [role, workspace, dashboard, secondGroup] of workspaces) {
   test(`${role} only receives and renders authorized destinations`, () => {
     const navigation = getSidebarNavigation(role);
+    const patientItems =
+      role === "PATIENT"
+        ? [
+            {
+              id: "blood-glucose",
+              label: "Blood Glucose",
+              href: "/patient/glucose",
+              icon: "activity",
+              match: "exact",
+            },
+          ]
+        : [];
+    const adminItems =
+      role === "ADMIN"
+        ? [
+            {
+              id: "user-management",
+              label: "User Management",
+              href: "/admin/users",
+              icon: "users",
+              match: "nested",
+            },
+            {
+              id: "care-assignments",
+              label: "Care Assignments",
+              href: "/admin/assignments",
+              icon: "users",
+              match: "nested",
+            },
+          ]
+        : [];
+    const careTeamItems =
+      role === "PATIENT"
+        ? [
+            {
+              id: "care-team",
+              label: "My Care Team",
+              href: "/patient/care-team",
+              icon: "users",
+              match: "exact",
+            },
+          ]
+        : [];
+    const professionalItems =
+      role === "DOCTOR" || role === "NUTRITIONIST"
+        ? [
+            {
+              id: "my-patients",
+              label: "My Patients",
+              href: `/${role.toLowerCase()}/patients`,
+              icon: "users",
+              match: "nested",
+            },
+          ]
+        : [];
     assert.deepEqual(
       navigation.groups.map(({ label, items }) => [
         label,
@@ -53,6 +108,12 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
             },
           ],
         ],
+        ...(patientItems.length ? [["Health tracking", patientItems]] : []),
+        ...(careTeamItems.length ? [["My care", careTeamItems]] : []),
+        ...(professionalItems.length
+          ? [["Patient care", professionalItems]]
+          : []),
+        ...(adminItems.length ? [["Management", adminItems]] : []),
         [
           secondGroup,
           [
@@ -83,6 +144,10 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
       [...markup.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map((link) => link[1]),
       [
         dashboard,
+        ...patientItems.map(({ href }) => href),
+        ...careTeamItems.map(({ href }) => href),
+        ...professionalItems.map(({ href }) => href),
+        ...adminItems.map(({ href }) => href),
         "/account",
         ...(role === "PATIENT" ? ["/patient/profile"] : []),
       ],
@@ -91,7 +156,14 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
       [...markup.matchAll(/<p[^>]* id="[^"]+">([^<]+)<\/p>/g)].map(
         (heading) => heading[1],
       ),
-      ["Overview", secondGroup],
+      [
+        "Overview",
+        ...(patientItems.length ? ["Health tracking"] : []),
+        ...(careTeamItems.length ? ["My care"] : []),
+        ...(professionalItems.length ? ["Patient care"] : []),
+        ...(adminItems.length ? ["Management"] : []),
+        secondGroup,
+      ],
     );
     assert.match(
       markup,
@@ -100,6 +172,30 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
     assert.match(markup, /aria-current="page"[^>]*href="\/[^"]+\/dashboard"/);
   });
 }
+
+test("patient care team destination is current on the desktop sidebar", () => {
+  const markup = renderSidebar(
+    getSidebarNavigation("PATIENT"),
+    "/patient/care-team",
+  );
+  assert.match(markup, /aria-current="page"[^>]*href="\/patient\/care-team"/);
+});
+
+test("admin details keep User Management active", () => {
+  const markup = renderSidebar(
+    getSidebarNavigation("ADMIN"),
+    "/admin/users/private-reference",
+  );
+  assert.match(markup, /aria-current="location"[^>]*href="\/admin\/users"/);
+});
+
+test("Blood Glucose is current on the patient glucose page", () => {
+  const markup = renderSidebar(
+    getSidebarNavigation("PATIENT"),
+    "/patient/glucose",
+  );
+  assert.match(markup, /aria-current="page"[^>]*href="\/patient\/glucose"/);
+});
 
 test("expanded and collapsed markup keep named links and an operable toggle", () => {
   const navigation = getSidebarNavigation("PATIENT");

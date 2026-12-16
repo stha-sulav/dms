@@ -1,20 +1,55 @@
 import "server-only";
 
-import { and, eq, inArray, isNull, type SQL } from "drizzle-orm";
+import { and, eq, inArray, ne, type SQL } from "drizzle-orm";
 import { type AnyPgColumn, QueryBuilder } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { careAssignments } from "@/db/schema/care-assignments";
 import { patientProfiles } from "@/db/schema/patient-profiles";
+import { users } from "@/db/schema/users";
+import type { ProfessionalRole } from "@/features/care-assignments/assignment-types";
+import { checkAssignmentEligibility } from "@/features/care-assignments/server/assignment-eligibility";
+import {
+  activeProviderAssignmentConditions,
+  findPatientCandidate,
+} from "@/features/care-assignments/server/assignment-repository";
+import { getProviderCareScope } from "@/features/care-assignments/server/care-scope";
 import {
   isPatientRecordPermission,
   isProviderRecordPermission,
   type PatientRecordPermission,
   type ProviderRecordPermission,
 } from "../role-policy";
-import { AuthorizationError, requirePermission } from "./authorization";
+import {
+  AuthorizationError,
+  getPermissionAccess,
+  requirePermission,
+} from "./authorization";
 
 const patientProfileIdSchema = z.uuid();
 const query = new QueryBuilder();
+
+export async function getProviderRecordAccess(
+  permission: ProviderRecordPermission,
+  routeRole?: ProfessionalRole,
+) {
+  if (!isProviderRecordPermission(permission))
+    return { status: "forbidden" } as const;
+  const access = await getPermissionAccess(permission, {
+    requireEnabled: true,
+    requireVerifiedEmail: true,
+  });
+  if (access.status !== "allowed") return access;
+  const { role } = access;
+  if (
+    (role !== "DOCTOR" && role !== "NUTRITIONIST") ||
+    (routeRole !== undefined && role !== routeRole)
+  )
+    return {
+      status: "forbidden",
+      dashboardPath: access.dashboardPath,
+    } as const;
+  return { ...access, role, careScope: getProviderCareScope(role) };
+}
 
 export async function patientOwnershipScope(
   patientProfileId: string,
@@ -48,13 +83,21 @@ export async function activeCareAssignmentScope(
   permission: ProviderRecordPermission,
   patientIdColumn: AnyPgColumn,
 ) {
-  if (
-    !isProviderRecordPermission(permission) ||
-    !patientProfileIdSchema.safeParse(patientProfileId).success
-  )
+  if (!patientProfileIdSchema.safeParse(patientProfileId).success)
     throw new AuthorizationError("forbidden");
-  const user = await requirePermission(permission);
-  if (user.role !== "DOCTOR" && user.role !== "NUTRITIONIST")
+  const access = await getProviderRecordAccess(permission);
+  if (access.status !== "allowed") throw new AuthorizationError(access.status);
+  const { user, careScope } = access;
+
+  const patient = await findPatientCandidate(patientProfileId).catch(() => {
+    throw new AuthorizationError("unavailable");
+  });
+  if (!patient?.subject || patient.userId === user.id)
+    throw new AuthorizationError("forbidden");
+  const eligibility = await checkAssignmentEligibility(patient, "PATIENT");
+  if (eligibility.status === "unavailable")
+    throw new AuthorizationError("unavailable");
+  if (eligibility.status !== "eligible")
     throw new AuthorizationError("forbidden");
 
   return inArray(
@@ -69,9 +112,23 @@ export async function activeCareAssignmentScope(
       .where(
         and(
           eq(patientProfiles.id, patientProfileId),
-          eq(careAssignments.providerId, user.id),
-          eq(careAssignments.status, "ACTIVE"),
-          isNull(careAssignments.revokedAt),
+          ...activeProviderAssignmentConditions(user.id, careScope),
+          eq(patientProfiles.userId, patient.userId),
+          ne(patientProfiles.userId, user.id),
+          inArray(
+            patientProfiles.userId,
+            query
+              .select({ id: users.id })
+              .from(users)
+              .where(eq(users.cognitoSub, patient.subject)),
+          ),
+          inArray(
+            careAssignments.providerId,
+            query
+              .select({ id: users.id })
+              .from(users)
+              .where(eq(users.cognitoSub, access.identity.sub)),
+          ),
         ),
       ),
   );

@@ -26,7 +26,13 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
 
 The app uses `next/font/google` for Geist and Geist Mono. The production build downloads the fonts and serves them with the built app.
 
-For a fresh, owner-managed PostgreSQL database, apply the journaled Drizzle migrations with `npm run db:migrate` and apply the standalone 0003 SQL once. The main journal includes the patient health onboarding migration 0004. Record standalone 0003 separately in the deployment migration history. The resulting database has 13 Drizzle application tables and the patient provisioning completion table. See the [owner migration procedure](docs/patient-health-profile.md#owner-migration-procedure).
+For a fresh, owner-managed PostgreSQL database, apply the journaled Drizzle migrations with `npm run db:migrate` and apply the standalone 0003 SQL once. Record standalone 0003 separately in the deployment migration history. The current schema has 15 Drizzle application tables and the patient provisioning completion table. See the [owner migration procedure](docs/professional-provisioning.md#owner-migration-and-verification).
+
+## Administrator user directory
+
+Administrators can open **User Management** from the dashboard or workspace navigation. The directory includes Cognito accounts that have yet to create an application profile. Account details let administrators suspend or restore an eligible patient, doctor, or nutritionist. See the [directory and account access workflows, IAM requirements, and owner acceptance procedure](docs/admin-user-directory.md).
+
+Professional provisioning adds Doctor and Nutritionist creation, invitation recovery, and first-login email verification. It is disabled by default. See the [release gate, migration 0005, and owner acceptance procedure](docs/professional-provisioning.md).
 
 ## Patient health profile
 
@@ -75,7 +81,7 @@ On an account or dashboard request, the Server Component reads the cookies and v
 
 Sign-in, renewal, and sign-out use POST-only Next.js Server Actions with the framework's Origin and host check. The app also requires a browser Origin and HTTPS in production. Sign-out attempts revocation of this session's refresh token, clears all four local cookies even if revocation fails, and returns to `/login`. Previously issued JWTs may continue to pass offline verification until expiry. Protected requests also check whether Cognito accepts the access token. If remote revocation fails, a copied refresh token may still be usable until Cognito expires or revokes it. Concurrent requests from separate tabs can overlap logout, so a request already in flight may complete with credentials valid when it started.
 
-Cognito enforces provider throttling. The owner creates professional accounts in Cognito with a temporary password and the approved group. These users complete first-login password setup at `/change-password`. If Cognito requests another step such as MFA, the app stops and directs the user to their administrator. See the [professional onboarding and verification procedure](docs/cognito-first-login.md).
+Cognito enforces provider throttling. Professionals use a Cognito-managed temporary password to complete first-login password setup at `/change-password`. Application-provisioned professionals with unverified email continue to `/verify-professional-email` when the release gate is enabled. Other owner-managed accounts follow the [existing first-login procedure](docs/cognito-first-login.md).
 
 ### App client settings and role changes
 
@@ -119,7 +125,7 @@ node --import tsx --import ./src/features/auth/server/session-test-setup.mjs --t
 
 | Role | Dashboard | Additional permissions |
 | --- | --- | --- |
-| Patient | `/patient/dashboard` | Manage own glucose, meals, and exercise. Record own medication adherence. View own applicable prescriptions and diet plans and feedback marked visible to the patient. |
+| Patient | `/patient/dashboard` | Manage own glucose, meals, and exercise. Record own medication adherence. View own care team, applicable prescriptions and diet plans, and feedback marked visible to the patient. |
 | Doctor | `/doctor/dashboard` | View permitted information and monitor health records for assigned patients. Manage assigned patients' prescriptions and provide medical feedback. |
 | Nutritionist | `/nutritionist/dashboard` | View permitted assigned-patient information, review nutrition data, perform nutritional analysis, manage diet plans, and provide dietary recommendations for assigned patients. |
 | Administrator | `/admin/dashboard` | Manage users, care assignments, and educational content. |
@@ -130,7 +136,7 @@ Every role can view its own account, manage its own profile, view published educ
 
 Use `requirePermission` with an operation selected by server code in a Server Action, Route Handler, or feature service. It throws `AuthorizationError` with status `401` for missing or renewable sessions, `403` for denied access, and `503` when authorization is temporarily unavailable. Map these to a generic client response. In rendered pages, `getPermissionAccess` also supports the renewal view and safe navigation to the user's own dashboard.
 
-For patient data reads, pass the target patient profile UUID, operation, and resource table's patient profile foreign-key column to `patientOwnershipScope` or `activeCareAssignmentScope`. Combine the returned predicate with the record ID and the feature's own visibility or applicability filters in the same SQL statement. The permission guard validates the Cognito role claim and checks token acceptance before building the scope. The SQL predicates bind the verified session's application user ID and the patient profile UUID. Provider scope also requires an `ACTIVE` assignment with `revoked_at IS NULL`. Treat zero matching rows as denied and use the same response for an absent record and an inaccessible record. The `requirePatientOwnership` and `requireActiveCareAssignment` helpers run stand-alone checks for a patient profile. Use the query predicates when fetching protected data so the check and fetch share the same database statement.
+For patient data reads, pass the target patient profile UUID, operation, and resource table's patient profile foreign-key column to `patientOwnershipScope` or `activeCareAssignmentScope`. Combine the predicate with the record ID and feature-specific visibility or applicability filters in the same SQL statement. Both guards verify the session and bind the application user UUID. Provider scope also checks explicit actor enablement and current target patient eligibility. It requires an `ACTIVE` assignment with `revoked_at IS NULL` and approved scope matching the current Cognito role. Treat zero matching rows as denied and use the same response for an absent or inaccessible record. The `requirePatientOwnership` and `requireActiveCareAssignment` helpers run stand-alone checks. See [Phase A care assignments](docs/care-assignments.md) for the lifecycle and migration verification.
 
 For future mutations, authorize the acting principal with verified Cognito claims and token acceptance and enforce record scope in the same transaction as the write. Lock the relevant profile and assignment rows so assignment revocation and a write cannot bypass each other. Apply the same scope and feature-specific conditions in the write and verify that an eligible row was affected. Cognito and PostgreSQL cannot share a transaction. Agree on how to handle in-flight writes during identity revocation before releasing clinical mutations. This implementation provides read-only record scopes and checks.
 

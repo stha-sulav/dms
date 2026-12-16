@@ -12,16 +12,23 @@ import {
 } from "@/features/authorization/role-policy";
 import type { VerifiedTokens } from "@/server/auth/cognito-tokens";
 import { getCognitoConnection } from "@/server/aws/cognito-client";
+import { getCognitoErrorCode } from "@/server/aws/cognito-error-code";
 import { listCognitoGroups } from "./cognito-groups";
 
 const TOKEN_ACCEPTANCE_TIMEOUT_MS = 3_000;
 
+type CognitoAccountState =
+  | { status: "enabled" | "disabled" | "denied" }
+  | { status: "unavailable"; code: string };
+
 export async function checkCognitoAccountEnabled(
-  verified: VerifiedTokens,
-): Promise<"enabled" | "disabled" | "denied" | "unavailable"> {
+  verified: Pick<VerifiedTokens, "username"> & { identity: { sub: string } },
+  options?: { requireVerifiedEmail?: boolean },
+): Promise<CognitoAccountState> {
   try {
     const connection = getCognitoConnection();
-    if (!connection) return "unavailable";
+    if (!connection)
+      return { status: "unavailable", code: "COGNITO_CONFIG_MISSING" };
     const account = await connection.client.send(
       new AdminGetUserCommand({
         UserPoolId: connection.config.userPoolId,
@@ -37,11 +44,22 @@ export async function checkCognitoAccountEnabled(
       subjects?.length !== 1 ||
       subjects[0]?.Value !== verified.identity.sub
     )
-      return "denied";
-    if (account.Enabled === false) return "disabled";
-    return account.Enabled === true ? "enabled" : "unavailable";
+      return { status: "denied" };
+    if (account.Enabled === false) return { status: "disabled" };
+    if (options?.requireVerifiedEmail && account.Enabled === true) {
+      const flags = account.UserAttributes?.filter(
+        ({ Name }) => Name === "email_verified",
+      );
+      if (flags?.length !== 1 || flags[0]?.Value !== "true")
+        return { status: "denied" };
+    }
+    return account.Enabled === true
+      ? { status: "enabled" }
+      : { status: "unavailable", code: "INVALID_COGNITO_RESPONSE" };
   } catch (error) {
-    return error instanceof UserNotFoundException ? "denied" : "unavailable";
+    return error instanceof UserNotFoundException
+      ? { status: "denied" }
+      : { status: "unavailable", code: getCognitoErrorCode(error) };
   }
 }
 
@@ -51,13 +69,14 @@ type CognitoAccess =
   | {
       status: "unavailable";
       operation: "GetUser scope" | "GetUser" | "AdminListGroupsForUser";
+      code?: string;
     }
   | {
       status: "not-provisioned" | "stale-role" | "token-rejected";
     };
 
 export async function checkCognitoAccess(
-  verified: VerifiedTokens,
+  verified: TokenIdentity,
   accessToken: string,
 ): Promise<CognitoAccess> {
   const groups = verified.groups;
@@ -84,7 +103,11 @@ export async function checkCognitoAccess(
   try {
     const connection = getCognitoConnection();
     if (!connection)
-      return { status: "unavailable", operation: "AdminListGroupsForUser" };
+      return {
+        status: "unavailable",
+        operation: "AdminListGroupsForUser",
+        code: "COGNITO_CONFIG_MISSING",
+      };
     const currentRoles = new Set(
       (await listCognitoGroups(verified.username, connection)).filter(
         isApplicationRole,
@@ -95,13 +118,24 @@ export async function checkCognitoAccess(
       return { status: "denied", reason: "conflicting-roles" };
     if (!currentRoles.has(role)) return { status: "stale-role" };
     return { status: "allowed", role };
-  } catch {
-    return { status: "unavailable", operation: "AdminListGroupsForUser" };
+  } catch (error) {
+    return {
+      status: "unavailable",
+      operation: "AdminListGroupsForUser",
+      code: getCognitoErrorCode(error),
+    };
   }
 }
 
+type TokenIdentity = Pick<
+  VerifiedTokens,
+  "username" | "groups" | "canCheckSession"
+> & {
+  identity: { sub: string };
+};
+
 export async function getAcceptedCognitoUser(
-  verified: VerifiedTokens,
+  verified: TokenIdentity,
   accessToken: string,
 ) {
   if (!verified.canCheckSession) return { status: "unavailable" } as const;

@@ -214,8 +214,8 @@ export async function respondToPasswordChallenge(
   try {
     const connection = getCognitoConnection();
     if (!connection) return { status: "unavailable" } as const;
-    const { config, challengeClient } = connection;
-    const response = await challengeClient.send(
+    const { config, singleAttemptClient } = connection;
+    const response = await singleAttemptClient.send(
       new RespondToAuthChallengeCommand({
         ClientId: config.clientId,
         ChallengeName: challenge.type,

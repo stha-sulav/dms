@@ -52,6 +52,7 @@ const rolePermissions = {
     ...commonPermissions,
     "dashboard:patient",
     "patient-health-profile:manage-own",
+    "care-team:view-own",
     ...patientRecordPermissions,
   ],
   DOCTOR: [

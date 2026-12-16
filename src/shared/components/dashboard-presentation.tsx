@@ -59,15 +59,23 @@ export function StatisticCard({
 export function DashboardTopics({
   title,
   topics,
+  actions,
 }: {
   title: string;
   topics: readonly { title: string; icon: LucideIcon }[];
+  actions?: ReactNode;
 }) {
   return (
     <DashboardSection
-      description="These modules are not available yet."
+      description={actions ? undefined : "These modules are not available yet."}
       title={title}
     >
+      {actions}
+      {actions && (
+        <p className="text-dms-secondary text-muted-foreground">
+          More care and education modules are planned.
+        </p>
+      )}
       <ul className="grid gap-2 rounded-xl border bg-card p-3 text-card-foreground sm:grid-cols-2 sm:p-4">
         {topics.map(({ title, icon: Icon }) => (
           <li

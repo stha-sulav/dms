@@ -31,6 +31,7 @@ import DoctorDashboardPage from "@/app/(dashboard)/doctor/dashboard/page";
 import DashboardLayout from "@/app/(dashboard)/layout";
 import NutritionistDashboardPage from "@/app/(dashboard)/nutritionist/dashboard/page";
 import PatientDashboardPage from "@/app/(dashboard)/patient/dashboard/page";
+import PatientGlucosePage from "@/app/(dashboard)/patient/glucose/page";
 import { glucoseReadings } from "@/db/schema/glucose-readings";
 import { AccountDetails } from "@/features/auth/components/account-details";
 import { loginSchema } from "@/features/auth/schemas/login-schema";
@@ -48,6 +49,20 @@ import {
   requireActiveCareAssignment,
   requirePatientOwnership,
 } from "@/features/authorization/server/patient-record-access";
+import {
+  activateAssignment,
+  createAssignment,
+  getAssignmentDetail,
+  revokeAssignment,
+} from "@/features/care-assignments/server/assignment-service";
+import { GlucoseForm } from "@/features/glucose/components/glucose-form";
+import { GlucoseHistory } from "@/features/glucose/components/glucose-history";
+import { GlucoseDeletePrompt } from "@/features/glucose/components/glucose-history-list";
+import {
+  submitGlucoseCorrection,
+  submitGlucoseDeletion,
+  submitGlucoseReading,
+} from "@/features/glucose/server/glucose-actions";
 import { SIDEBAR_PREFERENCE_COOKIE } from "@/features/navigation/sidebar-preference";
 import { PatientHealthPage } from "@/features/patients/components/patient-health-page";
 import {
@@ -64,6 +79,7 @@ import {
   renderWithAppRouter,
   withAppRouter,
 } from "@/shared/components/route-button-test-support";
+import { AlertDialog } from "@/shared/components/ui/alert-dialog";
 import { authenticateWithPassword } from "./cognito-authentication";
 import {
   submitEmailConfirmation,
@@ -98,6 +114,7 @@ import {
   initiate,
   issuer,
   jwksFetch,
+  listDirectoryUsers,
   listGroups,
   lockUserByCognitoSub,
   refresh,
@@ -279,6 +296,7 @@ beforeEach(async () => {
     getUser,
     listGroups,
     adminGetUser,
+    listDirectoryUsers,
     addToGroup,
     createProfile,
     ensurePatientProfile,
@@ -340,7 +358,10 @@ function enableChallengeAccount(Enabled = true) {
   adminGetUser.mock.mockImplementation(async () => ({
     Enabled,
     Username: "synthetic-user",
-    UserAttributes: [{ Name: "sub", Value: sub }],
+    UserAttributes: [
+      { Name: "sub", Value: sub },
+      { Name: "email_verified", Value: "true" },
+    ],
   }));
 }
 
@@ -936,6 +957,41 @@ test("an unverifiable token pair cannot complete first login", async () => {
   assert.equal(adminGetUser.mock.callCount(), 0);
   assert.equal(lockUserByCognitoSub.mock.callCount(), 0);
   assert.equal(cookieJar.size, 0);
+});
+
+test("an expired AWS credential blocks first login and logs only a safe code", async (t) => {
+  Object.assign(process.env, { NODE_ENV: "development" });
+  const warn = t.mock.method(console, "warn", () => {});
+  useCognitoRole("DOCTOR");
+  enableChallengeAccount();
+  const { formKey } = await openPasswordChallenge();
+  respond.mock.mockImplementationOnce(async () => authResult());
+  adminGetUser.mock.mockImplementationOnce(async () => {
+    throw Object.assign(new Error("synthetic private provider detail"), {
+      name: "ExpiredTokenException",
+    });
+  });
+  await assert.rejects(
+    sendPassword(formKey),
+    redirectTo("/login?passwordSetup=unavailable"),
+  );
+  assert.equal(cookieJar.size, 0);
+  assert.equal(revoke.mock.callCount(), 1);
+  assert.deepEqual(
+    warn.mock.calls.map(({ arguments: args }) => args),
+    [
+      [
+        "Sign-in diagnostic",
+        {
+          stage: "AdminGetUser",
+          status: "unavailable",
+          code: "ExpiredTokenException",
+        },
+      ],
+    ],
+  );
+  await signIn(authResult(), "/doctor/dashboard");
+  assert.equal(respond.mock.callCount(), 1);
 });
 
 test("PostgreSQL failure allows a new sign-in without replaying the completed challenge", async () => {
@@ -2064,7 +2120,9 @@ test("development sign-in diagnostics distinguish role lookup and database failu
   const warn = t.mock.method(console, "warn", () => {});
   initiate.mock.mockImplementation(async () => authResult());
   listGroups.mock.mockImplementationOnce(async () => {
-    throw new Error("synthetic private provider detail");
+    throw Object.assign(new Error("synthetic private provider detail"), {
+      name: "AccessDeniedException",
+    });
   });
   lockUserByCognitoSub.mock.mockImplementationOnce(async () => {
     throw new Error("synthetic private database detail");
@@ -2075,13 +2133,33 @@ test("development sign-in diagnostics distinguish role lookup and database failu
     message: "Sign-in is temporarily unavailable. Try again later.",
   };
   assert.deepEqual(await submitLogin(idle, form()), expected);
+  listGroups.mock.mockImplementationOnce(async () => {
+    throw Object.assign(new Error("synthetic private provider detail"), {
+      code: "synthetic-private-code",
+      name: "synthetic-private-name",
+    });
+  });
   assert.deepEqual(await submitLogin(idle, form()), expected);
+  assert.deepEqual(await submitLogin(idle, form()), expected);
+  assert.equal(cookieJar.size, 0);
   assert.deepEqual(
     warn.mock.calls.map(({ arguments: args }) => args),
     [
       [
         "Sign-in diagnostic",
-        { stage: "AdminListGroupsForUser", status: "unavailable" },
+        {
+          stage: "AdminListGroupsForUser",
+          status: "unavailable",
+          code: "AccessDeniedException",
+        },
+      ],
+      [
+        "Sign-in diagnostic",
+        {
+          stage: "AdminListGroupsForUser",
+          status: "unavailable",
+          code: "UNKNOWN_ERROR",
+        },
       ],
       [
         "Sign-in diagnostic",
@@ -2570,7 +2648,18 @@ for (const [role, path, workspace] of dashboardRoutes) {
         [...sidebar.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map(
           (link) => link[1],
         ),
-        [path, "/account", ...(role === "PATIENT" ? ["/patient/profile"] : [])],
+        [
+          path,
+          ...(role === "PATIENT"
+            ? ["/patient/glucose", "/patient/care-team"]
+            : []),
+          ...(role === "DOCTOR" || role === "NUTRITIONIST"
+            ? [`/${role.toLowerCase()}/patients`]
+            : []),
+          ...(role === "ADMIN" ? ["/admin/users", "/admin/assignments"] : []),
+          "/account",
+          ...(role === "PATIENT" ? ["/patient/profile"] : []),
+        ],
       );
       assert.ok(!sidebar.includes(applicationUser.fullName));
       assert.ok(!sidebar.includes(email));
@@ -2600,7 +2689,30 @@ for (const [role, path, workspace] of dashboardRoutes) {
         assert.ok(main.includes(`${label} dashboard`));
         assert.equal(main.match(/<h1\b/g)?.length, 1);
         assert.ok(main.includes(dashboardOverview[role]));
-        assert.match(main, />Unavailable<\/p>/);
+        if (role === "PATIENT") {
+          assert.match(
+            main,
+            /href="\/patient\/care-team"[^>]*>My Care Team<\/a>/,
+          );
+        }
+        if (role === "ADMIN") {
+          assert.match(main, /href="\/admin\/users"[^>]*>Manage users<\/a>/);
+          assert.match(
+            main,
+            /href="\/admin\/assignments"[^>]*>Care Assignments<\/a>/,
+          );
+          assert.match(main, /Reporting unavailable/);
+        } else {
+          if (role === "DOCTOR" || role === "NUTRITIONIST") {
+            assert.match(
+              main,
+              new RegExp(
+                `href="/${role.toLowerCase()}/patients"[^>]*>My Patients</a>`,
+              ),
+            );
+          }
+          assert.match(main, />Unavailable<\/p>/);
+        }
         assert.doesNotMatch(main, /tabular-nums|<canvas\b/);
         assert.ok(main.includes(applicationUser.fullName));
         assert.match(main, /data-destination="\/account"/);
@@ -3111,8 +3223,48 @@ const assignedPatient = {
   patientId: patientProfileId,
   providerId: applicationUser.id,
   status: "ACTIVE",
+  careScope: "MEDICAL" as string | null,
   revokedAt: null as Date | null,
 };
+
+const targetPatientSubject = "68670c47-ff19-4d17-aac3-6c13ee217c2d";
+const targetPatientUserId = "bd9a772f-71ef-4f1c-b358-575955c6b35c";
+
+function mockTargetPatient(role = "PATIENT", enabled = true) {
+  const target = {
+    Username: "canonical-patient",
+    Enabled: enabled,
+    UserStatus: "CONFIRMED" as const,
+    UserAttributes: [
+      { Name: "sub", Value: targetPatientSubject },
+      { Name: "email", Value: "target@example.test" },
+      { Name: "email_verified", Value: "true" },
+    ],
+  };
+  listDirectoryUsers.mock.mockImplementation(async () => ({
+    Users: [{ ...target, Attributes: target.UserAttributes }],
+  }));
+  adminGetUser.mock.mockImplementation(async ({ input }) =>
+    input.Username === target.Username
+      ? target
+      : {
+          Username: "synthetic-user",
+          Enabled: true,
+          UserAttributes: [
+            { Name: "sub", Value: sub },
+            { Name: "email_verified", Value: "true" },
+          ],
+        },
+  );
+  listGroups.mock.mockImplementation(async ({ input }) => ({
+    Groups: [
+      { GroupName: input.Username === target.Username ? role : tokenRole },
+    ],
+  }));
+  queryUsers.mock.mockImplementationOnce(async () => ({
+    rows: [[targetPatientUserId, targetPatientSubject]],
+  }));
+}
 
 const assignmentScenarios = [
   [
@@ -3126,17 +3278,38 @@ const assignmentScenarios = [
     "assigned nutritionist",
     "NUTRITIONIST",
     "nutrition:analyze-assigned",
-    assignedPatient,
+    { ...assignedPatient, careScope: "NUTRITION" },
     true,
   ],
   [
     "assigned nutritionist managing diet plans",
     "NUTRITIONIST",
     "diet-plans:manage-assigned",
-    assignedPatient,
+    { ...assignedPatient, careScope: "NUTRITION" },
     true,
   ],
   ["unassigned doctor", "DOCTOR", "patients:view-assigned", null, false],
+  [
+    "doctor using a nutrition assignment after a role change",
+    "DOCTOR",
+    "patients:view-assigned",
+    { ...assignedPatient, careScope: "NUTRITION" },
+    false,
+  ],
+  [
+    "nutritionist using a medical assignment after a role change",
+    "NUTRITIONIST",
+    "patients:view-assigned",
+    assignedPatient,
+    false,
+  ],
+  [
+    "unclassified assignment",
+    "DOCTOR",
+    "patients:view-assigned",
+    { ...assignedPatient, careScope: null },
+    false,
+  ],
   [
     "unassigned nutritionist",
     "NUTRITIONIST",
@@ -3208,23 +3381,26 @@ for (const [
       role === "DOCTOR" ? "/doctor/dashboard" : "/nutritionist/dashboard";
     useCognitoRole(role);
     await signIn(authResult(), path);
+    mockTargetPatient();
     queryUsers.mock.mockImplementationOnce(
-      async (_query, [profileId, providerId, status]) => ({
+      async (_query, [profileId, providerId, status, careScope]) => ({
         rows:
           assignment &&
           assignment.patientId === profileId &&
           assignment.providerId === providerId &&
           assignment.status === status &&
+          assignment.careScope === careScope &&
           assignment.revokedAt === null
             ? [[patientProfileId]]
             : [],
       }),
+      1,
     );
     const result = requireActiveCareAssignment(patientProfileId, operation);
     if (permitted) await result;
     else await assert.rejects(result, accessFailure("forbidden", 403));
-    assert.equal(queryUsers.mock.callCount(), 1);
-    const call = queryUsers.mock.calls[0]?.arguments;
+    assert.equal(queryUsers.mock.callCount(), 2);
+    const call = queryUsers.mock.calls[1]?.arguments;
     assert.ok(call);
     const [{ text }, params] = call;
     assert.match(
@@ -3237,18 +3413,330 @@ for (const [
     );
     assert.match(
       text,
-      /"patient_profiles"\."id" = \$1 and "care_assignments"\."provider_id" = \$2 and "care_assignments"\."status" = \$3 and "care_assignments"\."revoked_at" is null/,
+      /"patient_profiles"\."id" = \$1 and "care_assignments"\."provider_id" = \$2 and "care_assignments"\."status" = \$3 and "care_assignments"\."revoked_at" is null and "care_assignments"\."care_scope" = \$4/,
     );
     assert.deepEqual(params, [
       patientProfileId,
       applicationUser.id,
       "ACTIVE",
+      role === "DOCTOR" ? "MEDICAL" : "NUTRITION",
+      targetPatientUserId,
+      applicationUser.id,
+      targetPatientSubject,
+      sub,
       1,
     ]);
+    assert.match(
+      text,
+      /"care_assignments"\."provider_id" in \(select "id" from "users" where "users"\."cognito_sub" = \$8\)/,
+    );
     assert.ok(!text.includes(patientProfileId));
     assert.ok(!text.includes(applicationUser.id));
   });
 }
+
+for (const [role, enabled] of [
+  ["PATIENT", false],
+  ["DOCTOR", true],
+] as const) {
+  test(`professional access denies target role ${role} with enabled=${enabled}`, async () => {
+    useCognitoRole("DOCTOR");
+    await signIn(authResult(), "/doctor/dashboard");
+    mockTargetPatient(role, enabled);
+    await assert.rejects(
+      requireActiveCareAssignment(patientProfileId, "patients:view-assigned"),
+      accessFailure("forbidden", 403),
+    );
+    assert.equal(queryUsers.mock.callCount(), 1);
+  });
+}
+
+test("subject-bound actor enablement independently denies professional access", async () => {
+  useCognitoRole("DOCTOR");
+  await signIn(authResult(), "/doctor/dashboard");
+  enableChallengeAccount(false);
+  await assert.rejects(
+    requireActiveCareAssignment(patientProfileId, "patients:view-assigned"),
+    accessFailure("forbidden", 403),
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+});
+
+test("same-role restoration rechecks active scope and cannot restore a revoked relationship", async () => {
+  useCognitoRole("DOCTOR");
+  await signIn(authResult(), "/doctor/dashboard");
+  enableChallengeAccount(false);
+  await assert.rejects(
+    requireActiveCareAssignment(patientProfileId, "patients:view-assigned"),
+    accessFailure("forbidden", 403),
+  );
+  mockTargetPatient();
+  queryUsers.mock.mockImplementationOnce(async (_query, params) => {
+    assert.equal(params[2], "ACTIVE");
+    assert.equal(params[3], "MEDICAL");
+    return { rows: [[patientProfileId]] };
+  }, 1);
+  await requireActiveCareAssignment(patientProfileId, "patients:view-assigned");
+  mockTargetPatient();
+  queryUsers.mock.mockImplementationOnce(async () => ({ rows: [] }), 3);
+  await assert.rejects(
+    requireActiveCareAssignment(patientProfileId, "patients:view-assigned"),
+    accessFailure("forbidden", 403),
+  );
+});
+
+test("professional access fails closed when fresh patient eligibility is unavailable", async () => {
+  useCognitoRole("DOCTOR");
+  await signIn(authResult(), "/doctor/dashboard");
+  mockTargetPatient();
+  listDirectoryUsers.mock.mockImplementation(async () => {
+    throw new Error("synthetic provider outage");
+  });
+  await assert.rejects(
+    requireActiveCareAssignment(patientProfileId, "patients:view-assigned"),
+    accessFailure("unavailable", 503),
+  );
+  assert.equal(queryUsers.mock.callCount(), 1);
+});
+
+const assignmentId = "f5719376-c04b-4ec0-9047-e19053975fbc";
+const targetProviderSubject = "643adf9e-3339-4c6c-a989-c69f114fce7d";
+const creationIntent = {
+  patientProfileId,
+  providerUserId: otherProviderId,
+  providerRole: "DOCTOR",
+};
+
+function mockAssignmentAdminTargets(providerEnabled = true) {
+  const subjects = {
+    "canonical-patient": targetPatientSubject,
+    "canonical-provider": targetProviderSubject,
+  };
+  function attributes(subject: string) {
+    return [
+      { Name: "sub", Value: subject },
+      { Name: "email", Value: "synthetic-eligibility@example.test" },
+      { Name: "email_verified", Value: "true" },
+    ];
+  }
+  listDirectoryUsers.mock.mockImplementation(async ({ input }) => ({
+    Users: Object.entries(subjects)
+      .filter(([, subject]) => input.Filter === `sub = "${subject}"`)
+      .map(([Username, subject]) => ({
+        Username,
+        Attributes: attributes(subject),
+      })),
+  }));
+  adminGetUser.mock.mockImplementation(async ({ input }) => ({
+    Username: input.Username,
+    UserStatus: "CONFIRMED",
+    Enabled: input.Username !== "canonical-provider" || providerEnabled,
+    UserAttributes: attributes(
+      input.Username === "canonical-provider"
+        ? targetProviderSubject
+        : input.Username === "canonical-patient"
+          ? targetPatientSubject
+          : sub,
+    ),
+  }));
+  listGroups.mock.mockImplementation(async ({ input }) => ({
+    Groups: [
+      {
+        GroupName:
+          input.Username === "canonical-provider"
+            ? "DOCTOR"
+            : input.Username === "canonical-patient"
+              ? "PATIENT"
+              : tokenRole,
+      },
+    ],
+  }));
+}
+
+test("ADMIN creates, views, activates, revokes and replaces an assignment with sanitized audit", async (t) => {
+  const audit = t.mock.method(console, "info", () => {});
+  useCognitoRole("ADMIN");
+  await signIn(authResult(), "/admin/dashboard");
+  mockAssignmentAdminTargets();
+  let status: string | undefined;
+  let id = assignmentId;
+  let creationCount = 0;
+  queryUsers.mock.mockImplementation(async ({ text }) => {
+    if (/^(begin|commit)$/.test(text)) return { rows: [] };
+    if (text.endsWith("for share")) return { rows: [[patientProfileId]] };
+    if (text.includes('from "patient_profiles"'))
+      return { rows: [[targetPatientUserId, targetPatientSubject]] };
+    if (text.includes('from "users"'))
+      return { rows: [[otherProviderId, targetProviderSubject]] };
+    if (text.startsWith("insert")) {
+      status = "PENDING";
+      if (++creationCount === 2) id = otherProfileId;
+    } else if (text.startsWith("update")) {
+      status = text.includes("clock_timestamp") ? "REVOKED" : "ACTIVE";
+    }
+    return {
+      rows: status
+        ? [
+            [
+              id,
+              patientProfileId,
+              otherProviderId,
+              status,
+              "MEDICAL",
+              "2026-12-15T01:00:00Z",
+              status === "REVOKED" ? "2026-12-16T01:00:00Z" : null,
+            ],
+          ]
+        : [],
+    };
+  });
+  const created = await createAssignment(creationIntent);
+  assert.equal(created.status, "success");
+  assert.equal("assignment" in created && created.assignment.status, "PENDING");
+  assert.equal((await getAssignmentDetail(assignmentId)).status, "success");
+  assert.equal(
+    (await activateAssignment({ assignmentId, expectedStatus: "PENDING" }))
+      .status,
+    "success",
+  );
+  assert.equal(
+    (await revokeAssignment({ assignmentId, expectedStatus: "PENDING" }))
+      .status,
+    "stale",
+  );
+
+  listDirectoryUsers.mock.mockImplementation(async () => {
+    throw new Error("target unavailable");
+  });
+  const revoked = await revokeAssignment({
+    assignmentId,
+    expectedStatus: "ACTIVE",
+  });
+  assert.equal(revoked.status, "success");
+  const repeat = await revokeAssignment({
+    assignmentId,
+    expectedStatus: "ACTIVE",
+  });
+  assert.equal(repeat.status, "already-revoked");
+  assert.equal("assignment" in repeat && repeat.assignment.status, "REVOKED");
+  assert.equal(
+    (await activateAssignment({ assignmentId, expectedStatus: "PENDING" }))
+      .status,
+    "stale",
+  );
+  mockAssignmentAdminTargets();
+  const replacement = await createAssignment(creationIntent);
+  assert.equal(replacement.status, "success");
+  assert.equal(
+    "assignment" in replacement && replacement.assignment.id,
+    otherProfileId,
+  );
+  assert.match(
+    JSON.stringify(audit.mock.calls[0]?.arguments),
+    /"outcome":"success"/,
+  );
+  assert.match(
+    JSON.stringify(audit.mock.calls[0]?.arguments),
+    new RegExp(assignmentId),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(audit.mock.calls.map(({ arguments: args }) => args)),
+    /synthetic-eligibility|@example|canonical-provider|target unavailable|password|token/i,
+  );
+});
+
+test("ADMIN can cancel an unclassified pending assignment even if the targets cannot be verified", async (t) => {
+  const audit = t.mock.method(console, "info", () => {});
+  useCognitoRole("ADMIN");
+  await signIn(authResult(), "/admin/dashboard");
+  enableChallengeAccount();
+  queryUsers.mock.mockImplementation(async ({ text }) => {
+    if (/^(begin|commit)$/.test(text)) return { rows: [] };
+    const revoked = text.startsWith("update");
+    return {
+      rows: [
+        [
+          assignmentId,
+          patientProfileId,
+          otherProviderId,
+          revoked ? "REVOKED" : "PENDING",
+          null,
+          "2026-12-15T01:00:00Z",
+          revoked ? "2026-12-16T01:00:00Z" : null,
+        ],
+      ],
+    };
+  });
+  assert.equal(
+    (await activateAssignment({ assignmentId, expectedStatus: "PENDING" }))
+      .status,
+    "unclassified",
+  );
+  assert.equal(
+    (await revokeAssignment({ assignmentId, expectedStatus: "PENDING" }))
+      .status,
+    "success",
+  );
+  assert.equal(listDirectoryUsers.mock.callCount(), 0);
+  assert.match(
+    JSON.stringify(audit.mock.calls[1]?.arguments),
+    /"action":"cancel"/,
+  );
+});
+
+test("disabled and non-ADMIN sessions cannot mutate assignments", async (t) => {
+  t.mock.method(console, "info", () => {});
+  useCognitoRole("DOCTOR");
+  await signIn(authResult(), "/doctor/dashboard");
+  enableChallengeAccount();
+  assert.equal((await createAssignment(creationIntent)).status, "forbidden");
+  useCognitoRole("ADMIN");
+  await signIn(authResult(), "/admin/dashboard");
+  enableChallengeAccount(false);
+  assert.equal((await createAssignment(creationIntent)).status, "forbidden");
+  assert.equal(queryUsers.mock.callCount(), 0);
+});
+
+test("activation checks target eligibility and creation compares the patient owner UUID for self-assignment", async (t) => {
+  t.mock.method(console, "info", () => {});
+  useCognitoRole("ADMIN");
+  await signIn(authResult(), "/admin/dashboard");
+  mockAssignmentAdminTargets(false);
+  queryUsers.mock.mockImplementation(async ({ text }) => {
+    assert.doesNotMatch(text, /^(begin|insert|update)/);
+    if (text.includes('from "patient_profiles"'))
+      return { rows: [[targetPatientUserId, targetPatientSubject]] };
+    if (text.includes('from "users"'))
+      return { rows: [[otherProviderId, targetProviderSubject]] };
+    return {
+      rows: [
+        [
+          assignmentId,
+          patientProfileId,
+          otherProviderId,
+          "PENDING",
+          "MEDICAL",
+          "2026-12-15T01:00:00Z",
+          null,
+        ],
+      ],
+    };
+  });
+  const rejected = await activateAssignment({
+    assignmentId,
+    expectedStatus: "PENDING",
+  });
+  assert.equal(rejected.status, "ineligible");
+  assert.equal("party" in rejected && rejected.party, "provider");
+  queryUsers.mock.mockImplementation(async () => ({
+    rows: [[targetPatientUserId, targetPatientSubject]],
+  }));
+  const result = await createAssignment({
+    ...creationIntent,
+    providerUserId: targetPatientUserId,
+  });
+  assert.equal(result.status, "self-assignment");
+});
 
 for (const [role, path, operation] of [
   ["NUTRITIONIST", "/nutritionist/dashboard", "prescriptions:manage-assigned"],
@@ -3259,6 +3747,7 @@ for (const [role, path, operation] of [
   test(`${role} cannot use an assignment to obtain ${operation}`, async () => {
     useCognitoRole(role);
     await signIn(authResult(), path);
+    enableChallengeAccount();
     await assert.rejects(
       requireActiveCareAssignment(patientProfileId, operation),
       accessFailure("forbidden", 403),
@@ -3560,4 +4049,547 @@ test("health database failures retain the dashboard and give generic feedback wi
   );
   assert.match(dashboard, /Personal health overview/);
   assert.doesNotMatch(dashboard, /Synthetic private database detail/);
+});
+
+const glucoseInput = {
+  glucoseMgDl: "123.45",
+  context: "AFTER_MEAL",
+  notes: "Synthetic note",
+};
+
+test("glucose validation rejects invalid decimals and context without querying PostgreSQL", async () => {
+  await signIn();
+  for (const glucoseMgDl of ["0", "0.00", "-1", "123.456", "100000"]) {
+    const result = await submitGlucoseReading(idle, {
+      ...glucoseInput,
+      glucoseMgDl,
+    });
+    assert.equal(result.status, "error");
+    assert.ok(result.fieldErrors?.glucoseMgDl?.length);
+  }
+  const result = await submitGlucoseReading(idle, {
+    ...glucoseInput,
+    context: "UNKNOWN",
+  });
+  assert.equal(result.status, "error");
+  assert.ok(result.fieldErrors?.context?.length);
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("glucose writes reject supplied ownership IDs and measurement times", async () => {
+  await signIn();
+  for (const extraField of [
+    { patientId: otherProfileId },
+    { userId: otherProviderId },
+    { measuredAt: "2026-12-15T08:00:00Z" },
+  ]) {
+    assert.equal(
+      (await submitGlucoseReading(idle, { ...glucoseInput, ...extraField }))
+        .status,
+      "error",
+    );
+  }
+  assert.equal(queryUsers.mock.callCount(), 0);
+});
+
+test("glucose denies signed-out, non-patient and missing-origin submissions", async () => {
+  await assert.rejects(PatientGlucosePage(), redirectTo("/login"));
+  assert.equal(
+    (await submitGlucoseReading(idle, glucoseInput)).status,
+    "error",
+  );
+
+  useCognitoRole("DOCTOR");
+  await signIn(authResult(), "/doctor/dashboard");
+  const deniedPage = renderWithAppRouter(await PatientGlucosePage());
+  assert.match(deniedPage, /Access denied/);
+  assert.match(deniedPage, /data-destination="\/doctor\/dashboard"/);
+  assert.equal(
+    (await submitGlucoseReading(idle, glucoseInput)).status,
+    "error",
+  );
+
+  useCognitoRole("PATIENT");
+  await signIn();
+  requestHeaders.delete("origin");
+  assert.equal(
+    (await submitGlucoseReading(idle, glucoseInput)).status,
+    "error",
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("glucose returns a missing-profile error without inserting", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementation(async () => ({ rows: [] }));
+  const result = await submitGlucoseReading(idle, glucoseInput);
+  assert.equal(result.status, "error");
+  assert.match(result.message, /patient profile is missing/);
+  assert.deepEqual(
+    queryUsers.mock.calls.map(({ arguments: [query] }) => query.text),
+    [
+      "begin",
+      'select "id" from "patient_profiles" where "patient_profiles"."user_id" = $1 for update',
+      "commit",
+    ],
+  );
+  assert.deepEqual(queryUsers.mock.calls[1]?.arguments[1], [
+    applicationUser.id,
+  ]);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("glucose locks the signed-in patient's profile, records server time and refreshes after commit", async () => {
+  await signIn();
+  const statements: string[] = [];
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    statements.push(text);
+    assert.equal(refresh.mock.callCount(), 0);
+    if (text.endsWith("for update")) {
+      assert.equal(
+        text,
+        'select "id" from "patient_profiles" where "patient_profiles"."user_id" = $1 for update',
+      );
+      assert.deepEqual(params, [applicationUser.id]);
+      // The profile fixture has no onboarding completion or health details.
+      disableAccount();
+      return { rows: [[patientProfileId]] };
+    }
+    if (text.startsWith("insert")) {
+      assert.match(
+        text,
+        /^insert into "glucose_readings".*clock_timestamp\(\).*returning "id"$/,
+      );
+      assert.deepEqual(params, [
+        patientProfileId,
+        glucoseInput.glucoseMgDl,
+        glucoseInput.context,
+        glucoseInput.notes,
+      ]);
+      return { rows: [[otherProfileId]] };
+    }
+    return { rows: [] };
+  });
+  assert.deepEqual(await submitGlucoseReading(idle, glucoseInput), {
+    status: "saved",
+  });
+  assert.deepEqual(
+    statements.map((sql) => sql.split(" ")[0]),
+    ["begin", "select", "insert", "commit"],
+  );
+  assert.equal(refresh.mock.callCount(), 1);
+
+  assert.equal(
+    (await submitGlucoseReading(idle, glucoseInput)).status,
+    "error",
+  );
+  assert.equal(statements.length, 4);
+  assert.equal(refresh.mock.callCount(), 1);
+});
+
+test("a failed glucose commit returns an error and does not refresh", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementation(async ({ text }) => {
+    if (text.endsWith("for update")) return { rows: [[patientProfileId]] };
+    if (text.startsWith("insert")) return { rows: [[otherProfileId]] };
+    if (text === "commit") throw new Error("Synthetic commit failure");
+    return { rows: [] };
+  });
+  const result = await submitGlucoseReading(idle, glucoseInput);
+  assert.equal(result.status, "error");
+  assert.doesNotMatch(result.message, /Synthetic commit failure/);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("recent glucose history applies ownership, order and limit on each page load", async () => {
+  await signIn();
+  const measuredAt = "2026-12-16T08:00:00.000Z";
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (
+      text ===
+      'select "id" from "patient_profiles" where "patient_profiles"."user_id" = $1'
+    ) {
+      assert.deepEqual(params, [applicationUser.id]);
+      return { rows: [[patientProfileId]] };
+    }
+    assert.match(
+      text,
+      /from "glucose_readings" where "glucose_readings"\."patient_id" in \(select "id" from "patient_profiles" where \("patient_profiles"\."id" = \$1 and "patient_profiles"\."user_id" = \$2\)\)/,
+    );
+    assert.match(
+      text,
+      /order by "glucose_readings"\."measured_at" desc, "glucose_readings"\."id" desc limit \$3$/,
+    );
+    assert.deepEqual(params, [patientProfileId, applicationUser.id, 20]);
+    return {
+      rows: [
+        [otherProfileId, "123.45", "AFTER_MEAL", measuredAt, "Synthetic note"],
+      ],
+    };
+  });
+  findUserByCognitoSub.mock.mockImplementation(async () => ({
+    ...applicationUser,
+    timezone: "Asia/Kathmandu",
+  }));
+  for (let load = 0; load < 2; load++) {
+    const markup = await renderDashboardLayout(
+      await PatientGlucosePage(),
+      "/patient/glucose",
+    );
+    assert.match(markup, /Record now/);
+    assert.match(markup, /123\.45 mg\/dL/);
+    assert.match(markup, /After a meal/);
+    assert.match(markup, /1:45:00 PM/);
+    assert.match(markup, /Synthetic note/);
+  }
+  assert.equal(queryUsers.mock.callCount(), 4);
+});
+
+test("glucose history distinguishes empty and failed reads", async () => {
+  await signIn();
+  const props = { userId: applicationUser.id, timezone: "UTC" };
+  queryUsers.mock.mockImplementationOnce(async () => ({ rows: [] }));
+  assert.match(
+    renderWithAppRouter(await GlucoseHistory(props)),
+    /no glucose readings yet/,
+  );
+  const markup = renderWithAppRouter(await GlucoseHistory(props));
+  assert.match(
+    markup,
+    /Recent readings couldn't be loaded|Recent readings couldn&#x27;t be loaded/,
+  );
+  assert.doesNotMatch(markup, /Unexpected query|no glucose readings yet/);
+});
+
+const ownedGlucoseId = "6af52cdd-f41c-4d1f-8b15-1c54b34309c3";
+const otherGlucoseId = "506ae5f4-0e88-45b4-9f6d-9d34a199714f";
+const absentGlucoseId = "1cf0fb4b-4307-42cf-8f3b-a67be0538e6d";
+const scopedGlucoseUpdate =
+  'update "glucose_readings" set "glucose_mg_dl" = $1, "context" = $2, "notes" = $3 where ("glucose_readings"."id" = $4 and "glucose_readings"."patient_id" in (select "id" from "patient_profiles" where "patient_profiles"."user_id" = $5)) returning "id"';
+
+test("the glucose edit form shows the saved fields and a read-only measurement time", () => {
+  const markup = renderWithAppRouter(
+    createElement(GlucoseForm, {
+      edit: {
+        id: ownedGlucoseId,
+        initialDraft: glucoseInput,
+        measurementTime: createElement(
+          "time",
+          { dateTime: "2026-12-16T08:00:00.000Z" },
+          "Dec 16, 2026, 1:45:00 PM GMT+5:45",
+        ),
+        onCancel() {},
+        onSaved() {},
+      },
+    }),
+  );
+
+  assert.match(markup, /value="123\.45"/);
+  assert.match(markup, /After a meal/);
+  assert.match(markup, /Synthetic note<\/textarea>/);
+  assert.match(markup, /<time[^>]*>Dec 16, 2026, 1:45:00 PM GMT\+5:45<\/time>/);
+  assert.doesNotMatch(markup, /name="measuredAt"/);
+  assert.match(markup, /<button[^>]*type="submit"[^>]*>Save changes<\/button>/);
+  assert.match(markup, /<button[^>]*type="button"[^>]*>Cancel<\/button>/);
+});
+
+test("a glucose correction updates the owned row only, clears notes, and preserves history order and measurement time", async () => {
+  await signIn();
+  const measuredAt = "2026-12-16T08:00:00.000Z";
+  const newer = [
+    absentGlucoseId,
+    "140.00",
+    "RANDOM",
+    "2026-12-16T09:00:00.000Z",
+    null,
+  ];
+  let reading: [string, string, string, string, string | null] = [
+    ownedGlucoseId,
+    "123.45",
+    "AFTER_MEAL",
+    measuredAt,
+    "Old note",
+  ];
+  const correction = {
+    glucoseMgDl: "124.56",
+    context: "BEFORE_MEAL",
+    notes: "",
+  };
+
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.startsWith("update")) {
+      assert.equal(text, scopedGlucoseUpdate);
+      assert.deepEqual(params, [
+        "124.56",
+        "BEFORE_MEAL",
+        null,
+        ownedGlucoseId,
+        applicationUser.id,
+      ]);
+      assert.equal(refresh.mock.callCount(), 0);
+      reading = [ownedGlucoseId, "124.56", "BEFORE_MEAL", measuredAt, null];
+      return { rows: [[ownedGlucoseId]] };
+    }
+    if (text.startsWith('select "id" from "patient_profiles"')) {
+      assert.deepEqual(params, [applicationUser.id]);
+      return { rows: [[patientProfileId]] };
+    }
+    assert.match(
+      text,
+      /order by "glucose_readings"\."measured_at" desc, "glucose_readings"\."id" desc limit \$3$/,
+    );
+    assert.deepEqual(params, [patientProfileId, applicationUser.id, 20]);
+    return { rows: [newer, reading] };
+  });
+
+  const before = await renderDashboardLayout(
+    await PatientGlucosePage(),
+    "/patient/glucose",
+  );
+  assert.match(before, /Old note/);
+  assert.equal(before.match(/>Edit<\/button>/g)?.length, 2);
+  assert.deepEqual(
+    await submitGlucoseCorrection(ownedGlucoseId, idle, correction),
+    { status: "saved" },
+  );
+  assert.equal(refresh.mock.callCount(), 1);
+
+  for (let load = 0; load < 2; load++) {
+    const after = await renderDashboardLayout(
+      await PatientGlucosePage(),
+      "/patient/glucose",
+    );
+    assert.match(after, /140\.00 mg\/dL[\s\S]*124\.56 mg\/dL/);
+    assert.match(after, /Before a meal/);
+    assert.match(after, /dateTime="2026-12-16T08:00:00\.000Z"/i);
+    assert.doesNotMatch(after, /Old note|123\.45 mg\/dL/);
+    assert.equal(after.match(/>Edit<\/button>/g)?.length, 2);
+  }
+  const statements = queryUsers.mock.calls.map(
+    ({ arguments: [query] }) => query.text,
+  );
+  assert.equal(
+    statements.filter((text) => text.startsWith("update")).length,
+    1,
+  );
+  assert.ok(statements.every((text) => !text.startsWith("insert")));
+});
+
+test("glucose corrections perform no write for invalid precision, invalid IDs, or protected fields", async () => {
+  await signIn();
+  const invalidPrecision = await submitGlucoseCorrection(ownedGlucoseId, idle, {
+    ...glucoseInput,
+    glucoseMgDl: "123.456",
+  });
+  assert.equal(invalidPrecision.status, "error");
+  assert.ok(invalidPrecision.fieldErrors?.glucoseMgDl?.length);
+  assert.equal(
+    (await submitGlucoseCorrection("invalid-id", idle, glucoseInput)).status,
+    "error",
+  );
+  assert.equal(
+    (
+      await submitGlucoseCorrection(ownedGlucoseId, idle, {
+        ...glucoseInput,
+        measuredAt: "2026-12-16T08:00:00.000Z",
+      })
+    ).status,
+    "error",
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("glucose corrections deny signed-out, non-patient and missing-origin requests", async () => {
+  assert.equal(
+    (await submitGlucoseCorrection(ownedGlucoseId, idle, glucoseInput)).status,
+    "error",
+  );
+  useCognitoRole("DOCTOR");
+  await signIn(authResult(), "/doctor/dashboard");
+  assert.equal(
+    (await submitGlucoseCorrection(ownedGlucoseId, idle, glucoseInput)).status,
+    "error",
+  );
+  useCognitoRole("PATIENT");
+  await signIn();
+  requestHeaders.delete("origin");
+  assert.equal(
+    (await submitGlucoseCorrection(ownedGlucoseId, idle, glucoseInput)).status,
+    "error",
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("glucose corrections give the same result for missing and other patients' readings", async () => {
+  await signIn();
+  const storedOwners = new Map([[otherGlucoseId, otherProviderId]]);
+  for (const readingId of [absentGlucoseId, otherGlucoseId]) {
+    queryUsers.mock.mockImplementationOnce(async ({ text }, params) => {
+      assert.equal(text, scopedGlucoseUpdate);
+      assert.deepEqual(params, [
+        "123.45",
+        "AFTER_MEAL",
+        "Synthetic note",
+        readingId,
+        applicationUser.id,
+      ]);
+      return {
+        rows: storedOwners.get(readingId) === params[4] ? [[readingId]] : [],
+      };
+    });
+    assert.deepEqual(
+      await submitGlucoseCorrection(readingId, idle, glucoseInput),
+      {
+        status: "error",
+        message:
+          "This reading is unavailable. Reload this page to see your recent readings.",
+      },
+    );
+  }
+  assert.equal(queryUsers.mock.callCount(), 2);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("the glucose delete confirmation describes the selected reading and Cancel is a non-submitting dialog close", () => {
+  const reading = {
+    id: ownedGlucoseId,
+    glucoseMgDl: "123.45",
+    context: "AFTER_MEAL",
+    notes: "Private synthetic note",
+    measuredAt: "2026-12-16T08:00:00.000Z",
+    measuredLabel: "Dec 16, 2026, 1:45:00 PM GMT+5:45",
+  } as const;
+  const onConfirm = mock.fn();
+  for (const pending of [false, true]) {
+    const markup = renderWithAppRouter(
+      createElement(
+        AlertDialog,
+        { open: true },
+        createElement(GlucoseDeletePrompt, {
+          reading,
+          pending,
+          error: null,
+          cancelRef: { current: null },
+          onConfirm,
+        }),
+      ),
+    );
+    assert.match(markup, /Delete this glucose reading\?/);
+    assert.match(markup, /123\.45 mg\/dL.*After a meal/);
+    assert.match(
+      markup,
+      /<time[^>]*>Dec 16, 2026, 1:45:00 PM GMT\+5:45<\/time>/,
+    );
+    assert.match(markup, /Deletion is permanent/);
+    assert.doesNotMatch(markup, /<form\b|Private synthetic note/);
+    const cancel = markup.match(/<button[^>]*>Cancel<\/button>/)?.[0];
+    assert.ok(cancel);
+    assert.match(cancel, /type="button"/);
+    assert.match(cancel, /data-slot="alert-dialog-cancel"/);
+    const confirm = markup.match(
+      /<button[^>]*>(?:Delete reading|Deleting[^<]*)<\/button>/,
+    )?.[0];
+    assert.ok(confirm);
+    assert.equal(/\bdisabled=""/.test(cancel), pending);
+    assert.equal(/\bdisabled=""/.test(confirm), pending);
+  }
+  assert.equal(onConfirm.mock.callCount(), 0);
+});
+
+test("glucose deletion rejects malformed IDs, denied access, and missing origins without querying PostgreSQL", async () => {
+  assert.equal((await submitGlucoseDeletion(ownedGlucoseId)).status, "error");
+  useCognitoRole("DOCTOR");
+  await signIn(authResult(), "/doctor/dashboard");
+  assert.equal((await submitGlucoseDeletion(ownedGlucoseId)).status, "error");
+  useCognitoRole("PATIENT");
+  await signIn();
+  assert.equal((await submitGlucoseDeletion("invalid-id")).status, "error");
+  requestHeaders.delete("origin");
+  assert.equal((await submitGlucoseDeletion(ownedGlucoseId)).status, "error");
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("glucose deletion targets one owned reading, rejects retries and unowned IDs, and refreshes history", async () => {
+  await signIn();
+  const scopedDelete =
+    'delete from "glucose_readings" where ("glucose_readings"."id" = $1 and "glucose_readings"."patient_id" in (select "id" from "patient_profiles" where "patient_profiles"."user_id" = $2)) returning "id"';
+  const unavailable = {
+    status: "error",
+    message:
+      "This reading is unavailable. Reload this page to see your recent readings.",
+  };
+  const storedReadings = new Map([
+    [ownedGlucoseId, { owner: applicationUser.id, value: "123.45" }],
+    [absentGlucoseId, { owner: applicationUser.id, value: "140.00" }],
+    [otherGlucoseId, { owner: otherProviderId, value: "150.00" }],
+  ]);
+  const deleteAttempts: unknown[] = [];
+
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.startsWith("delete")) {
+      assert.equal(text, scopedDelete);
+      const [id, userId] = params;
+      assert.equal(userId, applicationUser.id);
+      assert.ok(typeof id === "string");
+      deleteAttempts.push(id);
+      if (storedReadings.get(id)?.owner !== userId) return { rows: [] };
+      storedReadings.delete(id);
+      return { rows: [[id]] };
+    }
+    if (text.startsWith('select "id" from "patient_profiles"')) {
+      assert.deepEqual(params, [applicationUser.id]);
+      return { rows: [[patientProfileId]] };
+    }
+    assert.match(text, /from "glucose_readings".*limit \$3$/);
+    assert.deepEqual(params, [patientProfileId, applicationUser.id, 20]);
+    return {
+      rows: [...storedReadings]
+        .filter(([, { owner }]) => owner === applicationUser.id)
+        .map(([id, { value }]) => [
+          id,
+          value,
+          "AFTER_MEAL",
+          "2026-12-16T08:00:00.000Z",
+          null,
+        ]),
+    };
+  });
+
+  const renderHistory = async () =>
+    renderWithAppRouter(
+      await GlucoseHistory({ userId: applicationUser.id, timezone: "UTC" }),
+    );
+  const initialHistory = await renderHistory();
+  assert.match(initialHistory, /123\.45 mg\/dL/);
+  assert.equal(initialHistory.match(/>Delete<\/button>/g)?.length, 2);
+  assert.deepEqual(deleteAttempts, []);
+
+  assert.deepEqual(await submitGlucoseDeletion(otherGlucoseId), unavailable);
+  assert.equal(refresh.mock.callCount(), 0);
+  assert.deepEqual(await submitGlucoseDeletion(ownedGlucoseId), {
+    status: "deleted",
+  });
+  assert.equal(refresh.mock.callCount(), 1);
+  assert.deepEqual(await submitGlucoseDeletion(ownedGlucoseId), unavailable);
+  assert.equal(refresh.mock.callCount(), 1);
+  const remainingHistory = await renderHistory();
+  assert.match(remainingHistory, /140\.00 mg\/dL/);
+  assert.doesNotMatch(remainingHistory, /123\.45 mg\/dL|150\.00 mg\/dL/);
+  assert.deepEqual(deleteAttempts, [
+    otherGlucoseId,
+    ownedGlucoseId,
+    ownedGlucoseId,
+  ]);
+  assert.ok(storedReadings.has(otherGlucoseId));
+
+  assert.deepEqual(await submitGlucoseDeletion(absentGlucoseId), {
+    status: "deleted",
+  });
+  assert.equal(refresh.mock.callCount(), 2);
+  assert.match(await renderHistory(), /no glucose readings yet/);
 });

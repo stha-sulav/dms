@@ -20,6 +20,8 @@ If the challenge expires or Cognito rejects the session, return to sign-in. If t
 
 If the password was changed but the app blocked access, follow the sign-in message. The owner can check that the Cognito user is enabled, the account email is verified, and exactly one DMS group is assigned. For a role change during sign-in, retry with the new password so Cognito issues fresh claims.
 
+When the development server reports `AdminGetUser` or `AdminListGroupsForUser` as unavailable, check the `code` in the sign-in diagnostic. For `CredentialsProviderError` or `ExpiredTokenException`, verify that the Next.js process has current Learner Lab credentials. For `AccessDeniedException`, verify that the principal used by that process is allowed to perform the named action on the configured user pool.
+
 This design uses one Next.js process for the full challenge. A restart or a request routed to a different process fails closed and requires a new sign-in. The in-memory store holds at most 1,024 pending challenges per process. Use a single-process test deployment for verification. A deployment that distributes requests between processes needs routing affinity across all three requests or an owner-approved shared, single-use state store.
 
 ## Owner live verification

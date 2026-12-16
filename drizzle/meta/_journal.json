@@ -29,6 +29,20 @@
       "when": 1797404483961,
       "tag": "0004_patient_health_onboarding",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797424444694,
+      "tag": "0005_professional_provisioning",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797428327939,
+      "tag": "0006_care_assignment_scope",
+      "breakpoints": true
     }
   ]
 }

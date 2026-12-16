@@ -1,31 +1,7 @@
 import "server-only";
 
 import { DatabaseError } from "pg";
-
-const SAFE_ERROR_CODES = new Set([
-  "AbortError",
-  "AccessDenied",
-  "AccessDeniedException",
-  "CredentialsProviderError",
-  "EAI_AGAIN",
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ENETUNREACH",
-  "ENOTFOUND",
-  "ETIMEDOUT",
-  "ExpiredToken",
-  "ExpiredTokenException",
-  "InternalErrorException",
-  "InvalidParameterException",
-  "InvalidSignatureException",
-  "LimitExceededException",
-  "NotAuthorizedException",
-  "ResourceNotFoundException",
-  "TimeoutError",
-  "TooManyRequestsException",
-  "UnrecognizedClientException",
-  "UserNotFoundException",
-]);
+import { isSafeCognitoErrorCode } from "@/server/aws/cognito-error-code";
 
 export function logProvisioningFailure(stage: string, code: string) {
   console.warn("Public patient provisioning", { stage, code });
@@ -36,12 +12,12 @@ function safeErrorCode(error: Error) {
 
   if (
     typeof code === "string" &&
-    (SAFE_ERROR_CODES.has(code) ||
+    (isSafeCognitoErrorCode(code) ||
       (error instanceof DatabaseError && /^[0-9A-Z]{5}$/.test(code)))
   ) {
     return code;
   }
-  if (SAFE_ERROR_CODES.has(error.name)) return error.name;
+  if (isSafeCognitoErrorCode(error.name)) return error.name;
 }
 
 export function logProvisioningError(stage: string, error: unknown) {

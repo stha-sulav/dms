@@ -6,6 +6,9 @@ import {
   hasPermission,
   type Permission,
 } from "@/features/authorization/role-policy";
+import { assignedPatientPaths } from "@/features/care-assignments/assigned-patient-types";
+import type { ProfessionalRole } from "@/features/care-assignments/assignment-types";
+import { careTeamPath } from "@/features/care-assignments/care-team-types";
 import type { SidebarIcon } from "./sidebar-icons";
 import type { SidebarRoute } from "./sidebar-route";
 
@@ -14,6 +17,7 @@ type ItemDetails = {
   label: string;
   icon: SidebarIcon;
   breadcrumbLabel?: string;
+  descendantLabel?: string;
 };
 
 type NavigationItem = ItemDetails & {
@@ -72,7 +76,19 @@ function planned(id: string, label: string, icon: SidebarIcon): NavigationItem {
 }
 
 const notifications = planned("notifications", "Notifications", "bell");
-const myPatients = planned("my-patients", "My Patients", "users");
+function myPatients(role: ProfessionalRole): NavigationItem {
+  return {
+    id: "my-patients",
+    label: "My Patients",
+    descendantLabel: "Patient Overview",
+    icon: "users",
+    destination: {
+      href: assignedPatientPaths[role],
+      permission: "patients:view-assigned",
+      match: "nested",
+    },
+  };
+}
 
 const navigation: readonly {
   id: string;
@@ -98,7 +114,16 @@ const navigation: readonly {
     label: "Health tracking",
     roles: ["PATIENT"],
     items: [
-      planned("blood-glucose", "Blood Glucose", "activity"),
+      {
+        id: "blood-glucose",
+        label: "Blood Glucose",
+        icon: "activity",
+        destination: {
+          href: "/patient/glucose",
+          match: "exact",
+          permission: "glucose:manage-own",
+        },
+      },
       planned("meal-tracking", "Meal Tracking", "utensils"),
       planned("exercise", "Exercise", "activity"),
       planned("medication-adherence", "Medication Adherence", "pill"),
@@ -109,6 +134,16 @@ const navigation: readonly {
     label: "My care",
     roles: ["PATIENT"],
     items: [
+      {
+        id: "care-team",
+        label: "My Care Team",
+        icon: "users",
+        destination: {
+          href: careTeamPath,
+          permission: "care-team:view-own",
+          match: "exact",
+        },
+      },
       planned("prescriptions", "Prescriptions", "pill"),
       planned("diet-plans", "Diet Plans", "utensils"),
       planned("medical-feedback", "Medical Feedback", "notes"),
@@ -130,7 +165,7 @@ const navigation: readonly {
     label: "Patient care",
     roles: ["DOCTOR"],
     items: [
-      myPatients,
+      myPatients("DOCTOR"),
       planned("health-monitoring", "Health Monitoring", "activity"),
       planned("prescriptions", "Prescriptions", "pill"),
       planned("medication-adherence", "Medication Adherence", "pill"),
@@ -142,7 +177,7 @@ const navigation: readonly {
     label: "Patient care",
     roles: ["NUTRITIONIST"],
     items: [
-      myPatients,
+      myPatients("NUTRITIONIST"),
       planned("meal-history", "Meal History", "utensils"),
       planned("nutritional-analysis", "Nutritional Analysis", "chart"),
       planned("diet-plans", "Diet Plans", "utensils"),
@@ -154,8 +189,30 @@ const navigation: readonly {
     label: "Management",
     roles: ["ADMIN"],
     items: [
-      planned("user-management", "User Management", "users"),
-      planned("care-assignments", "Care Assignments", "users"),
+      {
+        id: "user-management",
+        label: "User Management",
+        breadcrumbLabel: "User management",
+        descendantLabel: "Account details",
+        icon: "users",
+        destination: {
+          href: "/admin/users",
+          match: "nested",
+          permission: "users:manage",
+        },
+      },
+      {
+        id: "care-assignments",
+        label: "Care Assignments",
+        descendantLabel: "Assignment Details",
+        icon: "users",
+        destination: {
+          href: "/admin/assignments",
+          match: "nested",
+          related: { href: "/admin/assignments/new", label: "New Assignment" },
+          permission: "care-assignments:manage",
+        },
+      },
       planned("educational-content", "Educational Content", "book"),
       planned("system-statistics", "System Statistics", "chart"),
     ],

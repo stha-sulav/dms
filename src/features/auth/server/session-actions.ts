@@ -33,6 +33,8 @@ export async function submitLogin(
       return redirect(outcome.dashboardPath);
     case "password-challenge":
       return redirect("/change-password");
+    case "professional-verification":
+      return redirect("/verify-professional-email");
     case "invalid-credentials":
     case "verify-email":
     case "password-reset-required":

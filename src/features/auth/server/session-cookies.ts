@@ -24,7 +24,9 @@ const metadataSchema = z.strictObject({
   refresh: digestSchema,
 });
 
-export function cookieName(name: CookieName | "password-challenge") {
+export function cookieName(
+  name: CookieName | "password-challenge" | "professional-verification",
+) {
   const prefix = process.env.NODE_ENV === "production" ? "__Host-" : "";
   return `${prefix}dms-${name}`;
 }

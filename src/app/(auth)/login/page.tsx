@@ -18,7 +18,19 @@ async function PasswordSetupFeedback({
 }: {
   searchParams: LoginSearchParams;
 }) {
-  const { passwordSetup } = await searchParams;
+  const { passwordSetup, professionalEmail } = await searchParams;
+  if (professionalEmail === "verified")
+    return (
+      <output className="mt-3 block text-sm">
+        Email verified. Sign in with your new password.
+      </output>
+    );
+  if (professionalEmail === "unavailable")
+    return (
+      <output className="mt-3 block text-sm">
+        Email verification is unavailable or expired. Sign in again to continue.
+      </output>
+    );
   if (
     typeof passwordSetup !== "string" ||
     !Object.hasOwn(passwordChallengeMessages, passwordSetup)

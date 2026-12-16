@@ -55,6 +55,8 @@ export async function submitPasswordChallenge(
   switch (result.status) {
     case "authenticated":
       return redirect(result.dashboardPath, "replace");
+    case "professional-verification":
+      return redirect("/verify-professional-email", "replace");
     case "challenge-expired":
       return signInWithMessage("expired");
     case "challenge-rejected":
