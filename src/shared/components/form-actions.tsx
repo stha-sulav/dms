@@ -22,11 +22,7 @@ export function FormActions({
 
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Button
-        className="min-h-11"
-        disabled={disabled || submitting}
-        type="submit"
-      >
+      <Button disabled={disabled || submitting} size="action" type="submit">
         {submitting ? pendingLabel : submitLabel}
       </Button>
       {cancel}

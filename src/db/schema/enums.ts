@@ -1,65 +1,60 @@
 import { pgEnum } from "drizzle-orm/pg-core";
-export const diabetesTypeEnum = pgEnum("diabetes_type", [
-	"TYPE_1",
-	"TYPE_2",
-	"GESTATIONAL",
-	"PREDIABETES",
-	"OTHER",
-	"UNKNOWN",
-]);
+import { DIABETES_TYPES } from "@/shared/constants/diabetes-types";
+
+export const diabetesTypeEnum = pgEnum("diabetes_type", DIABETES_TYPES);
 export const assignmentStatusEnum = pgEnum("assignment_status", [
-	"PENDING",
-	"ACTIVE",
-	"REVOKED",
+  "PENDING",
+  "ACTIVE",
+  "REVOKED",
 ]);
 export const glucoseContextEnum = pgEnum("glucose_context", [
-	"FASTING",
-	"BEFORE_MEAL",
-	"AFTER_MEAL",
-	"BEDTIME",
-	"RANDOM",
+  "FASTING",
+  "BEFORE_MEAL",
+  "AFTER_MEAL",
+  "BEDTIME",
+  "RANDOM",
 ]);
 export const mealTypeEnum = pgEnum("meal_type", [
-	"BREAKFAST",
-	"LUNCH",
-	"DINNER",
-	"SNACK",
+  "BREAKFAST",
+  "LUNCH",
+  "DINNER",
+  "SNACK",
 ]);
 export const exerciseIntensityEnum = pgEnum("exercise_intensity", [
-	"LOW",
-	"MODERATE",
-	"HIGH",
+  "LOW",
+  "MODERATE",
+  "HIGH",
 ]);
 export const prescriptionStatusEnum = pgEnum("prescription_status", [
-	"ACTIVE",
-	"COMPLETED",
-	"CANCELLED",
+  "ACTIVE",
+  "COMPLETED",
+  "CANCELLED",
 ]);
 export const medicationStatusEnum = pgEnum("medication_status", [
-	"TAKEN",
-	"MISSED",
-	"SKIPPED",
+  "TAKEN",
+  "MISSED",
+  "SKIPPED",
 ]);
 export const dietPlanStatusEnum = pgEnum("diet_plan_status", [
-	"DRAFT",
-	"ACTIVE",
-	"COMPLETED",
-	"CANCELLED",
+  "DRAFT",
+  "ACTIVE",
+  "COMPLETED",
+  "CANCELLED",
 ]);
 export const articleStatusEnum = pgEnum("article_status", [
-	"DRAFT",
-	"PUBLISHED",
-	"ARCHIVED",
+  "DRAFT",
+  "PUBLISHED",
+  "ARCHIVED",
 ]);
 export const notificationTypeEnum = pgEnum("notification_type", [
-	"GLUCOSE_ALERT",
-	"MEDICATION_REMINDER",
-	"DIET_PLAN_UPDATE",
-	"MEDICAL_FEEDBACK",
-	"SYSTEM",
+  "GLUCOSE_ALERT",
+  "MEDICATION_REMINDER",
+  "DIET_PLAN_UPDATE",
+  "MEDICAL_FEEDBACK",
+  "SYSTEM",
 ]);
 export const notificationStatusEnum = pgEnum("notification_status", [
-	"PENDING",
-	"SENT",
-	"FAILED",
+  "PENDING",
+  "SENT",
+  "FAILED",
 ]);

@@ -1,11 +1,10 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { submitLogout } from "@/features/auth/server/session-actions";
 import { QuickActions } from "@/shared/components/dashboard-presentation";
 import { PageHeader } from "@/shared/components/page-header";
-import { Button, buttonVariants } from "@/shared/components/ui/button";
-import { cn } from "@/shared/lib/utils";
+import { RouteButton } from "@/shared/components/route-button";
+import { Button } from "@/shared/components/ui/button";
 import type { ApplicationRole, Permission } from "../role-policy";
 import { getPermissionAccess } from "../server/authorization";
 import { ProtectedAccessMessage } from "./protected-access-message";
@@ -58,7 +57,7 @@ export function DashboardEntry({
 }) {
   const signOut = (
     <form action={submitLogout}>
-      <Button className="min-h-11" type="submit" variant="outline">
+      <Button size="action" type="submit" variant="outline">
         Sign out
       </Button>
     </form>
@@ -87,13 +86,9 @@ export function DashboardEntry({
         }
         primaryAction={
           <QuickActions label="Session navigation">
-            <Link
-              className={cn(buttonVariants(), "min-h-11")}
-              href="/account"
-              prefetch={false}
-            >
+            <RouteButton variant="default" href="/account">
               View account
-            </Link>
+            </RouteButton>
             {signOut}
           </QuickActions>
         }

@@ -1,5 +1,5 @@
-import Link from "next/link";
 import { SessionRenewal } from "@/features/auth/components/session-renewal";
+import { RouteButton } from "@/shared/components/route-button";
 import type { ProtectedAccessFailure } from "../server/authorization";
 
 export function ProtectedAccessMessage({
@@ -22,13 +22,9 @@ export function ProtectedAccessMessage({
           <p className="mt-2 text-sm text-muted-foreground">
             Your role does not have access to this page.
           </p>
-          <Link
-            className="mt-4 inline-block underline underline-offset-4"
-            href={access.dashboardPath}
-            prefetch={false}
-          >
+          <RouteButton className="mt-4" href={access.dashboardPath}>
             Go to your dashboard
-          </Link>
+          </RouteButton>
         </>
       ) : (
         <p className="mt-2 text-sm text-muted-foreground">

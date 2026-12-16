@@ -27,7 +27,7 @@ function renderSidebar(
 }
 
 for (const [role, workspace, dashboard, secondGroup] of workspaces) {
-  test(`${role} only receives and renders its two available links`, () => {
+  test(`${role} only receives and renders authorized destinations`, () => {
     const navigation = getSidebarNavigation(role);
     assert.deepEqual(
       navigation.groups.map(({ label, items }) => [
@@ -63,6 +63,17 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
               icon: "user",
               match: "exact",
             },
+            ...(role === "PATIENT"
+              ? [
+                  {
+                    id: "health-profile",
+                    label: "Health profile",
+                    href: "/patient/profile",
+                    icon: "notes",
+                    match: "exact",
+                  },
+                ]
+              : []),
           ],
         ],
       ],
@@ -70,7 +81,11 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
     const markup = renderSidebar(navigation, dashboard);
     assert.deepEqual(
       [...markup.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map((link) => link[1]),
-      [dashboard, "/account"],
+      [
+        dashboard,
+        "/account",
+        ...(role === "PATIENT" ? ["/patient/profile"] : []),
+      ],
     );
     assert.deepEqual(
       [...markup.matchAll(/<p[^>]* id="[^"]+">([^<]+)<\/p>/g)].map(

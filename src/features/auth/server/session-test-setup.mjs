@@ -238,6 +238,9 @@ export async function headers() {
   return requestHeaders;
 }
 
+export const refresh = mock.fn();
+export const revalidatePath = mock.fn();
+
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (
@@ -246,6 +249,9 @@ registerHooks({
       ["@/db", "@/server/aws/cognito-client", "next/headers"].includes(
         specifier,
       ) ||
+      (specifier === "next/cache" &&
+        (context.parentURL?.endsWith("/profile-actions.ts") ||
+          context.parentURL?.endsWith("/patient-profile-actions.ts"))) ||
       (specifier === "./patient-provisioning-repository" &&
         context.parentURL?.endsWith("/public-patient-provisioning.ts")) ||
       (specifier === "./user-repository" &&

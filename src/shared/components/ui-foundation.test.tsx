@@ -9,6 +9,7 @@ import { FormActions } from "./form-actions";
 import { FormField, FormSection } from "./form-layout";
 import { DashboardLoading } from "./loading-state";
 import { PageHeader } from "./page-header";
+import { renderWithAppRouter } from "./route-button-test-support";
 import { Input } from "./ui/input";
 
 test("PageHeader renders one H1 with optional description, metadata and usable actions", () => {
@@ -57,10 +58,13 @@ test("the route error shows generic copy and uses the supplied retry action", ()
 });
 
 test("the public not-found page offers an existing destination without adding account UI", () => {
-  const markup = renderToStaticMarkup(<NotFound />);
+  const markup = renderWithAppRouter(<NotFound />);
   assert.equal(markup.match(/<main\b/g)?.length, 1);
   assert.match(markup, /<h1[^>]*>Page not found<\/h1>/);
-  assert.match(markup, /href="\/">Go to home page/);
+  assert.match(
+    markup,
+    /<button[^>]*data-destination="\/"[^>]*>Go to home page/,
+  );
   assert.doesNotMatch(markup, /workspace navigation|Account menu/);
 });
 

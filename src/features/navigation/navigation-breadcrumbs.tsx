@@ -20,11 +20,21 @@ export function NavigationBreadcrumbs({
   const page = links.find(
     (link) => getSidebarCurrent(pathname, link) === "page",
   );
+  const related = links.find(
+    (link) =>
+      link.related && link.related.href === pathname?.replace(/\/+$/, ""),
+  );
+  const currentDetail =
+    detail ??
+    (related?.related && {
+      parentId: related.id,
+      label: related.related.label,
+    });
   const parent =
-    detail &&
+    currentDetail &&
     links.find(
       (link) =>
-        link.id === detail.parentId &&
+        link.id === currentDetail.parentId &&
         getSidebarCurrent(pathname, link) === "location",
     );
   const active = page ?? parent;
@@ -35,14 +45,14 @@ export function NavigationBreadcrumbs({
     ancestors.push({ label: dashboard.label, href: dashboard.href });
   }
   const label = active.breadcrumbLabel ?? active.label;
-  if (!page && detail) {
+  if (!page && currentDetail) {
     ancestors.push({ label, href: active.href });
   }
 
   return (
     <Breadcrumbs
       ancestors={ancestors}
-      current={page ? label : (detail?.label ?? label)}
+      current={page ? label : (currentDetail?.label ?? label)}
     />
   );
 }

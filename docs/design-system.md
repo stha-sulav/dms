@@ -128,7 +128,7 @@ When enabling a planned navigation item, verify that the feature route and serve
 
 ### Page headings and feedback
 
-Use one `PageHeader` per page. Supply a title and the description, metadata, or actions that readers need. Pass links for navigation and buttons for actions. The actions wrap below the title on narrow screens.
+Use one `PageHeader` per page. Supply a title and the description, metadata, or actions that readers need. Use shared buttons with action sizing for page actions, including buttons that open another app page. Action buttons have a 44 px minimum height, 16 px horizontal padding, and 8 px vertical padding. Groups use a 12 px gap and wrap on narrow screens. Workspace navigation and breadcrumbs use route links with current-page labels.
 
 ```tsx
 <PageHeader

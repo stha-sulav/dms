@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Suspense } from "react";
 import { LoginForm } from "@/features/auth/components/login-form";
 import {
   type PasswordChallengeMessage,
   passwordChallengeMessages,
 } from "@/features/auth/password-challenge-feedback";
+import { RouteButton } from "@/shared/components/route-button";
 
 export const metadata: Metadata = {
   title: "Sign in | Diabetes Management System",
@@ -47,25 +47,10 @@ export default function LoginPage({
         </Suspense>
       )}
       <LoginForm />
-      <div className="mt-4 flex flex-wrap gap-x-5 text-sm font-medium">
-        <Link
-          className="inline-flex min-h-9 items-center underline underline-offset-4"
-          href="/register"
-        >
-          Create account
-        </Link>
-        <Link
-          className="inline-flex min-h-9 items-center underline underline-offset-4"
-          href="/verify-email"
-        >
-          Verify email
-        </Link>
-        <Link
-          className="inline-flex min-h-9 items-center underline underline-offset-4"
-          href="/forgot-password"
-        >
-          Forgot password?
-        </Link>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <RouteButton href="/register">Create account</RouteButton>
+        <RouteButton href="/verify-email">Verify email</RouteButton>
+        <RouteButton href="/forgot-password">Forgot password?</RouteButton>
       </div>
     </section>
   );

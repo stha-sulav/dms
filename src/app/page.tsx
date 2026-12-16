@@ -1,5 +1,6 @@
 import Image from "next/image";
 import { ThemeSelect } from "@/shared/components/theme-select";
+import { buttonVariants } from "@/shared/components/ui/button";
 
 export default function Home() {
   return (
@@ -39,12 +40,16 @@ export default function Home() {
             center.
           </p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
+        <div className="flex flex-wrap items-center gap-3">
           <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-primary-foreground transition-colors hover:bg-primary-hover md:w-[158px]"
+            className={buttonVariants({
+              size: "action",
+              className: "w-full sm:w-auto",
+            })}
+            aria-label="Deploy Now (opens in a new tab)"
             href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
             rel="noopener noreferrer"
+            target="_blank"
           >
             <Image
               className="h-[14px] w-4 invert dark:invert-0"
@@ -56,10 +61,15 @@ export default function Home() {
             Deploy Now
           </a>
           <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-input px-5 transition-colors hover:bg-muted md:w-[158px]"
+            className={buttonVariants({
+              variant: "outline",
+              size: "action",
+              className: "w-full sm:w-auto",
+            })}
+            aria-label="Documentation (opens in a new tab)"
             href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
             rel="noopener noreferrer"
+            target="_blank"
           >
             Documentation
           </a>

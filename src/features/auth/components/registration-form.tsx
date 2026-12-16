@@ -1,13 +1,13 @@
 "use client";
 
 import { CheckCircle2, LoaderCircle, Mail } from "lucide-react";
-import Link from "next/link";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { emailSchema } from "@/features/auth/schemas/email-schema";
 import {
   type RegistrationState,
   submitRegistration,
 } from "@/features/auth/server/registration-action";
+import { RouteButton } from "@/shared/components/route-button";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
 import { Label } from "@/shared/components/ui/label";
@@ -74,20 +74,23 @@ export function RegistrationForm() {
                 ? "Your email is confirmed. Continue to patient account setup before signing in."
                 : "If a verification email arrives, use the code to verify your email. Check your spam folder if you do not see a message."}
           </p>
-          <Link
-            className="mt-3 inline-flex min-h-9 items-center font-medium underline underline-offset-4"
-            href={isReady ? "/login" : "/verify-email"}
-            onNavigate={() => {
-              const email = emailSchema.safeParse(identity.email);
-              setRegistrationEmail(email.success ? email.data : "");
-            }}
-          >
-            {isReady
-              ? "Sign in"
-              : isConfirmed
-                ? "Continue to patient account setup"
-                : "Continue to email verification"}
-          </Link>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <RouteButton
+              variant="default"
+              href={isReady ? "/login" : "/verify-email"}
+              onNavigate={() => {
+                const email = emailSchema.safeParse(identity.email);
+                setRegistrationEmail(email.success ? email.data : "");
+              }}
+            >
+              {isReady
+                ? "Sign in"
+                : isConfirmed
+                  ? "Continue to patient account setup"
+                  : "Continue to email verification"}
+            </RouteButton>
+            {!isReady && <RouteButton href="/login">Sign in</RouteButton>}
+          </div>
         </div>
       </div>
     );
@@ -149,7 +152,12 @@ export function RegistrationForm() {
           label="Confirm password"
           name="confirmPassword"
         />
-        <Button className="h-11 w-full" disabled={isPending} type="submit">
+        <Button
+          className="w-full"
+          size="action"
+          disabled={isPending}
+          type="submit"
+        >
           {isPending && (
             <LoaderCircle
               aria-hidden="true"
@@ -162,12 +170,12 @@ export function RegistrationForm() {
       <output className="sr-only">
         {isPending ? "Creating account." : ""}
       </output>
-      <Link
-        className="mt-4 inline-flex min-h-9 items-center text-sm font-medium underline underline-offset-4"
-        href="/verify-email"
-      >
-        Already have a confirmation code?
-      </Link>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <RouteButton href="/verify-email">
+          Already have a confirmation code?
+        </RouteButton>
+        <RouteButton href="/login">Sign in</RouteButton>
+      </div>
     </form>
   );
 }

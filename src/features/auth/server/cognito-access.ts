@@ -49,11 +49,11 @@ type CognitoAccess =
   | { status: "allowed"; role: ApplicationRole }
   | { status: "denied"; reason?: "conflicting-roles" }
   | {
-      status:
-        | "not-provisioned"
-        | "stale-role"
-        | "token-rejected"
-        | "unavailable";
+      status: "unavailable";
+      operation: "GetUser scope" | "GetUser" | "AdminListGroupsForUser";
+    }
+  | {
+      status: "not-provisioned" | "stale-role" | "token-rejected";
     };
 
 export async function checkCognitoAccess(
@@ -75,10 +75,16 @@ export async function checkCognitoAccess(
     return { status: "denied", reason: "conflicting-roles" };
 
   const acceptance = await getAcceptedCognitoUser(verified, accessToken);
+  if (acceptance.status === "unavailable")
+    return {
+      status: "unavailable",
+      operation: verified.canCheckSession ? "GetUser" : "GetUser scope",
+    };
   if (acceptance.status !== "accepted") return { status: acceptance.status };
   try {
     const connection = getCognitoConnection();
-    if (!connection) return { status: "unavailable" };
+    if (!connection)
+      return { status: "unavailable", operation: "AdminListGroupsForUser" };
     const currentRoles = new Set(
       (await listCognitoGroups(verified.username, connection)).filter(
         isApplicationRole,
@@ -90,7 +96,7 @@ export async function checkCognitoAccess(
     if (!currentRoles.has(role)) return { status: "stale-role" };
     return { status: "allowed", role };
   } catch {
-    return { status: "unavailable" };
+    return { status: "unavailable", operation: "AdminListGroupsForUser" };
   }
 }
 

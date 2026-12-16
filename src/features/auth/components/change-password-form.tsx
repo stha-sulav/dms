@@ -79,16 +79,21 @@ export function ChangePasswordForm({
             {state.message}
           </p>
         )}
-        <Button className="h-11 w-full" disabled={isPending} type="submit">
+        <Button
+          className="w-full"
+          size="action"
+          disabled={isPending}
+          type="submit"
+        >
           {isPending ? "Setting password…" : "Set password and continue"}
         </Button>
       </form>
       <form action={cancel} className="mt-2">
         <Button
-          className="px-0"
+          size="action"
           disabled={isPending}
           type="submit"
-          variant="link"
+          variant="outline"
         >
           Back to sign in
         </Button>

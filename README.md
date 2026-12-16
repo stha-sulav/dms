@@ -1,6 +1,6 @@
 # Diabetes Management System
 
-Group project for **CT071-3-3-DDAC (Designing & Developing Cloud Applications)** at Asia Pacific University. The repository includes Cognito authentication, role dashboards, account display, and PostgreSQL authorization scopes for future diabetes-management features.
+Group project for **CT071-3-3-DDAC (Designing & Developing Cloud Applications)** at Asia Pacific University. The repository includes Cognito authentication, role dashboards, account settings, and patient health profile setup and editing.
 
 ## Local setup
 
@@ -26,7 +26,13 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
 
 The app uses `next/font/google` for Geist and Geist Mono. The production build downloads the fonts and serves them with the built app.
 
-For a fresh, owner-managed PostgreSQL database, apply the journaled Drizzle migrations through 0002 and then the standalone 0003 SQL. The resulting database has 13 Drizzle application tables and the patient provisioning completion table. Record 0003 separately in the deployment migration history. See the [migration and deployment sign-off](docs/authentication-sign-off.md).
+For a fresh, owner-managed PostgreSQL database, apply the journaled Drizzle migrations with `npm run db:migrate` and apply the standalone 0003 SQL once. The main journal includes the patient health onboarding migration 0004. Record standalone 0003 separately in the deployment migration history. The resulting database has 13 Drizzle application tables and the patient provisioning completion table. See the [owner migration procedure](docs/patient-health-profile.md#owner-migration-procedure).
+
+## Patient health profile
+
+The patient dashboard shows a setup reminder until the patient completes `/patient/onboarding`. Setup requires a date of birth and an explicit diabetes type, including **Not sure**. Diagnosis date, height in cm, and weight in kg are optional. Patients can finish later and continue using the dashboard or Account.
+
+Patients view and edit their own submitted information at `/patient/profile`, available in the desktop sidebar and mobile **More** menu. Name and time zone editing stay on `/account`. See the [field definitions, authorization and owner live verification](docs/patient-health-profile.md).
 
 ## Patient email verification
 
@@ -51,6 +57,8 @@ This flow is designed for AWS Academy Learner Lab. Cognito manages account enabl
 PostgreSQL resolves the application profile through `users.cognito_sub` and provides the stable user ID used for record ownership and care assignments. On eligible first sign-in, the app creates a missing user with the verified subject and initial display name. Cognito supplies the account email, role and enabled state. Migration 0002 removed `users.role` and `users.status`, along with the old email and phone columns. An existing unlinked user row requires owner review before attaching a verified subject.
 
 A password sign-in with a verified `PATIENT` group also ensures the user has a patient profile in the same database transaction. Existing patient profiles keep their clinical values. New profiles start with the schema's `UNKNOWN` diabetes type and empty optional medical fields. See the [user-management dependency audit and cutover plan](docs/cognito-user-refactor.md).
+
+Account displays the signed-in user's saved name and time zone for all four roles. Select **Edit profile** to change them, then **Save profile** to validate and save the values to PostgreSQL. Email address, verification state, application role, and account status are read-only. Use a named time zone such as `UTC` or `Asia/Kathmandu`.
 
 Login and renewal require the existing server settings `AWS_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, and `DATABASE_URL`. They also require `AUTH_SESSION_SECRET`, a separate, randomly generated 32-byte key encoded as 64 hexadecimal characters. Set it in the deployment's server-side secret configuration and use the same value across app instances. Changing it invalidates existing local sessions. Supply a PostgreSQL URL with an explicit host and database name, percent-encode reserved characters in credentials, and configure private RDS access with verified TLS. Use temporary Learner Lab credentials locally and the attached permitted instance role in deployment.
 

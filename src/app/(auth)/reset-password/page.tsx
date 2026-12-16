@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { ResetPasswordForm } from "@/features/auth/components/reset-password-form";
+import { RouteButton } from "@/shared/components/route-button";
 
 export const metadata: Metadata = {
   title: "Reset password | Diabetes Management System",
@@ -19,12 +19,9 @@ export default function ResetPasswordPage() {
         Reset password
       </h1>
       <ResetPasswordForm />
-      <Link
-        className="mt-4 inline-flex min-h-9 items-center text-sm font-medium underline underline-offset-4"
-        href="/login"
-      >
+      <RouteButton className="mt-4" href="/login">
         Back to login
-      </Link>
+      </RouteButton>
     </section>
   );
 }

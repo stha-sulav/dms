@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { RegistrationForm } from "@/features/auth/components/registration-form";
 
 export const metadata: Metadata = {
@@ -23,12 +22,6 @@ export default function RegisterPage() {
         Create a patient account to track your daily diabetes care.
       </p>
       <RegistrationForm />
-      <Link
-        className="mt-2 inline-flex min-h-9 items-center text-sm font-medium underline underline-offset-4"
-        href="/login"
-      >
-        Sign in
-      </Link>
     </section>
   );
 }

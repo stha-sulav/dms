@@ -36,7 +36,7 @@ export function SessionRenewal() {
           "Your session was renewed. Reload this page if it does not update."}
       </output>
       {status === "unavailable" && (
-        <Button className="mt-4" onClick={renew} type="button">
+        <Button className="mt-4" onClick={renew} size="action" type="button">
           Try again
         </Button>
       )}

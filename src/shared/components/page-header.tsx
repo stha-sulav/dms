@@ -29,7 +29,7 @@ export function PageHeader({
         )}
       </div>
       {(primaryAction || secondaryActions) && (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           {primaryAction}
           {secondaryActions}
         </div>

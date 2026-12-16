@@ -5,6 +5,7 @@ import AuthLayout from "@/app/(auth)/layout";
 import LoginPage from "@/app/(auth)/login/page";
 import Home from "@/app/page";
 import { ApplicationShell } from "./application-shell";
+import { renderWithAppRouter } from "./route-button-test-support";
 import { ThemeProvider } from "./theme-provider";
 
 test("the themed application shell has a focusable skip target and omits empty landmarks", () => {
@@ -48,7 +49,7 @@ test("the skip link comes before the sidebar, header, and main content", () => {
 
 test("the home and login pages use their own main landmarks", () => {
   const home = renderToStaticMarkup(<Home />);
-  const login = renderToStaticMarkup(
+  const login = renderWithAppRouter(
     <AuthLayout>
       <LoginPage />
     </AuthLayout>,

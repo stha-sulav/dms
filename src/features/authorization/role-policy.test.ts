@@ -16,6 +16,7 @@ const shared = [
 const approved = {
   PATIENT: [
     "dashboard:patient",
+    "patient-health-profile:manage-own",
     "glucose:manage-own",
     "meals:manage-own",
     "exercise:manage-own",

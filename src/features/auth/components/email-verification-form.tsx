@@ -204,7 +204,7 @@ function EmailVerificationForm({ initialEmail }: { initialEmail: string }) {
               </p>
             )}
           </div>
-          <Button className="h-11 w-full" type="submit">
+          <Button className="w-full" size="action" type="submit">
             {isVerifying && (
               <LoaderCircle
                 aria-hidden="true"
@@ -213,12 +213,12 @@ function EmailVerificationForm({ initialEmail }: { initialEmail: string }) {
             )}
             {isVerifying ? "Verifying…" : "Verify email"}
           </Button>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm text-muted-foreground">
               Didn’t get a code?
             </span>
             <Button
-              className="min-h-10"
+              size="action"
               disabled={isResendCoolingDown}
               onClick={() => submit("resend")}
               type="button"
@@ -302,7 +302,7 @@ function PatientSetupRetry({ email }: { email: string }) {
               type="password"
             />
           </div>
-          <Button type="submit" variant="outline">
+          <Button size="action" type="submit" variant="outline">
             {pending ? "Retrying…" : "Complete setup"}
           </Button>
         </fieldset>

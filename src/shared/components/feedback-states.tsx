@@ -48,7 +48,7 @@ function StateMessage({
         </p>
       </div>
       {actions && (
-        <div className="flex flex-wrap justify-center gap-2 pt-1">
+        <div className="flex flex-wrap justify-center gap-3 pt-1">
           {actions}
         </div>
       )}
@@ -99,7 +99,7 @@ export function ErrorState({
         retry || navigation ? (
           <>
             {retry && (
-              <Button className="min-h-11" onClick={retry} type="button">
+              <Button onClick={retry} size="action" type="button">
                 Try again
               </Button>
             )}

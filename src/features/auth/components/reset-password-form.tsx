@@ -150,7 +150,7 @@ export function ResetPasswordForm() {
             label="Confirm new password"
             name="confirmPassword"
           />
-          <Button className="h-11 w-full" type="submit">
+          <Button className="w-full" size="action" type="submit">
             {operation === "reset" && (
               <LoaderCircle
                 aria-hidden="true"
@@ -159,9 +159,9 @@ export function ResetPasswordForm() {
             )}
             {operation === "reset" ? "Resetting password…" : "Reset password"}
           </Button>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex flex-wrap items-center gap-3">
             <Button
-              className="min-h-10"
+              size="action"
               disabled={isCoolingDown}
               onClick={() => {
                 const data = new FormData();

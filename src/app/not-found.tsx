@@ -1,7 +1,5 @@
-import Link from "next/link";
 import { EmptyState } from "@/shared/components/feedback-states";
-import { buttonVariants } from "@/shared/components/ui/button";
-import { cn } from "@/shared/lib/utils";
+import { RouteButton } from "@/shared/components/route-button";
 
 export default function NotFound() {
   return (
@@ -11,9 +9,9 @@ export default function NotFound() {
         heading="h1"
         kind="search"
         primaryAction={
-          <Link className={cn(buttonVariants(), "min-h-11")} href="/">
+          <RouteButton variant="default" href="/">
             Go to home page
-          </Link>
+          </RouteButton>
         }
         title="Page not found"
       />

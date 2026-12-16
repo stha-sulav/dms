@@ -55,6 +55,18 @@ const profile: NavigationItem = {
   },
 };
 
+const healthProfile: NavigationItem = {
+  id: "health-profile",
+  label: "Health profile",
+  icon: "notes",
+  destination: {
+    href: "/patient/profile",
+    match: "exact",
+    related: { href: "/patient/onboarding", label: "Complete health profile" },
+    permission: "patient-health-profile:manage-own",
+  },
+};
+
 function planned(id: string, label: string, icon: SidebarIcon): NavigationItem {
   return { id, label, icon, destination: null };
 }
@@ -106,7 +118,12 @@ const navigation: readonly {
     id: "resources",
     label: "Resources",
     roles: ["PATIENT"],
-    items: [planned("education", "Education", "book"), notifications, profile],
+    items: [
+      planned("education", "Education", "book"),
+      notifications,
+      profile,
+      healthProfile,
+    ],
   },
   {
     id: "patient-care",
@@ -163,8 +180,8 @@ export function getSidebarNavigation(role: ApplicationRole): SidebarNavigation {
         if (href && hasPermission(role, `dashboard:${role.toLowerCase()}`))
           items.push({ ...item, href, match: "exact" });
       } else if (destination && hasPermission(role, destination.permission)) {
-        const { href, match } = destination;
-        items.push({ ...item, href, match });
+        const { permission: _permission, ...route } = destination;
+        items.push({ ...item, ...route });
       }
     }
 

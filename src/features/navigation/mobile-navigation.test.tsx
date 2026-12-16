@@ -18,7 +18,10 @@ test("patient Home is current on the dashboard and More contains only available 
     moreGroups.flatMap(({ items }) =>
       items.map(({ label, href }) => [label, href]),
     ),
-    [["Profile", "/account"]],
+    [
+      ["Profile", "/account"],
+      ["Health profile", "/patient/profile"],
+    ],
   );
 
   const markup = renderToStaticMarkup(
@@ -104,4 +107,27 @@ test("dynamic breadcrumbs require an explicit safe label and a filtered parent",
   );
   assert.match(markup, /aria-current="page"[^>]*>Details<\/span>/);
   assert.doesNotMatch(markup, /private-fixture-id/);
+});
+
+test("patient profile and setup use the existing More and breadcrumb route matching", () => {
+  const navigation = getSidebarNavigation("PATIENT");
+  for (const [path, label] of [
+    ["/patient/profile", "Health profile"],
+    ["/patient/onboarding/", "Complete health profile"],
+  ]) {
+    const markup = renderToStaticMarkup(
+      <PathnameContext.Provider value={path}>
+        <NavigationBreadcrumbs navigation={navigation} />
+        <PatientBottomNavigation navigation={navigation} />
+      </PathnameContext.Provider>,
+    );
+    assert.match(markup, /aria-label="More, contains current page"/);
+    assert.match(
+      markup,
+      new RegExp(`aria-current="page"[^>]*>${label}</span>`),
+    );
+    assert.match(markup, /href="\/patient\/dashboard"/);
+    if (path.includes("onboarding"))
+      assert.match(markup, /href="\/patient\/profile"/);
+  }
 });

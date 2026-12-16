@@ -80,7 +80,12 @@ export function LoginForm() {
             </p>
           )}
         </div>
-        <Button className="h-11 w-full" disabled={isPending} type="submit">
+        <Button
+          className="w-full"
+          size="action"
+          disabled={isPending}
+          type="submit"
+        >
           {isPending && (
             <LoaderCircle
               aria-hidden="true"

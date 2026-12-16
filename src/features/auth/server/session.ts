@@ -39,6 +39,11 @@ import {
   setSessionCookies,
 } from "./session-cookies";
 
+function reportSignInFailure(stage: string, status = "unavailable") {
+  if (process.env.NODE_ENV === "development")
+    console.warn("Sign-in diagnostic", { stage, status });
+}
+
 async function inspectSession(store: Awaited<ReturnType<typeof cookies>>) {
   const { access, id, refresh, session } = readSessionCookies(store);
   if (!session || !refresh) return { status: "signed-out" } as const;
@@ -76,12 +81,24 @@ async function authorizeSession(
   synchronize = false,
 ) {
   const access = await checkCognitoAccess(verified, accessToken);
+  if (access.status === "unavailable") {
+    if (synchronize) reportSignInFailure(access.operation);
+    return { status: access.status } as const;
+  }
   if (access.status !== "allowed") return access;
   const { identity } = verified;
   const account = synchronize
     ? await synchronizeUser(identity, access.role)
     : await getApplicationProfile(identity);
-  if (account.status !== "found") return { status: account.status } as const;
+  if (account.status !== "found") {
+    if (
+      synchronize &&
+      (account.status === "database-unavailable" ||
+        account.status === "database-error")
+    )
+      reportSignInFailure("PostgreSQL profile synchronization", account.status);
+    return { status: account.status } as const;
+  }
   return {
     status: "authenticated",
     identity,
@@ -102,17 +119,21 @@ export const getSession = cache(async (): Promise<Session> => {
 
 export async function startSession(credentials: LoginInput) {
   const key = readSessionKey();
-  if (!key) return { status: "unavailable" } as const;
+  if (!key) {
+    reportSignInFailure("Session signing configuration");
+    return { status: "unavailable" } as const;
+  }
   const refreshExpiresAt = epochSeconds() + REFRESH_LIFETIME;
   const store = await cookies();
   discardPasswordChallenge(store);
   const outcome = await authenticateWithPassword(credentials);
-  if (outcome.status === "password-challenge")
-    return {
-      status: beginPasswordChallenge(store, outcome.challenge)
-        ? "password-challenge"
-        : "unavailable",
-    } as const;
+  if (outcome.status === "password-challenge") {
+    if (beginPasswordChallenge(store, outcome.challenge))
+      return { status: "password-challenge" } as const;
+    reportSignInFailure("Password challenge setup");
+    return { status: "unavailable" } as const;
+  }
+  if (outcome.status === "unavailable") reportSignInFailure("InitiateAuth");
   if (outcome.status !== "authenticated") return { status: outcome.status };
 
   return completeSignIn(outcome.tokens, store, key, refreshExpiresAt);
@@ -153,7 +174,10 @@ async function completeSignIn(
     await revokeCognitoToken(tokens.refreshToken);
     return { status: "unverified-email" } as const;
   }
-  if (verified.status !== "verified") return { status: "unavailable" } as const;
+  if (verified.status !== "verified") {
+    reportSignInFailure("Cognito token verification", verified.status);
+    return { status: "unavailable" } as const;
+  }
 
   if (expectedUsername !== undefined) {
     const state =
@@ -161,6 +185,7 @@ async function completeSignIn(
         ? await checkCognitoAccountEnabled(verified)
         : "denied";
     if (state !== "enabled") {
+      if (state === "unavailable") reportSignInFailure("AdminGetUser");
       await revokeCognitoToken(tokens.refreshToken);
       return { status: state };
     }
@@ -190,6 +215,7 @@ async function completeSignIn(
       // Revocation is still attempted if the response cannot write cookies.
     }
   }
+  reportSignInFailure("Session cookie setup");
   await revokeCognitoToken(tokens.refreshToken);
   return { status: "unavailable" } as const;
 }

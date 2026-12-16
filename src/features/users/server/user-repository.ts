@@ -1,9 +1,9 @@
 import "server-only";
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { db } from "@/db";
-import { patientProfiles } from "@/db/schema/patient-profiles";
 import { type User, users } from "@/db/schema/users";
+import { ensurePatientProfile } from "@/features/patients/server/patient-profile-repository";
 
 export type ApplicationUser = Pick<
   User,
@@ -30,6 +30,19 @@ export async function findUserByCognitoSub(
   const { db } = await import("@/db");
   const [user] = await selectBySubject(db, sub);
   return user;
+}
+
+export async function updateUserProfile(
+  identity: { id: string; sub: string },
+  { fullName, timezone }: Pick<ApplicationUser, "fullName" | "timezone">,
+): Promise<boolean> {
+  const { db } = await import("@/db");
+  const [updated] = await db
+    .update(users)
+    .set({ fullName, timezone })
+    .where(and(eq(users.id, identity.id), eq(users.cognitoSub, identity.sub)))
+    .returning({ id: users.id });
+  return updated !== undefined;
 }
 
 export interface UserSynchronizationQueries {
@@ -60,12 +73,7 @@ export async function withUserSynchronization<T>(
             .returning(userColumns);
           return user;
         },
-        async ensurePatientProfile(userId) {
-          await tx
-            .insert(patientProfiles)
-            .values({ userId })
-            .onConflictDoNothing({ target: patientProfiles.userId });
-        },
+        ensurePatientProfile: (userId) => ensurePatientProfile(tx, userId),
       });
     },
     { isolationLevel: "read committed" },

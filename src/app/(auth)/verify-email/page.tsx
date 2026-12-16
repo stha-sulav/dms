@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { EmailVerification } from "@/features/auth/components/email-verification-form";
+import { RouteButton } from "@/shared/components/route-button";
 
 export const metadata: Metadata = {
   title: "Verify your email | Diabetes Management System",
@@ -20,19 +20,9 @@ export default function VerifyEmailPage() {
         Verify your email
       </h1>
       <EmailVerification />
-      <div className="mt-5 flex flex-wrap gap-x-5 text-sm font-medium">
-        <Link
-          className="inline-flex min-h-9 items-center underline underline-offset-4"
-          href="/register"
-        >
-          Back to registration
-        </Link>
-        <Link
-          className="inline-flex min-h-9 items-center underline underline-offset-4"
-          href="/login"
-        >
-          Sign in
-        </Link>
+      <div className="mt-5 flex flex-wrap gap-3">
+        <RouteButton href="/register">Back to registration</RouteButton>
+        <RouteButton href="/login">Sign in</RouteButton>
       </div>
     </section>
   );

@@ -1,13 +1,13 @@
 "use client";
 
 import { LoaderCircle } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { emailSchema } from "@/features/auth/schemas/email-schema";
 import {
   type RecoveryRequestResult,
   submitRecoveryRequest,
 } from "@/features/auth/server/password-recovery-actions";
+import { RouteButton } from "@/shared/components/route-button";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
 import { Label } from "@/shared/components/ui/label";
@@ -76,13 +76,16 @@ export function ForgotPasswordForm() {
         >
           {feedback.message}
         </p>
-        <Link
-          className="mt-3 inline-flex min-h-9 items-center text-sm font-medium underline underline-offset-4"
-          href="/reset-password"
-          onNavigate={() => setRecoveryHandoff(handoff.current)}
-        >
-          Continue to reset password
-        </Link>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <RouteButton
+            variant="default"
+            href="/reset-password"
+            onNavigate={() => setRecoveryHandoff(handoff.current)}
+          >
+            Continue to reset password
+          </RouteButton>
+          <RouteButton href="/login">Back to login</RouteButton>
+        </div>
       </div>
     );
   }
@@ -120,7 +123,7 @@ export function ForgotPasswordForm() {
               </p>
             )}
           </div>
-          <Button className="h-11 w-full" type="submit">
+          <Button className="w-full" size="action" type="submit">
             {isPending && (
               <LoaderCircle
                 aria-hidden="true"
@@ -138,13 +141,15 @@ export function ForgotPasswordForm() {
           )}
         </output>
       </form>
-      <Link
-        className="mt-4 mr-5 inline-flex min-h-9 items-center text-sm font-medium underline underline-offset-4"
-        href="/reset-password"
-        onNavigate={() => setRecoveryHandoff(undefined)}
-      >
-        Already have a recovery code?
-      </Link>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <RouteButton
+          href="/reset-password"
+          onNavigate={() => setRecoveryHandoff(undefined)}
+        >
+          Already have a recovery code?
+        </RouteButton>
+        <RouteButton href="/login">Back to login</RouteButton>
+      </div>
     </>
   );
 }

@@ -51,7 +51,7 @@ async function PendingPasswordChange() {
             {missingPasswordSetupProfile}
           </p>
           <form action={cancel} className="mt-2">
-            <Button className="px-0" type="submit" variant="link">
+            <Button size="action" type="submit" variant="outline">
               Back to sign in
             </Button>
           </form>

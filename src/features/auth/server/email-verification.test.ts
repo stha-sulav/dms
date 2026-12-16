@@ -17,7 +17,6 @@ import {
   UsernameExistsException,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import AuthLayout from "@/app/(auth)/layout";
 import VerifyEmailPage from "@/app/(auth)/verify-email/page";
 import {
@@ -28,6 +27,7 @@ import {
   emailConfirmationSchema,
   resendConfirmationSchema,
 } from "@/features/auth/schemas/email-verification-schema";
+import { renderWithAppRouter } from "@/shared/components/route-button-test-support";
 import {
   confirmRegistration,
   resendConfirmationCode,
@@ -325,12 +325,12 @@ test("resend countdown starts at 60 and uses the deadline after delays", () => {
 });
 
 test("the public verification page renders an editable email and an accessible code input without a handoff", () => {
-  const page = renderToStaticMarkup(
+  const page = renderWithAppRouter(
     AuthLayout({ children: createElement(VerifyEmailPage) }),
   );
   assert.match(page, /Verify your email/);
   assert.match(page, /<input[^>]+id="verify-email"[^>]+value=""/);
   assert.match(page, /inputMode="numeric"/i);
   assert.match(page, /autoComplete="one-time-code"/i);
-  assert.match(page, /href="\/register"/);
+  assert.match(page, /data-destination="\/register"/);
 });

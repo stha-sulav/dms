@@ -126,7 +126,7 @@ export function QuickActions({
   children: ReactNode;
 }) {
   return (
-    <nav aria-label={label} className="flex flex-wrap items-center gap-2">
+    <nav aria-label={label} className="flex flex-wrap items-center gap-3">
       {children}
     </nav>
   );

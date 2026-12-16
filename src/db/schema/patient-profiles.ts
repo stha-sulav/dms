@@ -30,6 +30,9 @@ export const patientProfiles = pgTable(
     weightKg: numeric("weight_kg", { precision: 6, scale: 2 }),
     targetGlucoseMin: numeric("target_glucose_min", { precision: 7, scale: 2 }),
     targetGlucoseMax: numeric("target_glucose_max", { precision: 7, scale: 2 }),
+    onboardingCompletedAt: timestamp("onboarding_completed_at", {
+      withTimezone: true,
+    }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -47,6 +50,10 @@ export const patientProfiles = pgTable(
     check(
       "chk_patient_profiles_diagnosis_date",
       sql`(${table.diagnosisDate} IS NULL OR ${table.dateOfBirth} IS NULL OR ${table.diagnosisDate} >= ${table.dateOfBirth})`,
+    ),
+    check(
+      "chk_patient_profiles_onboarding_birth_date",
+      sql`(${table.onboardingCompletedAt} IS NULL OR ${table.dateOfBirth} IS NOT NULL)`,
     ),
   ],
 );

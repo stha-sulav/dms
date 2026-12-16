@@ -20,11 +20,11 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import { ResponseCookies } from "next/dist/compiled/@edge-runtime/cookies";
 import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import ForgotPasswordPage from "@/app/(auth)/forgot-password/page";
 import AuthLayout from "@/app/(auth)/layout";
 import LoginPage from "@/app/(auth)/login/page";
 import ResetPasswordPage from "@/app/(auth)/reset-password/page";
+import { renderWithAppRouter } from "@/shared/components/route-button-test-support";
 import {
   getResendDeadline,
   getResendSecondsRemaining,
@@ -526,29 +526,32 @@ test("cooldown starts at 60 seconds and applies an absolute deadline", () => {
   assert.equal(getResendSecondsRemaining(end, end + 10_000), 0);
 });
 
-test("login exposes recovery without losing the other authentication links", () => {
-  const markup = renderToStaticMarkup(createElement(LoginPage));
-  assert.match(markup, /href="\/forgot-password"[^>]*>Forgot password\?/);
-  assert.match(markup, /href="\/register"/);
-  assert.match(markup, /href="\/verify-email"/);
+test("login renders recovery and the other authentication destinations as buttons", () => {
+  const markup = renderWithAppRouter(createElement(LoginPage));
+  assert.match(
+    markup,
+    /<button[^>]*data-destination="\/forgot-password"[^>]*>Forgot password\?/,
+  );
+  assert.match(markup, /<button[^>]*data-destination="\/register"/);
+  assert.match(markup, /<button[^>]*data-destination="\/verify-email"/);
 });
 
 test("forgot password renders the shared branding, request form and manual navigation", () => {
-  const markup = renderToStaticMarkup(
+  const markup = renderWithAppRouter(
     createElement(AuthLayout, null, createElement(ForgotPasswordPage)),
   );
   assert.match(markup, /Diabetes Management System/);
   assert.match(markup, /Forgot password/);
   assert.match(markup, /Send reset code/);
-  assert.match(markup, /href="\/reset-password"/);
-  assert.match(markup, /href="\/login"/);
+  assert.match(markup, /data-destination="\/reset-password"/);
+  assert.match(markup, /data-destination="\/login"/);
 });
 
 test("direct reset navigation renders editable fields without reading the clock during prerender", (t) => {
   t.mock.method(Date, "now", () => {
     throw new Error("Date.now() is unavailable during prerender");
   });
-  const markup = renderToStaticMarkup(
+  const markup = renderWithAppRouter(
     createElement(AuthLayout, null, createElement(ResetPasswordPage)),
   );
   assert.match(markup, /name="email"[^>]*value=""/);
@@ -560,11 +563,11 @@ test("direct reset navigation renders editable fields without reading the clock 
   assert.equal((markup.match(/autoComplete="new-password"/gi) ?? []).length, 2);
   assert.match(markup, /Show confirm new password/);
   assert.match(markup, /Resend recovery code/);
-  assert.match(markup, /href="\/login"/);
+  assert.match(markup, /data-destination="\/login"/);
 });
 
 test("the successful reset confirmation contains no sensitive inputs", () => {
-  const markup = renderToStaticMarkup(createElement(PasswordResetSuccess));
+  const markup = renderWithAppRouter(createElement(PasswordResetSuccess));
   assert.match(markup, /Your password has been reset successfully\./);
   assert.match(markup, /You can now sign in with your new password\./);
   assert.doesNotMatch(markup, /<input/);

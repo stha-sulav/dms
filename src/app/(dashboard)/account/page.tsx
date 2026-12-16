@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AccountDetails } from "@/features/auth/components/account-details";
-import { CardLoading, LoadingState } from "@/shared/components/loading-state";
+import { LoadingState } from "@/shared/components/loading-state";
 import { PageHeader } from "@/shared/components/page-header";
+import { Skeleton } from "@/shared/components/ui/skeleton";
 
 export const metadata: Metadata = {
   title: "Account | Diabetes Management System",
@@ -10,17 +11,21 @@ export const metadata: Metadata = {
 
 export default function AccountPage() {
   return (
-    <section className="mx-auto max-w-lg rounded-2xl border bg-card p-5 text-card-foreground shadow-sm sm:p-8">
+    <div className="max-w-3xl">
       <PageHeader title="Account" />
       <Suspense
         fallback={
           <LoadingState label="Checking your session…">
-            <CardLoading />
+            <div className="space-y-5">
+              <Skeleton className="h-5 w-24" />
+              <Skeleton className="h-5 w-56 max-w-full" />
+              <Skeleton className="h-5 w-36" />
+            </div>
           </LoadingState>
         }
       >
         <AccountDetails />
       </Suspense>
-    </section>
+    </div>
   );
 }

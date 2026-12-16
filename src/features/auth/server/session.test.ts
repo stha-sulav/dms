@@ -22,7 +22,7 @@ import { FetchError } from "aws-jwt-verify/error";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { createElement } from "react";
-import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream } from "react-dom/server";
 import ChangePasswordPage from "@/app/(auth)/change-password/page";
 import LoginPage from "@/app/(auth)/login/page";
 import AccountPage from "@/app/(dashboard)/account/page";
@@ -49,7 +49,21 @@ import {
   requirePatientOwnership,
 } from "@/features/authorization/server/patient-record-access";
 import { SIDEBAR_PREFERENCE_COOKIE } from "@/features/navigation/sidebar-preference";
+import { PatientHealthPage } from "@/features/patients/components/patient-health-page";
+import {
+  submitPatientOnboarding,
+  submitPatientProfile,
+} from "@/features/patients/server/patient-profile-actions";
+import {
+  getOwnOnboardingState,
+  getOwnPatientProfile,
+} from "@/features/patients/server/patient-profile-service";
+import { submitProfile } from "@/features/users/server/profile-actions";
 import { createCognitoTokenVerifier } from "@/server/auth/cognito-tokens";
+import {
+  renderWithAppRouter,
+  withAppRouter,
+} from "@/shared/components/route-button-test-support";
 import { authenticateWithPassword } from "./cognito-authentication";
 import {
   submitEmailConfirmation,
@@ -86,9 +100,11 @@ import {
   jwksFetch,
   listGroups,
   lockUserByCognitoSub,
+  refresh,
   requestHeaders,
   resetProvisioning,
   respond,
+  revalidatePath,
   revoke,
   setCookie,
   signJwt,
@@ -268,6 +284,8 @@ beforeEach(async () => {
     ensurePatientProfile,
     findUserByCognitoSub,
     lockUserByCognitoSub,
+    refresh,
+    revalidatePath,
     queryUsers,
   ]) {
     fn.mock.restore();
@@ -870,9 +888,11 @@ test("unverified email gets explicit recovery guidance after first-login passwor
   assert.equal(revoke.mock.callCount(), 1);
 
   const stream = await renderToReadableStream(
-    LoginPage({
-      searchParams: Promise.resolve({ passwordSetup: "email-unverified" }),
-    }),
+    withAppRouter(
+      LoginPage({
+        searchParams: Promise.resolve({ passwordSetup: "email-unverified" }),
+      }),
+    ),
   );
   await stream.allReady;
   const markup = await new Response(stream).text();
@@ -1117,11 +1137,11 @@ test("login, renewal and logout reject missing or opaque origins without mutatin
 });
 
 test("the login page renders links, autocomplete fields and an accessible password toggle", () => {
-  const markup = renderToStaticMarkup(createElement(LoginPage));
+  const markup = renderWithAppRouter(createElement(LoginPage));
   for (const expected of [
     /Welcome back/,
-    /href="\/register"/,
-    /href="\/verify-email"/,
+    /data-destination="\/register"/,
+    /data-destination="\/verify-email"/,
     /autoComplete="username"/i,
     /autoComplete="current-password"/i,
     /aria-label="Show password"/,
@@ -1317,7 +1337,7 @@ test("the account read is anonymous without cookies and redirects to login", asy
 
 test("the account shows verified email and database profile, Cognito role and enablement without session identifiers", async () => {
   await signIn();
-  const markup = renderToStaticMarkup(await AccountDetails());
+  const markup = renderWithAppRouter(await AccountDetails());
   for (const expected of [
     "Signed in",
     applicationUser.fullName,
@@ -1325,7 +1345,6 @@ test("the account shows verified email and database profile, Cognito role and en
     "Verified",
     "PATIENT",
     "Enabled",
-    "Sign out",
   ])
     assert.ok(markup.includes(expected), expected);
   for (const secret of [
@@ -2040,6 +2059,41 @@ test("a database failure during login revokes only the unused token and keeps ex
   assert.equal(revoke.mock.callCount(), 1);
 });
 
+test("development sign-in diagnostics distinguish role lookup and database failures without provider details", async (t) => {
+  Object.assign(process.env, { NODE_ENV: "development" });
+  const warn = t.mock.method(console, "warn", () => {});
+  initiate.mock.mockImplementation(async () => authResult());
+  listGroups.mock.mockImplementationOnce(async () => {
+    throw new Error("synthetic private provider detail");
+  });
+  lockUserByCognitoSub.mock.mockImplementationOnce(async () => {
+    throw new Error("synthetic private database detail");
+  });
+
+  const expected = {
+    status: "error",
+    message: "Sign-in is temporarily unavailable. Try again later.",
+  };
+  assert.deepEqual(await submitLogin(idle, form()), expected);
+  assert.deepEqual(await submitLogin(idle, form()), expected);
+  assert.deepEqual(
+    warn.mock.calls.map(({ arguments: args }) => args),
+    [
+      [
+        "Sign-in diagnostic",
+        { stage: "AdminListGroupsForUser", status: "unavailable" },
+      ],
+      [
+        "Sign-in diagnostic",
+        {
+          stage: "PostgreSQL profile synchronization",
+          status: "database-error",
+        },
+      ],
+    ],
+  );
+});
+
 test("a disabled Cognito user cannot establish new cookies", async () => {
   disableAccount();
   initiate.mock.mockImplementationOnce(async () => authResult());
@@ -2113,7 +2167,7 @@ test("a re-enabled account rejects its revoked session and can sign in with fres
     "/doctor/dashboard",
   );
   assert.match(
-    renderToStaticMarkup(await DoctorDashboardPage()),
+    renderWithAppRouter(await DoctorDashboardPage()),
     /Doctor dashboard/,
   );
 });
@@ -2152,7 +2206,7 @@ test("protected access gives a safe response during a database outage and preser
     });
   });
   assert.deepEqual(await getSession(), { status: "database-unavailable" });
-  const markup = renderToStaticMarkup(await AccountDetails());
+  const markup = renderWithAppRouter(await AccountDetails());
   assert.match(markup, /Your session could not be checked/);
   assert.doesNotMatch(
     markup,
@@ -2197,7 +2251,7 @@ test("refresh from missing short-lived cookies hashes the verified sub, preserve
   expireShortCookies();
   assert.deepEqual(await getSession(), { status: "renewable" });
   assert.match(
-    renderToStaticMarkup(await AccountDetails()),
+    renderWithAppRouter(await AccountDetails()),
     /Restoring your session/,
   );
   assert.equal(initiate.mock.callCount(), 1);
@@ -2414,7 +2468,7 @@ async function renderDashboardLayout(
     createElement(
       PathnameContext.Provider,
       { value: pathname },
-      createElement(DashboardLayout, null, children),
+      withAppRouter(createElement(DashboardLayout, null, children)),
     ),
   );
   await stream.allReady;
@@ -2428,13 +2482,75 @@ const dashboardOverview = {
   ADMIN: "User management overview",
 } satisfies Record<ApplicationRole, string>;
 
+function profileForm(
+  fullName = "  Synthetic Updated Name  ",
+  timezone = "Asia/Kathmandu",
+) {
+  const data = new FormData();
+  data.set("fullName", fullName);
+  data.set("timezone", timezone);
+  return data;
+}
+
 for (const [role, path, workspace] of dashboardRoutes) {
-  test(`login and account navigation use the Cognito role path for ${role}`, async () => {
+  test(`${role} can update only their own display name and time zone`, async () => {
+    useCognitoRole(role);
+    await signIn(authResult(), path);
+    queryUsers.mock.mockImplementationOnce(async () => ({
+      rows: [[applicationUser.id]],
+    }));
+    const profile = {
+      fullName: "Synthetic Updated Name",
+      timezone: "Asia/Kathmandu",
+    };
+
+    assert.deepEqual(await submitProfile(sub, idle, profileForm()), {
+      status: "saved",
+      profile,
+    });
+    const [
+      {
+        arguments: [query, params],
+      },
+    ] = queryUsers.mock.calls;
+    assert.equal(queryUsers.mock.callCount(), 1);
+    assert.equal(
+      query.text,
+      'update "users" set "full_name" = $1, "timezone" = $2 where ("users"."id" = $3 and "users"."cognito_sub" = $4) returning "id"',
+    );
+    assert.deepEqual(params, [
+      profile.fullName,
+      profile.timezone,
+      applicationUser.id,
+      sub,
+    ]);
+    assert.equal(refresh.mock.callCount(), 1);
+
+    findUserByCognitoSub.mock.mockImplementation(async () => ({
+      ...applicationUser,
+      ...profile,
+    }));
+    const markup = await renderDashboardLayout(
+      createElement(AccountPage),
+      "/account",
+    );
+    assert.match(markup, /Account menu for Synthetic Updated Name/);
+    assert.match(markup, /<dd[^>]*>Asia\/Kathmandu<\/dd>/);
+    assert.match(markup, /Edit profile/);
+    assert.doesNotMatch(markup, /name="(?:fullName|timezone)"/);
+  });
+
+  test(`login uses the Cognito role path and Account offers profile editing for ${role}`, async () => {
     useCognitoRole(role);
     await signIn(authResult(), path);
     assert.equal(setCookie.mock.callCount(), 4);
-    assert.ok(
-      renderToStaticMarkup(await AccountDetails()).includes(`href="${path}"`),
+    const account = renderWithAppRouter(await AccountDetails());
+    assert.equal(account.match(/<button\b/g)?.length, 1);
+    assert.match(account, /<button[^>]*>Edit profile<\/button>/);
+
+    assert.doesNotMatch(
+      account,
+      /Sign out|View health profile|Go to your dashboard/,
     );
   });
 
@@ -2454,7 +2570,7 @@ for (const [role, path, workspace] of dashboardRoutes) {
         [...sidebar.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map(
           (link) => link[1],
         ),
-        [path, "/account"],
+        [path, "/account", ...(role === "PATIENT" ? ["/patient/profile"] : [])],
       );
       assert.ok(!sidebar.includes(applicationUser.fullName));
       assert.ok(!sidebar.includes(email));
@@ -2487,17 +2603,17 @@ for (const [role, path, workspace] of dashboardRoutes) {
         assert.match(main, />Unavailable<\/p>/);
         assert.doesNotMatch(main, /tabular-nums|<canvas\b/);
         assert.ok(main.includes(applicationUser.fullName));
-        assert.match(main, /href="\/account"/);
+        assert.match(main, /data-destination="\/account"/);
         assert.match(main, /Sign out/);
         assert.ok(!main.includes(email));
       } else {
         assert.doesNotMatch(header, /aria-label="Breadcrumb"/);
         assert.match(main, /Access denied/);
         assert.ok(!main.includes(dashboardOverview[routeRole]));
-        assert.ok(main.includes(`href="${path}"`));
+        assert.ok(main.includes(`data-destination="${path}"`));
         assert.ok(!main.includes(applicationUser.fullName));
         assert.ok(!main.includes(`${label} dashboard`));
-        assert.doesNotMatch(main, /href="\/account"/);
+        assert.doesNotMatch(main, /data-destination="\/account"/);
       }
       assert.ok(!markup.includes(applicationUser.id));
       assert.ok(!markup.includes(sub));
@@ -2507,6 +2623,118 @@ for (const [role, path, workspace] of dashboardRoutes) {
     });
   }
 }
+
+test("profile updates reject invalid fields, duplicates and protected fields", async () => {
+  await signIn();
+  const invalid = await submitProfile(
+    sub,
+    idle,
+    profileForm(" \u200d ", "+05:45"),
+  );
+  assert.equal(invalid.status, "error");
+  assert.ok(
+    invalid.status === "error" && invalid.fieldErrors?.fullName?.length,
+  );
+  assert.ok(
+    invalid.status === "error" && invalid.fieldErrors?.timezone?.length,
+  );
+  const oversizedName = await submitProfile(
+    sub,
+    idle,
+    profileForm("𠮷".repeat(151)),
+  );
+  assert.ok(
+    oversizedName.status === "error" &&
+      oversizedName.fieldErrors?.fullName?.length,
+  );
+  const duplicate = profileForm();
+  duplicate.append("fullName", "Another name");
+  assert.equal((await submitProfile(sub, idle, duplicate)).status, "error");
+  for (const field of ["id", "cognitoSub", "role", "email", "createdAt"]) {
+    const data = profileForm();
+    data.set(field, "synthetic");
+    assert.equal((await submitProfile(sub, idle, data)).status, "error");
+  }
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("profile updates require a checked origin and a current authorized session", async () => {
+  assert.equal((await submitProfile(sub, idle, profileForm())).status, "error");
+  await signIn();
+  requestHeaders.delete("origin");
+  assert.equal((await submitProfile(sub, idle, profileForm())).status, "error");
+  requestHeaders.set("origin", "https://example.test");
+  getUser.mock.mockImplementationOnce(async () => {
+    throw new NotAuthorizedException({
+      message: "synthetic revoked token",
+      $metadata: {},
+    });
+  });
+  assert.equal((await submitProfile(sub, idle, profileForm())).status, "error");
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("profile updates report missing rows and database failures without refreshing", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementationOnce(async () => ({ rows: [] }));
+  const missing = await submitProfile(sub, idle, profileForm());
+  assert.equal(missing.status, "error");
+  queryUsers.mock.mockImplementationOnce(async () => {
+    throw new Error("synthetic private write failure");
+  });
+  assert.deepEqual(await submitProfile(sub, idle, profileForm()), missing);
+  assert.doesNotMatch(JSON.stringify(missing), /private write failure/);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("Account reads the newly signed-in user's profile and rejects a previous user's draft", async () => {
+  await signIn();
+  const first = renderWithAppRouter(await AccountDetails());
+  assert.match(first, /Established Patient Name/);
+  assert.match(first, /<dd[^>]*>UTC<\/dd>/);
+  assert.doesNotMatch(first, /name="(?:fullName|timezone)"/);
+  await assert.rejects(submitLogout(), redirectTo("/login"));
+
+  const otherUser = {
+    id: otherProviderId,
+    cognitoSub: otherProfileId,
+    fullName: "Second Synthetic Account",
+    timezone: "America/Toronto",
+  };
+  useCognitoRole("DOCTOR");
+  getUser.mock.mockImplementation(async () => ({
+    UserAttributes: [{ Name: "sub", Value: otherUser.cognitoSub }],
+    Username: "synthetic-user",
+  }));
+  lockUserByCognitoSub.mock.mockImplementation(async (subject) =>
+    subject === otherUser.cognitoSub ? otherUser : undefined,
+  );
+  findUserByCognitoSub.mock.mockImplementation(async (subject) =>
+    subject === otherUser.cognitoSub ? otherUser : undefined,
+  );
+  await signIn(
+    authResult({
+      AccessToken: access({ sub: otherUser.cognitoSub }),
+      IdToken: id({ sub: otherUser.cognitoSub, email: "doctor@example.test" }),
+      RefreshToken: refreshToken,
+    }),
+    "/doctor/dashboard",
+  );
+
+  const second = renderWithAppRouter(await AccountDetails());
+  assert.match(second, /Second Synthetic Account/);
+  assert.match(second, /<dd[^>]*>America\/Toronto<\/dd>/);
+  assert.match(second, /doctor@example\.test/);
+  assert.doesNotMatch(
+    second,
+    /Established Patient Name|>UTC<|patient@example\.test/,
+  );
+  assert.equal((await submitProfile(sub, idle, profileForm())).status, "error");
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
 
 test("each dashboard redirects anonymous requests to login and API guards return 401", async () => {
   for (const [, , , page] of dashboardRoutes)
@@ -2529,8 +2757,8 @@ test("the account page renders its authorized details inside the shared shell", 
   assert.match(markup, /<h1\b[^>]*>Account<\/h1>/);
   assert.match(markup, /aria-current="page"[^>]*>Account<\/span>/);
   assert.match(markup, /Established Patient Name/);
-  assert.match(markup, /href="\/patient\/dashboard"/);
-  assert.match(markup, /Sign out/);
+  assert.match(markup, /<button[^>]*>Edit profile<\/button>/);
+  assert.doesNotMatch(markup, /data-destination="\/patient\/dashboard"/);
   for (const name of ["access", "id", "refresh", "session"] as const) {
     assert.ok(!markup.includes(getCookie(name).value));
   }
@@ -2655,9 +2883,12 @@ for (const [role, path, label, page] of dashboardRoutes) {
     cookieJar.delete(
       cookieName(role === "PATIENT" || role === "DOCTOR" ? "id" : "access"),
     );
-    const initial = renderToStaticMarkup(await page());
+    const initial = renderWithAppRouter(await page());
     assert.match(initial, /Restoring your session/);
-    assert.doesNotMatch(initial, /Established Patient Name|href="\/account"/);
+    assert.doesNotMatch(
+      initial,
+      /Established Patient Name|data-destination="\/account"/,
+    );
     await assert.rejects(
       requirePermission("account:view-own"),
       accessFailure("renewable", 401),
@@ -2670,7 +2901,7 @@ for (const [role, path, label, page] of dashboardRoutes) {
       getCookie("refresh").options.expires.getTime(),
       originalDeadline,
     );
-    const restored = renderToStaticMarkup(await page());
+    const restored = renderWithAppRouter(await page());
     assert.ok(restored.includes(`${label} dashboard`));
     assert.match(restored, /Established Patient Name/);
     assert.doesNotMatch(restored, /Restoring your session/);
@@ -2683,7 +2914,7 @@ test("a live role change denies stale access until a newly issued token is accep
   await signIn();
   useCognitoRole("NUTRITIONIST");
   assert.doesNotMatch(
-    renderToStaticMarkup(await PatientDashboardPage()),
+    renderWithAppRouter(await PatientDashboardPage()),
     /Established Patient Name/,
   );
   assert.equal(findUserByCognitoSub.mock.callCount(), 0);
@@ -2691,15 +2922,15 @@ test("a live role change denies stale access until a newly issued token is accep
 
   initiate.mock.mockImplementationOnce(async () => authResult());
   assert.equal(await renewSessionAction(), "authenticated");
-  const markup = renderToStaticMarkup(await PatientDashboardPage());
+  const markup = renderWithAppRouter(await PatientDashboardPage());
   assert.match(markup, /Access denied/);
-  assert.match(markup, /href="\/nutritionist\/dashboard"/);
+  assert.match(markup, /data-destination="\/nutritionist\/dashboard"/);
   assert.doesNotMatch(
     markup,
     /Established Patient Name|Restoring your session/,
   );
   assert.match(
-    renderToStaticMarkup(await NutritionistDashboardPage()),
+    renderWithAppRouter(await NutritionistDashboardPage()),
     /Established Patient Name/,
   );
 });
@@ -2710,23 +2941,23 @@ test("fresh sign-in follows a changed role and the restored DOCTOR membership", 
 
   useCognitoRole("NUTRITIONIST");
   assert.doesNotMatch(
-    renderToStaticMarkup(await DoctorDashboardPage()),
+    renderWithAppRouter(await DoctorDashboardPage()),
     /Established Patient Name/,
   );
   await signIn(authResult(), "/nutritionist/dashboard");
   assert.match(
-    renderToStaticMarkup(await NutritionistDashboardPage()),
+    renderWithAppRouter(await NutritionistDashboardPage()),
     /Established Patient Name/,
   );
 
   useCognitoRole("DOCTOR");
   assert.doesNotMatch(
-    renderToStaticMarkup(await NutritionistDashboardPage()),
+    renderWithAppRouter(await NutritionistDashboardPage()),
     /Established Patient Name/,
   );
   await signIn(authResult(), "/doctor/dashboard");
   assert.match(
-    renderToStaticMarkup(await DoctorDashboardPage()),
+    renderWithAppRouter(await DoctorDashboardPage()),
     /Established Patient Name/,
   );
   assert.equal(addToGroup.mock.callCount(), 0);
@@ -2748,7 +2979,7 @@ test("renewal denies a new access token with the recognized group removed", asyn
   assert.equal(getUser.mock.callCount(), 1);
   assert.equal(findUserByCognitoSub.mock.callCount(), 0);
   assert.doesNotMatch(
-    renderToStaticMarkup(await PatientDashboardPage()),
+    renderWithAppRouter(await PatientDashboardPage()),
     /Established Patient Name/,
   );
 });
@@ -2774,14 +3005,14 @@ test("dashboard renewal preserves a recoverable session during a database outage
   assert.equal(await renewSessionAction(), "unavailable");
   assert.deepEqual([...cookieJar], previousCookies);
   assert.doesNotMatch(
-    renderToStaticMarkup(await PatientDashboardPage()),
+    renderWithAppRouter(await PatientDashboardPage()),
     /Established Patient Name/,
   );
 
   initiate.mock.mockImplementationOnce(async () => authResult());
   assert.equal(await renewSessionAction(), "authenticated");
   assert.match(
-    renderToStaticMarkup(await PatientDashboardPage()),
+    renderWithAppRouter(await PatientDashboardPage()),
     /Established Patient Name/,
   );
 });
@@ -3065,4 +3296,268 @@ test("a scoped record query failure returns a typed retry response and preserves
     accessFailure("unavailable", 503),
   );
   assert.deepEqual([...cookieJar], previousCookies);
+});
+
+const patientOnboardingInput = {
+  dateOfBirth: "2000-02-29",
+  diabetesType: "UNKNOWN",
+} as const;
+const patientInitialProfileRow = [null, "UNKNOWN", null, null, null, null];
+const patientCompleteProfileRow = [
+  "2000-02-29",
+  "UNKNOWN",
+  null,
+  null,
+  null,
+  "2026-12-16T12:00:00.000Z",
+];
+
+test("patient health reads and mutations deny signed-out and disabled accounts", async () => {
+  const denied = async () => {
+    assert.equal((await getOwnPatientProfile()).status, "denied");
+    assert.equal((await getOwnOnboardingState()).status, "denied");
+    assert.equal(
+      (await submitPatientOnboarding(idle, patientOnboardingInput)).status,
+      "error",
+    );
+    assert.equal(
+      (await submitPatientProfile(idle, { heightCm: "170" })).status,
+      "error",
+    );
+    assert.equal(queryUsers.mock.callCount(), 0);
+  };
+  await denied();
+  await assert.rejects(
+    PatientHealthPage({ mode: "onboarding" }),
+    redirectTo("/login"),
+  );
+  await signIn();
+  disableAccount();
+  await denied();
+});
+
+for (const [role, path] of dashboardRoutes.filter(
+  ([role]) => role !== "PATIENT",
+)) {
+  test(`${role} cannot open or mutate patient health setup and retains Account access`, async () => {
+    useCognitoRole(role);
+    await signIn(authResult(), path);
+    assert.equal((await getOwnPatientProfile()).status, "denied");
+    assert.equal(
+      (await submitPatientOnboarding(idle, patientOnboardingInput)).status,
+      "error",
+    );
+    assert.equal(
+      (await submitPatientProfile(idle, { diabetesType: "TYPE_2" })).status,
+      "error",
+    );
+    for (const mode of ["onboarding", "profile"] as const) {
+      const markup = renderWithAppRouter(await PatientHealthPage({ mode }));
+      assert.match(markup, /Access denied/);
+      assert.ok(markup.includes(`data-destination="${path}"`));
+      assert.doesNotMatch(markup, /dateOfBirth|Diagnosis date/);
+    }
+    const account = renderWithAppRouter(await AccountDetails());
+    assert.match(account, /Edit profile/);
+    assert.doesNotMatch(account, /data-destination="\/patient\/profile"/);
+    assert.equal(queryUsers.mock.callCount(), 0);
+  });
+}
+
+test("patient health operations recheck the current Cognito role and refuse stale claims", async () => {
+  await signIn();
+  useCognitoRole("DOCTOR");
+  assert.equal((await getOwnPatientProfile()).status, "denied");
+  assert.equal(
+    (await submitPatientProfile(idle, { weightKg: "72" })).status,
+    "error",
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+});
+
+test("patient health actions reject protected fields, missing required inputs and a missing Origin", async () => {
+  await signIn();
+  for (const data of [
+    {},
+    { dateOfBirth: "2000-02-29" },
+    { ...patientOnboardingInput, role: "ADMIN" },
+    { ...patientOnboardingInput, userId: otherProviderId },
+    { ...patientOnboardingInput, patientId: otherProfileId },
+    { ...patientOnboardingInput, cognitoSub: applicationUser.cognitoSub },
+    { ...patientOnboardingInput, onboardingCompletedAt: "2026-12-16" },
+  ])
+    assert.equal((await submitPatientOnboarding(idle, data)).status, "error");
+
+  assert.equal(
+    (await submitPatientProfile(idle, { dateOfBirth: null })).status,
+    "error",
+  );
+  assert.equal(
+    (await submitPatientProfile(idle, { targetGlucoseMin: "90" })).status,
+    "error",
+  );
+  requestHeaders.delete("origin");
+  assert.equal(
+    (await submitPatientOnboarding(idle, patientOnboardingInput)).status,
+    "error",
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(revalidatePath.mock.callCount(), 0);
+});
+
+test("an initialized or missing health profile leaves the patient dashboard and Account available", async () => {
+  await signIn();
+  for (const rows of [[[false]], []]) {
+    queryUsers.mock.mockImplementationOnce(async () => ({ rows }));
+    const dashboard = renderWithAppRouter(await PatientDashboardPage());
+    assert.match(dashboard, /Complete your health profile/);
+    assert.match(dashboard, /data-destination="\/patient\/onboarding"/);
+    assert.match(dashboard, /Personal health overview/);
+    assert.match(dashboard, /Sign out/);
+    assert.match(dashboard, /data-destination="\/account"/);
+  }
+  assert.match(
+    renderWithAppRouter(await AccountDetails()),
+    /<button[^>]*>Edit profile<\/button>/,
+  );
+});
+
+test("the onboarding form starts with saved personal details and a way to complete later", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementationOnce(async () => ({
+    rows: [patientInitialProfileRow],
+  }));
+  const markup = renderWithAppRouter(
+    await PatientHealthPage({ mode: "onboarding" }),
+  );
+  assert.match(markup, /Tell us a little about yourself to get started\./);
+  assert.match(markup, /Step 1 of 3/);
+  assert.match(markup, /Personal information/);
+  assert.ok(markup.includes(applicationUser.fullName));
+  assert.match(markup, /aria-|<label/);
+  assert.match(
+    markup,
+    /required=""[^>]*type="date"|type="date"[^>]*required=""/,
+  );
+  assert.match(
+    markup,
+    /data-destination="\/patient\/dashboard"[^>]*>Complete later/,
+  );
+  assert.doesNotMatch(markup, /Not sure|UNKNOWN/);
+  assert.equal(queryUsers.mock.callCount(), 1);
+});
+
+test("incomplete profile details hide default UNKNOWN and require explicit onboarding", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementationOnce(async () => ({
+    rows: [patientInitialProfileRow],
+  }));
+  const markup = renderWithAppRouter(
+    await PatientHealthPage({ mode: "profile" }),
+  );
+  assert.match(markup, /Setup incomplete/);
+  assert.match(markup, /data-destination="\/patient\/onboarding"/);
+  assert.doesNotMatch(markup, /Not sure|UNKNOWN|Save changes/);
+});
+
+test("successful onboarding invalidates profile and dashboard, and the dashboard reminder disappears", async () => {
+  await signIn();
+  let row = patientInitialProfileRow;
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.startsWith("update")) {
+      assert.match(text, /"onboarding_completed_at" = clock_timestamp\(\)/);
+      assert.deepEqual(params, [
+        patientOnboardingInput.dateOfBirth,
+        patientOnboardingInput.diabetesType,
+        applicationUser.id,
+      ]);
+      row = patientCompleteProfileRow;
+      return { rows: [row] };
+    }
+    if (text.startsWith("select")) {
+      assert.deepEqual(params, [applicationUser.id]);
+      return {
+        rows: text.includes("is not null") ? [[row[5] !== null]] : [row],
+      };
+    }
+    return { rows: [] };
+  });
+  await assert.rejects(
+    submitPatientOnboarding(idle, patientOnboardingInput),
+    (error: unknown) =>
+      error instanceof Error &&
+      "digest" in error &&
+      typeof error.digest === "string" &&
+      /^NEXT_REDIRECT;(push|replace);\/patient\/profile;/.test(error.digest),
+  );
+  assert.deepEqual(
+    revalidatePath.mock.calls.map(({ arguments: params }) => params[0]),
+    ["/patient/dashboard", "/patient/profile"],
+  );
+  const profile = renderWithAppRouter(
+    await PatientHealthPage({ mode: "profile" }),
+  );
+  assert.match(profile, /Health profile setup complete/);
+  assert.match(profile, /Not sure/);
+  assert.doesNotMatch(profile, new RegExp(applicationUser.id));
+  await assert.rejects(
+    PatientHealthPage({ mode: "onboarding" }),
+    redirectTo("/patient/profile"),
+  );
+  const dashboard = renderWithAppRouter(await PatientDashboardPage());
+  assert.match(dashboard, /Personal health overview/);
+  assert.doesNotMatch(dashboard, /Complete your health profile/);
+});
+
+test("the health profile edit action returns current values and refreshes the page", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.endsWith("for update"))
+      return { rows: [patientCompleteProfileRow] };
+    if (text.startsWith("update")) {
+      assert.match(
+        text,
+        /set "height_cm" = \$1 where "patient_profiles"."user_id" = \$2 returning/,
+      );
+      assert.deepEqual(params, ["172", applicationUser.id]);
+      const row = [...patientCompleteProfileRow];
+      row[3] = "172.00";
+      return { rows: [row] };
+    }
+    return { rows: [] };
+  });
+  const response = await submitPatientProfile(idle, { heightCm: "172" });
+  assert.deepEqual(response, {
+    status: "saved",
+    profile: {
+      ...patientOnboardingInput,
+      diagnosisDate: null,
+      heightCm: "172.00",
+      weightKg: null,
+    },
+  });
+  assert.equal(refresh.mock.callCount(), 1);
+});
+
+test("health database failures retain the dashboard and give generic feedback without marking setup complete", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementation(async () => {
+    throw new Error("Synthetic private database detail");
+  });
+  assert.deepEqual(await getOwnPatientProfile(), { status: "unavailable" });
+  assert.deepEqual(
+    await submitPatientOnboarding(idle, patientOnboardingInput),
+    {
+      status: "error",
+      message: "We couldn't save your health profile. Try again.",
+    },
+  );
+  assert.equal(revalidatePath.mock.callCount(), 0);
+  const dashboard = renderWithAppRouter(await PatientDashboardPage());
+  assert.match(
+    dashboard,
+    /Health profile setup status is temporarily unavailable/,
+  );
+  assert.match(dashboard, /Personal health overview/);
+  assert.doesNotMatch(dashboard, /Synthetic private database detail/);
 });
