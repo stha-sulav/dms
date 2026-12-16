@@ -1,0 +1,98 @@
+"use client";
+
+import { useState } from "react";
+import { Button } from "@/shared/components/ui/button";
+import { mealTypeLabels, nutrients } from "../meal-fields";
+import { MealForm } from "./meal-form";
+
+export type MealHistoryItem = {
+  id: string;
+  foodName: string;
+  mealType: keyof typeof mealTypeLabels;
+  consumedAt: string;
+  consumedLabel: string;
+  notes: string | null;
+} & Record<(typeof nutrients)[number]["key"], string | null>;
+
+export function MealHistoryEntry({
+  id,
+  foodName,
+  mealType,
+  consumedAt,
+  consumedLabel,
+  notes,
+  onDelete,
+  ...nutrition
+}: MealHistoryItem & { onDelete: (trigger: HTMLButtonElement) => void }) {
+  const [view, setView] = useState<"history" | "edit" | "saved">("history");
+  const consumptionTime = <time dateTime={consumedAt}>{consumedLabel}</time>;
+  const recordedNutrients = nutrients.filter(
+    ({ key }) => nutrition[key] !== null,
+  );
+
+  return (
+    <li className="space-y-2 py-3">
+      {view === "edit" ? (
+        <MealForm
+          edit={{
+            id,
+            initialDraft: { foodName, mealType, notes: notes ?? "" },
+            consumptionTime,
+            onCancel: () => setView("history"),
+            onSaved: () => setView("saved"),
+          }}
+        />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="wrap-anywhere font-medium">{foodName}</p>
+              <p className="text-dms-secondary text-muted-foreground">
+                {mealTypeLabels[mealType]} · {consumptionTime}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                aria-label={`Edit ${foodName}, ${mealTypeLabels[mealType]}, ${consumedLabel}`}
+                onClick={() => setView("edit")}
+                type="button"
+                variant="outline"
+              >
+                Edit
+              </Button>
+              <Button
+                aria-haspopup="dialog"
+                aria-label={`Delete ${foodName}, ${mealTypeLabels[mealType]}, ${consumedLabel}`}
+                onClick={(event) => onDelete(event.currentTarget)}
+                type="button"
+                variant="outline"
+              >
+                Delete
+              </Button>
+            </div>
+          </div>
+          {recordedNutrients.length > 0 && (
+            <dl className="flex flex-wrap gap-x-4 gap-y-1 text-dms-secondary">
+              {recordedNutrients.map(({ key, label, unit }) => (
+                <div className="flex gap-1" key={key}>
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd>
+                    {nutrition[key]} {unit}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {notes && (
+            <p className="wrap-anywhere whitespace-pre-wrap text-dms-secondary">
+              {notes}
+            </p>
+          )}
+          <output className="block text-dms-secondary">
+            {view === "saved" ? "Changes saved." : null}
+          </output>
+        </>
+      )}
+    </li>
+  );
+}

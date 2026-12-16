@@ -312,6 +312,7 @@ registerHooks({
         (context.parentURL?.endsWith("/profile-actions.ts") ||
           context.parentURL?.endsWith("/patient-profile-actions.ts") ||
           context.parentURL?.endsWith("/glucose-actions.ts") ||
+          context.parentURL?.endsWith("/meal-actions.ts") ||
           context.parentURL?.endsWith("/admin-user-actions.ts") ||
           context.parentURL?.endsWith("/assignment-actions.ts") ||
           context.parentURL?.endsWith(

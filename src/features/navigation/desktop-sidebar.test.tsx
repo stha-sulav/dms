@@ -39,6 +39,13 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
               icon: "activity",
               match: "exact",
             },
+            {
+              id: "meal-tracking",
+              label: "Meal Tracking",
+              href: "/patient/meals",
+              icon: "utensils",
+              match: "exact",
+            },
           ]
         : [];
     const adminItems =

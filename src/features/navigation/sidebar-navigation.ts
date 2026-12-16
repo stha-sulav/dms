@@ -9,6 +9,7 @@ import {
 import { assignedPatientPaths } from "@/features/care-assignments/assigned-patient-types";
 import type { ProfessionalRole } from "@/features/care-assignments/assignment-types";
 import { careTeamPath } from "@/features/care-assignments/care-team-types";
+import { mealsPath } from "@/features/meals/meal-fields";
 import type { SidebarIcon } from "./sidebar-icons";
 import type { SidebarRoute } from "./sidebar-route";
 
@@ -124,7 +125,16 @@ const navigation: readonly {
           permission: "glucose:manage-own",
         },
       },
-      planned("meal-tracking", "Meal Tracking", "utensils"),
+      {
+        id: "meal-tracking",
+        label: "Meal Tracking",
+        icon: "utensils",
+        destination: {
+          href: mealsPath,
+          match: "exact",
+          permission: "meals:manage-own",
+        },
+      },
       planned("exercise", "Exercise", "activity"),
       planned("medication-adherence", "Medication Adherence", "pill"),
     ],

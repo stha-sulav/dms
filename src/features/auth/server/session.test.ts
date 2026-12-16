@@ -32,6 +32,7 @@ import DashboardLayout from "@/app/(dashboard)/layout";
 import NutritionistDashboardPage from "@/app/(dashboard)/nutritionist/dashboard/page";
 import PatientDashboardPage from "@/app/(dashboard)/patient/dashboard/page";
 import PatientGlucosePage from "@/app/(dashboard)/patient/glucose/page";
+import PatientMealsPage from "@/app/(dashboard)/patient/meals/page";
 import { glucoseReadings } from "@/db/schema/glucose-readings";
 import { AccountDetails } from "@/features/auth/components/account-details";
 import { loginSchema } from "@/features/auth/schemas/login-schema";
@@ -63,6 +64,17 @@ import {
   submitGlucoseDeletion,
   submitGlucoseReading,
 } from "@/features/glucose/server/glucose-actions";
+import { MealForm } from "@/features/meals/components/meal-form";
+import { MealHistory } from "@/features/meals/components/meal-history";
+import { MealDeletePrompt } from "@/features/meals/components/meal-history-list";
+import { mealSchema } from "@/features/meals/schemas/meal-schema";
+import {
+  submitMeal,
+  submitMealCorrection,
+  submitMealDeletion,
+} from "@/features/meals/server/meal-actions";
+import { readRecentMeals } from "@/features/meals/server/meal-repository";
+import { resolveMealTime } from "@/features/meals/server/meal-time";
 import { SIDEBAR_PREFERENCE_COOKIE } from "@/features/navigation/sidebar-preference";
 import { PatientHealthPage } from "@/features/patients/components/patient-health-page";
 import {
@@ -80,6 +92,7 @@ import {
   withAppRouter,
 } from "@/shared/components/route-button-test-support";
 import { AlertDialog } from "@/shared/components/ui/alert-dialog";
+import { patientDateTimeFormat } from "@/shared/lib/patient-date-time";
 import { authenticateWithPassword } from "./cognito-authentication";
 import {
   submitEmailConfirmation,
@@ -2651,7 +2664,7 @@ for (const [role, path, workspace] of dashboardRoutes) {
         [
           path,
           ...(role === "PATIENT"
-            ? ["/patient/glucose", "/patient/care-team"]
+            ? ["/patient/glucose", "/patient/meals", "/patient/care-team"]
             : []),
           ...(role === "DOCTOR" || role === "NUTRITIONIST"
             ? [`/${role.toLowerCase()}/patients`]
@@ -4121,6 +4134,202 @@ test("glucose denies signed-out, non-patient and missing-origin submissions", as
   assert.equal(refresh.mock.callCount(), 0);
 });
 
+const requiredMeal = {
+  mealType: "BREAKFAST",
+  foodName: "  Oats  ",
+};
+
+test("meal tracking denies signed-out, non-patient and missing-origin requests", async () => {
+  await assert.rejects(PatientMealsPage(), redirectTo("/login"));
+  assert.equal((await submitMeal(idle, requiredMeal)).status, "error");
+
+  useCognitoRole("DOCTOR");
+  await signIn(authResult(), "/doctor/dashboard");
+  assert.match(renderWithAppRouter(await PatientMealsPage()), /Access denied/);
+  assert.equal((await submitMeal(idle, requiredMeal)).status, "error");
+
+  useCognitoRole("PATIENT");
+  await signIn();
+  requestHeaders.delete("origin");
+  assert.equal((await submitMeal(idle, requiredMeal)).status, "error");
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("meal schema and time helpers validate fields reserved for later phases", () => {
+  const result = mealSchema.safeParse({
+    mealType: "BRUNCH",
+    foodName: "a".repeat(256),
+    consumedAt: "2026-02-30T08:30",
+    calories: "1000000",
+    carbohydratesG: "-1",
+    proteinG: "0.001",
+    fatG: "1e2",
+  });
+  assert.equal(result.success, false);
+  assert.deepEqual(result.error.issues.map((issue) => issue.path[0]).sort(), [
+    "calories",
+    "carbohydratesG",
+    "consumedAt",
+    "fatG",
+    "foodName",
+    "mealType",
+    "proteinG",
+  ]);
+  const valid = mealSchema.parse({
+    ...requiredMeal,
+    consumedAt: "2026-12-16T08:30",
+    calories: "0",
+    carbohydratesG: " ",
+    fatG: "999999.99",
+  });
+  assert.equal(valid.calories, "0");
+  assert.equal(valid.carbohydratesG, null);
+  assert.equal(valid.fatG, "999999.99");
+  assert.deepEqual(resolveMealTime("2026-03-08T02:30", "America/New_York"), {
+    status: "skipped",
+  });
+  assert.deepEqual(resolveMealTime("2026-11-01T01:30", "America/New_York"), {
+    status: "ambiguous",
+  });
+});
+
+test("two patients save and reload only their own meals", async () => {
+  const secondUser = {
+    ...applicationUser,
+    id: otherProviderId,
+    cognitoSub: "f9eeb291-affc-4b8e-817d-84ba67342230",
+  };
+  const profiles = new Map([
+    [applicationUser.id, patientProfileId],
+    [secondUser.id, otherProfileId],
+  ]);
+  const stored: { profile: string; date: string; row: unknown[] }[] = [];
+  await signIn();
+  findUserByCognitoSub.mock.mockImplementation(async (subject) => ({
+    ...(subject === secondUser.cognitoSub ? secondUser : applicationUser),
+    timezone: "Asia/Kathmandu",
+  }));
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text === "begin" || text === "commit") return { rows: [] };
+    if (text.startsWith('select "id" from "patient_profiles"')) {
+      const profile = profiles.get(String(params?.[0]));
+      assert.ok(profile);
+      return { rows: [[profile]] };
+    }
+    if (text.startsWith('insert into "meal_logs"')) {
+      assert.match(text, /clock_timestamp\(\).*returning "id"$/);
+      const [profile, type, food, calories, carbs, protein, fat, notes] =
+        params ?? [];
+      const id = `meal-${stored.length + 1}`;
+      const date =
+        stored.length === 0
+          ? "2026-12-16T02:45:00.000Z"
+          : "2026-12-16T08:00:00.000Z";
+      stored.push({
+        profile: String(profile),
+        date,
+        row: [id, type, food, date, calories, carbs, protein, fat, notes],
+      });
+      return { rows: [[id]] };
+    }
+    assert.match(
+      text,
+      /from "meal_logs" where "meal_logs"\."patient_id" in \(select "id" from "patient_profiles" where \("patient_profiles"\."id" = \$1 and "patient_profiles"\."user_id" = \$2\)\)/,
+    );
+    assert.match(text, /order by "meal_logs"\."consumed_at" desc,.*limit \$3$/);
+    const [profile, user, limit] = params ?? [];
+    assert.equal(profile, profiles.get(String(user)));
+    assert.equal(limit, 20);
+    return {
+      rows: stored
+        .filter((meal) => meal.profile === profile)
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .map(({ row }) => row),
+    };
+  });
+
+  assert.deepEqual(await submitMeal(idle, requiredMeal), {
+    status: "saved",
+  });
+  assert.deepEqual(
+    await submitMeal(idle, {
+      ...requiredMeal,
+      mealType: "LUNCH",
+      foodName: "Soup",
+    }),
+    { status: "saved" },
+  );
+  assert.equal(refresh.mock.callCount(), 2);
+  assert.deepEqual(
+    stored.map(({ profile, row }) => [profile, ...row.slice(1)]),
+    [
+      [
+        patientProfileId,
+        "BREAKFAST",
+        "Oats",
+        "2026-12-16T02:45:00.000Z",
+        null,
+        null,
+        null,
+        null,
+        null,
+      ],
+      [
+        patientProfileId,
+        "LUNCH",
+        "Soup",
+        "2026-12-16T08:00:00.000Z",
+        null,
+        null,
+        null,
+        null,
+        null,
+      ],
+    ],
+  );
+
+  const renderMeals = async () =>
+    renderDashboardLayout(await PatientMealsPage(), "/patient/meals");
+  for (let load = 0; load < 2; load++) {
+    const markup = await renderMeals();
+    const history = markup.slice(markup.indexOf("Recent meals"));
+    assert.match(history, /Soup[\s\S]*Oats/);
+    assert.match(history, /1:45:00 PM/);
+  }
+
+  getUser.mock.mockImplementation(async () => ({
+    UserAttributes: [{ Name: "sub", Value: secondUser.cognitoSub }],
+    Username: "second-synthetic-user",
+  }));
+  await signIn(
+    authResult({
+      AccessToken: access({
+        sub: secondUser.cognitoSub,
+        username: "second-synthetic-user",
+      }),
+      IdToken: id({ sub: secondUser.cognitoSub, email: "second@example.test" }),
+      RefreshToken: "second-synthetic-refresh",
+    }),
+  );
+  const empty = await renderMeals();
+  assert.match(empty, /You have no meals logged yet/);
+  assert.doesNotMatch(empty, /Soup|Oats/);
+
+  assert.deepEqual(
+    await submitMeal(idle, {
+      ...requiredMeal,
+      mealType: "SNACK",
+      foodName: "Apple",
+    }),
+    { status: "saved" },
+  );
+  assert.equal(stored[2]?.profile, otherProfileId);
+  const secondHistory = await renderMeals();
+  assert.match(secondHistory, /Apple/);
+  assert.doesNotMatch(secondHistory, /Soup|Oats/);
+});
+
 test("glucose returns a missing-profile error without inserting", async () => {
   await signIn();
   queryUsers.mock.mockImplementation(async () => ({ rows: [] }));
@@ -4592,4 +4801,541 @@ test("glucose deletion targets one owned reading, rejects retries and unowned ID
   });
   assert.equal(refresh.mock.callCount(), 2);
   assert.match(await renderHistory(), /no glucose readings yet/);
+});
+
+const mealNowInput = {
+  foodName: "Rice, lentils, and cucumber salad",
+  mealType: "LUNCH",
+};
+const mealProfileLookup =
+  'select "id" from "patient_profiles" where "patient_profiles"."user_id" = $1';
+const newMealId = "3b7f6e50-a022-4aeb-80d1-ac5fd0174f6d";
+const legacyMealId = "8329fd4b-f1bf-401a-924e-bfb05173a60c";
+
+test("log meal now rejects blank or overlong descriptions, invalid meal types, and client-supplied storage fields", async () => {
+  await signIn();
+  for (const foodName of ["", " \t\n ", "x".repeat(256)]) {
+    const result = await submitMeal(idle, { ...mealNowInput, foodName });
+    assert.equal(result.status, "error");
+    assert.ok(result.fieldErrors?.foodName?.length);
+  }
+  const invalidType = await submitMeal(idle, {
+    ...mealNowInput,
+    mealType: "BRUNCH",
+  });
+  assert.equal(invalidType.status, "error");
+  assert.ok(invalidType.fieldErrors?.mealType?.length);
+  for (const field of [
+    { patientId: otherProfileId },
+    { userId: otherProviderId },
+    { consumedAt: "2026-12-16T08:00" },
+    { calories: "350" },
+    { carbohydratesG: "50" },
+    { proteinG: "15" },
+    { fatG: "10" },
+  ]) {
+    assert.equal(
+      (await submitMeal(idle, { ...mealNowInput, ...field })).status,
+      "error",
+    );
+  }
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("log meal now denies signed-out, non-patient and missing-origin requests", async () => {
+  await assert.rejects(PatientMealsPage(), redirectTo("/login"));
+  assert.equal((await submitMeal(idle, mealNowInput)).status, "error");
+
+  useCognitoRole("NUTRITIONIST");
+  await signIn(authResult(), "/nutritionist/dashboard");
+  const deniedPage = renderWithAppRouter(await PatientMealsPage());
+  assert.match(deniedPage, /Access denied/);
+  assert.match(deniedPage, /data-destination="\/nutritionist\/dashboard"/);
+  assert.equal((await submitMeal(idle, mealNowInput)).status, "error");
+
+  useCognitoRole("PATIENT");
+  await signIn();
+  requestHeaders.delete("origin");
+  assert.equal((await submitMeal(idle, mealNowInput)).status, "error");
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("log meal now reports a missing patient profile without inserting", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementation(async () => ({ rows: [] }));
+  const result = await submitMeal(idle, mealNowInput);
+  assert.equal(result.status, "error");
+  assert.match(result.message, /patient profile is missing/);
+  assert.deepEqual(
+    queryUsers.mock.calls.map(({ arguments: [query] }) => query.text),
+    ["begin", `${mealProfileLookup} for update`, "commit"],
+  );
+  assert.deepEqual(queryUsers.mock.calls[1]?.arguments[1], [
+    applicationUser.id,
+  ]);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("log meal now accepts a trimmed 255-character description and optional portion notes", async () => {
+  await signIn();
+  const description = "🍎".repeat(255);
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.endsWith("for update")) return { rows: [[patientProfileId]] };
+    if (text.startsWith("insert")) {
+      assert.deepEqual(params, [
+        patientProfileId,
+        "LUNCH",
+        description,
+        null,
+        null,
+        null,
+        null,
+        "One bowl",
+      ]);
+      return { rows: [[newMealId]] };
+    }
+    return { rows: [] };
+  });
+  assert.deepEqual(
+    await submitMeal(idle, {
+      foodName: `  ${description}  `,
+      mealType: "LUNCH",
+      notes: "  One bowl  ",
+    }),
+    { status: "saved" },
+  );
+});
+
+test("log meal now uses the owned profile, server time and null nutrition and shows new and existing entries after reload", async () => {
+  await signIn();
+  const consumedAt = "2026-12-16T08:00:00.000Z";
+  let committed = false;
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text === "begin") return { rows: [] };
+    if (text === `${mealProfileLookup} for update`) {
+      assert.deepEqual(params, [applicationUser.id]);
+      return { rows: [[patientProfileId]] };
+    }
+    if (text.startsWith("insert")) {
+      assert.match(
+        text,
+        /^insert into "meal_logs" .*"calories", "carbohydrates_g", "protein_g", "fat_g", "consumed_at", "notes".* values \(default, \$1, \$2, \$3, \$4, \$5, \$6, \$7, clock_timestamp\(\), \$8, default, default\) returning "id"$/,
+      );
+      assert.deepEqual(params, [
+        patientProfileId,
+        "LUNCH",
+        mealNowInput.foodName,
+        null,
+        null,
+        null,
+        null,
+        null,
+      ]);
+      assert.equal(refresh.mock.callCount(), 0);
+      return { rows: [[newMealId]] };
+    }
+    if (text === "commit") {
+      assert.equal(refresh.mock.callCount(), 0);
+      committed = true;
+      return { rows: [] };
+    }
+    if (text === mealProfileLookup) {
+      assert.deepEqual(params, [applicationUser.id]);
+      return { rows: [[patientProfileId]] };
+    }
+    assert.match(
+      text,
+      /from "meal_logs" where "meal_logs"\."patient_id" in \(select "id" from "patient_profiles" where \("patient_profiles"\."id" = \$1 and "patient_profiles"\."user_id" = \$2\)\)/,
+    );
+    assert.match(
+      text,
+      /order by "meal_logs"\."consumed_at" desc, "meal_logs"\."id" desc limit \$3$/,
+    );
+    assert.deepEqual(params, [patientProfileId, applicationUser.id, 20]);
+    return {
+      rows: [
+        ...(committed
+          ? [
+              [
+                newMealId,
+                "LUNCH",
+                mealNowInput.foodName,
+                consumedAt,
+                null,
+                null,
+                null,
+                null,
+                null,
+              ],
+            ]
+          : []),
+        [
+          legacyMealId,
+          "BREAKFAST",
+          "Oats with fruit",
+          "2026-12-16T07:00:00.000Z",
+          "350.00",
+          "50.00",
+          "15.00",
+          "10.00",
+          "One bowl",
+        ],
+      ],
+    };
+  });
+
+  assert.deepEqual(
+    await submitMeal(idle, {
+      ...mealNowInput,
+      foodName: ` ${mealNowInput.foodName} `,
+    }),
+    { status: "saved" },
+  );
+  assert.ok(committed);
+  assert.equal(refresh.mock.callCount(), 1);
+  for (const [timezone, localTime] of [
+    ["Asia/Kathmandu", /1:45:00 PM/],
+    ["Invalid/Timezone", /8:00:00 AM UTC/],
+  ] as const) {
+    findUserByCognitoSub.mock.mockImplementation(async () => ({
+      ...applicationUser,
+      timezone,
+    }));
+    const markup = await renderDashboardLayout(
+      await PatientMealsPage(),
+      "/patient/meals",
+    );
+    assert.match(markup, /Log now/);
+    assert.match(markup, /current time as the consumption time/);
+    assert.doesNotMatch(markup, /Enter date, time and nutrition/);
+    assert.match(
+      markup,
+      /Rice, lentils, and cucumber salad[\s\S]*Lunch[\s\S]*Oats with fruit/,
+    );
+    assert.match(markup, localTime);
+    assert.match(markup, /One bowl/);
+    assert.doesNotMatch(markup, /name="(?:calories|consumedAt|patientId)"/);
+  }
+});
+
+test("meal history distinguishes empty and failed reads", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementationOnce(async () => ({ rows: [] }));
+  const renderMeals = async () =>
+    renderDashboardLayout(await PatientMealsPage(), "/patient/meals");
+  assert.match(await renderMeals(), /no meals logged yet/);
+  const failed = await renderMeals();
+  assert.match(failed, /Recent meals couldn(?:'|&#x27;)t be loaded/);
+  assert.doesNotMatch(failed, /no meals logged yet|Unexpected query/);
+});
+
+const unownedMealId = "2065cc5f-1ad0-49c7-aef1-ad6086b85923";
+const missingMealId = "18bf07b0-1c67-4ec7-bef4-4df9f6120066";
+const scopedMealUpdate =
+  'update "meal_logs" set "meal_type" = $1, "food_name" = $2, "notes" = $3 where ("meal_logs"."id" = $4 and "meal_logs"."patient_id" in (select "id" from "patient_profiles" where "patient_profiles"."user_id" = $5)) returning "id"';
+const scopedMealDelete =
+  'delete from "meal_logs" where ("meal_logs"."id" = $1 and "meal_logs"."patient_id" in (select "id" from "patient_profiles" where "patient_profiles"."user_id" = $2)) returning "id"';
+const unavailableMeal = {
+  status: "error",
+  message:
+    "This meal is unavailable. Reload this page to see your recent meals.",
+};
+const mealTimezone = "Asia/Kathmandu";
+const legacyMeal = {
+  id: legacyMealId,
+  foodName: "Oats with fruit",
+  mealType: "BREAKFAST",
+  consumedAt: "2026-12-16T07:00:00.000Z",
+  calories: "350.00",
+  carbohydratesG: "50.00",
+  proteinG: "15.00",
+  fatG: "10.00",
+  notes: "One bowl",
+} as const;
+
+test("meal edit and delete render the saved details, local time and non-submitting Cancel controls", () => {
+  const localTime = patientDateTimeFormat(mealTimezone).format(
+    new Date(legacyMeal.consumedAt),
+  );
+  assert.match(localTime, /12:45:00 PM GMT\+5:45/);
+  const meal = { ...legacyMeal, consumedLabel: localTime };
+  const markup = renderWithAppRouter(
+    createElement(MealForm, {
+      edit: {
+        id: meal.id,
+        initialDraft: {
+          foodName: meal.foodName,
+          mealType: meal.mealType,
+          notes: meal.notes,
+        },
+        consumptionTime: createElement(
+          "time",
+          { dateTime: meal.consumedAt },
+          localTime,
+        ),
+        onCancel: mock.fn(),
+        onSaved: mock.fn(),
+      },
+    }),
+  );
+  assert.match(markup, /value="Oats with fruit"/);
+  assert.match(markup, /Breakfast/);
+  assert.match(markup, /<textarea[^>]*>One bowl<\/textarea>/);
+  assert.match(
+    markup,
+    /<time dateTime="2026-12-16T07:00:00\.000Z">.*12:45:00 PM/,
+  );
+  assert.doesNotMatch(markup, /name="(?:consumedAt|calories|patientId)"/);
+  assert.match(markup, /<button[^>]*type="button"[^>]*>Cancel<\/button>/);
+
+  const onConfirm = mock.fn();
+  for (const pending of [false, true]) {
+    const dialog = renderWithAppRouter(
+      createElement(
+        AlertDialog,
+        { open: true },
+        createElement(MealDeletePrompt, {
+          meal,
+          pending,
+          error: null,
+          cancelRef: { current: null },
+          onConfirm,
+        }),
+      ),
+    );
+    assert.match(dialog, /Delete this meal\?/);
+    assert.match(dialog, /Oats with fruit[\s\S]*Breakfast[\s\S]*12:45:00 PM/);
+    assert.match(dialog, /Deletion is permanent/);
+    assert.doesNotMatch(dialog, /<form\b|One bowl/);
+    const cancel = dialog.match(/<button[^>]*>Cancel<\/button>/)?.[0];
+    const confirm = dialog.match(
+      /<button[^>]*>(?:Delete meal|Deleting[^<]*)<\/button>/,
+    )?.[0];
+    assert.ok(cancel);
+    assert.ok(confirm);
+    assert.match(cancel, /data-slot="alert-dialog-cancel"/);
+    assert.match(cancel, /type="button"/);
+    assert.equal(/\bdisabled=""/.test(cancel), pending);
+    assert.equal(/\bdisabled=""/.test(confirm), pending);
+  }
+  assert.equal(onConfirm.mock.callCount(), 0);
+  assert.equal(queryUsers.mock.callCount(), 0);
+});
+
+test("meal changes reject malformed IDs, invalid edits and protected fields without writes", async () => {
+  await signIn();
+  for (const foodName of [" \t ", "x".repeat(256), "Rice\0"]) {
+    const result = await submitMealCorrection(legacyMealId, idle, {
+      ...mealNowInput,
+      foodName,
+    });
+    assert.equal(result.status, "error");
+    assert.ok(result.fieldErrors?.foodName?.length);
+  }
+  const invalidType = await submitMealCorrection(legacyMealId, idle, {
+    ...mealNowInput,
+    mealType: "BRUNCH",
+  });
+  assert.equal(invalidType.status, "error");
+  assert.ok(invalidType.fieldErrors?.mealType?.length);
+  for (const field of [
+    { userId: otherProviderId },
+    { patientId: otherProfileId },
+    { consumedAt: legacyMeal.consumedAt },
+    { calories: "0" },
+  ]) {
+    assert.equal(
+      (
+        await submitMealCorrection(legacyMealId, idle, {
+          ...mealNowInput,
+          ...field,
+        })
+      ).status,
+      "error",
+    );
+  }
+  assert.deepEqual(
+    await submitMealCorrection("invalid-id", idle, mealNowInput),
+    unavailableMeal,
+  );
+  assert.deepEqual(await submitMealDeletion("invalid-id"), unavailableMeal);
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("meal changes deny signed-out, non-patient and missing-origin requests", async () => {
+  async function assertDenied() {
+    assert.equal(
+      (await submitMealCorrection(legacyMealId, idle, mealNowInput)).status,
+      "error",
+    );
+    assert.equal((await submitMealDeletion(legacyMealId)).status, "error");
+  }
+  await assertDenied();
+  useCognitoRole("NUTRITIONIST");
+  await signIn(authResult(), "/nutritionist/dashboard");
+  await assertDenied();
+  useCognitoRole("PATIENT");
+  await signIn();
+  requestHeaders.delete("origin");
+  await assertDenied();
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("owned meal correction preserves nutrition, time and list position, and deletion affects only the selected row", async () => {
+  await signIn();
+  type StoredMeal = {
+    id: string;
+    foodName: string;
+    mealType: string;
+    consumedAt: string;
+    calories: string | null;
+    carbohydratesG: string | null;
+    proteinG: string | null;
+    fatG: string | null;
+    notes: string | null;
+    owner: string;
+  };
+  const newerMeal = {
+    ...legacyMeal,
+    id: newMealId,
+    foodName: "Vegetable sandwich",
+    consumedAt: "2026-12-16T08:00:00.000Z",
+    owner: applicationUser.id,
+  };
+  const otherMeal = {
+    ...legacyMeal,
+    id: unownedMealId,
+    foodName: "Other patient's meal",
+    owner: otherProviderId,
+  };
+  const stored = new Map<string, StoredMeal>([
+    [newMealId, { ...newerMeal }],
+    [legacyMealId, { ...legacyMeal, owner: applicationUser.id }],
+    [unownedMealId, { ...otherMeal }],
+  ]);
+
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.startsWith("update")) {
+      assert.equal(text, scopedMealUpdate);
+      const [mealType, foodName, notes, id, owner] = params;
+      assert.deepEqual(
+        [foodName, mealType, notes, owner],
+        ["Oats with banana", "SNACK", null, applicationUser.id],
+      );
+      assert.ok(typeof id === "string");
+      const meal = stored.get(id);
+      if (!meal || meal.owner !== owner) return { rows: [] };
+      Object.assign(meal, { foodName, mealType, notes });
+      return { rows: [[id]] };
+    }
+    if (text.startsWith("delete")) {
+      assert.equal(text, scopedMealDelete);
+      const [id, owner] = params;
+      assert.equal(owner, applicationUser.id);
+      assert.ok(typeof id === "string");
+      if (stored.get(id)?.owner !== owner) return { rows: [] };
+      stored.delete(id);
+      return { rows: [[id]] };
+    }
+    if (text === mealProfileLookup) {
+      assert.deepEqual(params, [applicationUser.id]);
+      return { rows: [[patientProfileId]] };
+    }
+    assert.match(
+      text,
+      /from "meal_logs" where "meal_logs"\."patient_id" in \(select "id" from "patient_profiles" where \("patient_profiles"\."id" = \$1 and "patient_profiles"\."user_id" = \$2\)\)/,
+    );
+    assert.match(
+      text,
+      /order by "meal_logs"\."consumed_at" desc, "meal_logs"\."id" desc limit \$3$/,
+    );
+    assert.deepEqual(params, [patientProfileId, applicationUser.id, 20]);
+    return {
+      rows: [...stored.values()]
+        .filter((meal) => meal.owner === params[1])
+        .sort((a, b) => b.consumedAt.localeCompare(a.consumedAt))
+        .slice(0, 20)
+        .map(
+          ({
+            id,
+            mealType,
+            foodName,
+            consumedAt,
+            calories,
+            carbohydratesG,
+            proteinG,
+            fatG,
+            notes,
+          }) => [
+            id,
+            mealType,
+            foodName,
+            consumedAt,
+            calories,
+            carbohydratesG,
+            proteinG,
+            fatG,
+            notes,
+          ],
+        ),
+    };
+  });
+
+  const before = await readRecentMeals(applicationUser.id);
+  const correction = {
+    foodName: " Oats with banana ",
+    mealType: "SNACK",
+    notes: " ",
+  };
+  for (const id of [missingMealId, unownedMealId]) {
+    assert.deepEqual(
+      await submitMealCorrection(id, idle, correction),
+      unavailableMeal,
+    );
+    assert.deepEqual(await submitMealDeletion(id), unavailableMeal);
+  }
+  assert.equal(refresh.mock.callCount(), 0);
+  assert.deepEqual(await submitMealCorrection(legacyMealId, idle, correction), {
+    status: "saved",
+  });
+  assert.equal(refresh.mock.callCount(), 1);
+  assert.deepEqual(await readRecentMeals(applicationUser.id), [
+    before[0],
+    {
+      ...before[1],
+      foodName: "Oats with banana",
+      mealType: "SNACK",
+      notes: null,
+    },
+  ]);
+  const renderHistory = async () =>
+    renderWithAppRouter(
+      await MealHistory({ userId: applicationUser.id, timezone: mealTimezone }),
+    );
+  const corrected = await renderHistory();
+  assert.match(
+    corrected,
+    /Vegetable sandwich[\s\S]*Oats with banana[\s\S]*Snack[\s\S]*12:45:00 PM/,
+  );
+  assert.equal(corrected.match(/>Edit<\/button>/g)?.length, 2);
+  assert.equal(corrected.match(/>Delete<\/button>/g)?.length, 2);
+
+  assert.deepEqual(await submitMealDeletion(legacyMealId), {
+    status: "deleted",
+  });
+  assert.deepEqual(await submitMealDeletion(legacyMealId), unavailableMeal);
+  assert.equal(refresh.mock.callCount(), 2);
+  const remaining = await renderHistory();
+  assert.match(remaining, /Vegetable sandwich/);
+  assert.doesNotMatch(remaining, /Oats with banana|Other patient/);
+  assert.deepEqual(stored.get(newMealId), newerMeal);
+  assert.deepEqual(stored.get(unownedMealId), otherMeal);
+
+  assert.deepEqual(await submitMealDeletion(newMealId), { status: "deleted" });
+  assert.equal(refresh.mock.callCount(), 3);
+  assert.match(await renderHistory(), /You have no meals logged yet/);
 });

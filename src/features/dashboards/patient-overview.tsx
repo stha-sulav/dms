@@ -5,10 +5,10 @@ import {
   Footprints,
   MessageSquare,
   Pill,
-  Utensils,
 } from "lucide-react";
 import Link from "next/link";
 import { careTeamPath } from "@/features/care-assignments/care-team-types";
+import { mealsPath } from "@/features/meals/meal-fields";
 import {
   ChartContainer,
   DashboardSection,
@@ -44,10 +44,16 @@ export function PatientOverview() {
             >
               My Care Team
             </Button>
+            <Button
+              nativeButton={false}
+              render={<Link href={mealsPath} prefetch={false} />}
+              size="action"
+            >
+              Meal Tracking
+            </Button>
           </QuickActions>
         }
         topics={[
-          { title: "Meal and nutrition tracking", icon: Utensils },
           { title: "Prescriptions", icon: Pill },
           { title: "Diet plans", icon: ClipboardList },
           { title: "Medical feedback", icon: MessageSquare },

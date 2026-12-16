@@ -1,14 +1,6 @@
+import { patientDateTimeFormat } from "@/shared/lib/patient-date-time";
 import { readRecentGlucose } from "../server/glucose-repository";
 import { GlucoseHistoryList } from "./glucose-history-list";
-
-function measurementDateFormat(timezone: string) {
-  const options = { dateStyle: "medium", timeStyle: "long" } as const;
-  try {
-    return new Intl.DateTimeFormat("en", { ...options, timeZone: timezone });
-  } catch {
-    return new Intl.DateTimeFormat("en", { ...options, timeZone: "UTC" });
-  }
-}
 
 export async function GlucoseHistory({
   userId,
@@ -23,7 +15,7 @@ export async function GlucoseHistory({
     });
     return null;
   });
-  const dateFormat = measurementDateFormat(timezone);
+  const dateFormat = patientDateTimeFormat(timezone);
 
   return (
     <GlucoseHistoryList

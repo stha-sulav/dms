@@ -20,6 +20,7 @@ test("patient Home is current on the dashboard and More contains only available 
     ),
     [
       ["Blood Glucose", "/patient/glucose"],
+      ["Meal Tracking", "/patient/meals"],
       ["My Care Team", "/patient/care-team"],
       ["Profile", "/account"],
       ["Health profile", "/patient/profile"],
@@ -181,6 +182,7 @@ test("patient glucose, profile and setup use More and breadcrumb route matching"
   const navigation = getSidebarNavigation("PATIENT");
   for (const [path, label] of [
     ["/patient/glucose", "Blood Glucose"],
+    ["/patient/meals", "Meal Tracking"],
     ["/patient/profile", "Health profile"],
     ["/patient/onboarding/", "Complete health profile"],
   ]) {
