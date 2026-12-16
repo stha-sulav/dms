@@ -9,6 +9,7 @@ import {
   ForgotPasswordCommand,
   GetUserCommand,
   InitiateAuthCommand,
+  RespondToAuthChallengeCommand,
   RevokeTokenCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { FetchError } from "aws-jwt-verify/error";
@@ -62,6 +63,14 @@ export function signJwt(claims, useOtherKey = false) {
 }
 
 export const initiate = mock.fn(async (_command) => ({}));
+/**
+ * @param {RespondToAuthChallengeCommand} _command
+ * @returns {Promise<Omit<import("@aws-sdk/client-cognito-identity-provider").RespondToAuthChallengeCommandOutput, "$metadata">>}
+ */
+async function answerChallenge(_command) {
+  throw new Error("Unexpected Cognito challenge response");
+}
+export const respond = mock.fn(answerChallenge);
 export const revoke = mock.fn(async (_command) => ({}));
 export const requestReset = mock.fn(async (_command) => ({
   CodeDeliveryDetails: { Destination: "synthetic-private-destination" },
@@ -133,6 +142,13 @@ export async function withPatientProvisioning(userPoolId, sub, run) {
   return pending;
 }
 const connection = {
+  challengeClient: {
+    send(command) {
+      if (command instanceof RespondToAuthChallengeCommand)
+        return respond(command);
+      throw new Error("Unexpected Cognito challenge command");
+    },
+  },
   client: {
     send(command) {
       if (command instanceof InitiateAuthCommand) return initiate(command);

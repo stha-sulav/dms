@@ -1,6 +1,6 @@
 # Diabetes Management System
 
-Group project for **CT071-3-3-DDAC (Designing & Developing Cloud Applications)** at Asia Pacific University. The project aims to support diabetes management through health tracking and education. The repository currently contains the Next.js application scaffold and shared UI components.
+Group project for **CT071-3-3-DDAC (Designing & Developing Cloud Applications)** at Asia Pacific University. The repository includes Cognito authentication, role dashboards, account display, and PostgreSQL authorization scopes for future diabetes-management features.
 
 ## Local setup
 
@@ -24,7 +24,9 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
 | `npm run build` | Create a production build. |
 | `npm run start` | Serve the production build locally. |
 
-The app uses `next/font/google` for Geist. The first compilation may need access to Google Fonts.
+The app uses `next/font/google` for Geist and Geist Mono. The production build downloads the fonts and serves them with the built app.
+
+For a fresh, owner-managed PostgreSQL database, apply the journaled Drizzle migrations through 0002 and then the standalone 0003 SQL. The resulting database has 13 Drizzle application tables and the patient provisioning completion table. Record 0003 separately in the deployment migration history. See the [migration and deployment sign-off](docs/authentication-sign-off.md).
 
 ## Patient email verification
 
@@ -44,13 +46,13 @@ At `/login` the confidential app client authenticates the user with Cognito `Ini
 
 The server sends the verified access token to `GetUser` and requires the returned username and subject to match. This confirms that Cognito still accepts the token. API sign-in through `InitiateAuth` normally issues the `aws.cognito.signin.user.admin` scope. The app requires that scope before calling `GetUser` and blocks access when Cognito rejects the token or when acceptance cannot be established. See [AWS access token scope guidance](https://docs.aws.amazon.com/cognito/latest/developerguide/troubleshooting.html) and the [GetUser API reference](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_GetUser.html).
 
-This flow is designed for AWS Academy Learner Lab. The backend requires the verified access-token role to match current Cognito membership from `AdminListGroupsForUser`. Public patient setup uses `AdminGetUser` and `AdminAddUserToGroup` through the permitted deployment role. See the [runtime and owner IAM requirements](docs/cognito-reconciliation-and-patient-setup.md#iam-and-live-verification).
+This flow is designed for AWS Academy Learner Lab. Cognito manages account enablement and application roles. The backend requires the access-token role to match current Cognito membership from `AdminListGroupsForUser`. Public patient setup uses `AdminGetUser` and `AdminAddUserToGroup` through the permitted deployment role. First-login completion also checks the account's enabled state with `AdminGetUser`. See the [runtime and owner IAM requirements](docs/cognito-reconciliation-and-patient-setup.md#iam-and-live-verification).
 
-PostgreSQL resolves the application profile through `users.cognito_sub` and provides the stable user ID used for record ownership and care assignments. On eligible first sign-in, the app creates a missing user with the verified subject and initial display name. Cognito supplies the account email, role and enabled state. An existing unlinked user row requires owner review before attaching a verified subject.
+PostgreSQL resolves the application profile through `users.cognito_sub` and provides the stable user ID used for record ownership and care assignments. On eligible first sign-in, the app creates a missing user with the verified subject and initial display name. Cognito supplies the account email, role and enabled state. Migration 0002 removed `users.role` and `users.status`, along with the old email and phone columns. An existing unlinked user row requires owner review before attaching a verified subject.
 
 A password sign-in with a verified `PATIENT` group also ensures the user has a patient profile in the same database transaction. Existing patient profiles keep their clinical values. New profiles start with the schema's `UNKNOWN` diabetes type and empty optional medical fields. See the [user-management dependency audit and cutover plan](docs/cognito-user-refactor.md).
 
-Login and renewal require the existing server settings `AWS_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, and `DATABASE_URL`. They also require `AUTH_SESSION_SECRET`, a separate, randomly generated 32-byte key encoded as 64 hexadecimal characters. Set it in the deployment's server-side secret configuration and use the same value across app instances. Changing it invalidates existing local sessions.
+Login and renewal require the existing server settings `AWS_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, and `DATABASE_URL`. They also require `AUTH_SESSION_SECRET`, a separate, randomly generated 32-byte key encoded as 64 hexadecimal characters. Set it in the deployment's server-side secret configuration and use the same value across app instances. Changing it invalidates existing local sessions. Supply a PostgreSQL URL with an explicit host and database name, percent-encode reserved characters in credentials, and configure private RDS access with verified TLS. Use temporary Learner Lab credentials locally and the attached permitted instance role in deployment.
 
 | Cookie | Contents | Expiry |
 | --- | --- | --- |
@@ -65,7 +67,7 @@ On an account or dashboard request, the Server Component reads the cookies and v
 
 Sign-in, renewal, and sign-out use POST-only Next.js Server Actions with the framework's Origin and host check. The app also requires a browser Origin and HTTPS in production. Sign-out attempts revocation of this session's refresh token, clears all four local cookies even if revocation fails, and returns to `/login`. Previously issued JWTs may continue to pass offline verification until expiry. Protected requests also check whether Cognito accepts the access token. If remote revocation fails, a copied refresh token may still be usable until Cognito expires or revokes it. Concurrent requests from separate tabs can overlap logout, so a request already in flight may complete with credentials valid when it started.
 
-Cognito enforces provider throttling. This task adds no application-level rate limiter. Accounts requiring an initial password change or an MFA challenge need help from an administrator before they can use this login flow.
+Cognito enforces provider throttling. The owner creates professional accounts in Cognito with a temporary password and the approved group. These users complete first-login password setup at `/change-password`. If Cognito requests another step such as MFA, the app stops and directs the user to their administrator. See the [professional onboarding and verification procedure](docs/cognito-first-login.md).
 
 ### App client settings and role changes
 
@@ -73,7 +75,7 @@ In the owner-managed pool, configure a **five-minute access-token lifetime** and
 
 `GetUser` checks token acceptance. `AdminListGroupsForUser` supplies current membership. The app blocks a stale access token from using its former role and can renew the existing bound session after a change to a single recognized role. Removed or conflicting groups deny application access. Account disablement revokes Cognito tokens and blocks future sign-in. The application rejects tokens Cognito declines. For future privileged role changes, use an authorized administrative workflow that prevents overlapping application roles, verifies the final group membership, and revokes affected sessions, for example with administrative global sign-out where permitted. Require a fresh sign-in or newly issued token and verify that old sessions can no longer use the previous permissions. See [Cognito revocation behavior](https://docs.aws.amazon.com/cognito/latest/developerguide/token-revocation.html).
 
-Before live cutover, run the [owner-reviewed reconciliation](docs/cognito-reconciliation-and-patient-setup.md#dry-run-and-review) by verified Cognito subject. Preserve the legacy PostgreSQL role and status columns during this phase.
+The owner applied migrations 0002 and 0003 to the development database and approved skipping the historical bulk account migration. The [reconciliation procedure](docs/cognito-reconciliation-and-patient-setup.md#dry-run-and-review) remains available for approved pre-cutover snapshots.
 
 Run the complete mocked suite offline from PowerShell.
 
@@ -81,6 +83,8 @@ Run the complete mocked suite offline from PowerShell.
 $suite = rg --files src scripts -g '*.test.ts' -g '*.test.tsx'
 node --import tsx --import ./src/features/auth/server/session-test-setup.mjs --test $suite aws/patient-provisioning/index.test.mjs
 ```
+
+The R.8 and R.9 review ran 427 offline tests with zero failures or skips. The owner separately reported 44 passing live tests. Deployment checks are recorded in the [authentication sign-off](docs/authentication-sign-off.md).
 
 ## Password recovery
 

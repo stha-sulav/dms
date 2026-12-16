@@ -1,6 +1,7 @@
 import "server-only";
 
 import {
+  AdminGetUserCommand,
   GetUserCommand,
   NotAuthorizedException,
   UserNotFoundException,
@@ -15,12 +16,41 @@ import { listCognitoGroups } from "./cognito-groups";
 
 const TOKEN_ACCEPTANCE_TIMEOUT_MS = 3_000;
 
+export async function checkCognitoAccountEnabled(
+  verified: VerifiedTokens,
+): Promise<"enabled" | "disabled" | "denied" | "unavailable"> {
+  try {
+    const connection = getCognitoConnection();
+    if (!connection) return "unavailable";
+    const account = await connection.client.send(
+      new AdminGetUserCommand({
+        UserPoolId: connection.config.userPoolId,
+        Username: verified.username,
+      }),
+      { abortSignal: AbortSignal.timeout(TOKEN_ACCEPTANCE_TIMEOUT_MS) },
+    );
+    const subjects = account.UserAttributes?.filter(
+      ({ Name }) => Name === "sub",
+    );
+    if (
+      account.Username !== verified.username ||
+      subjects?.length !== 1 ||
+      subjects[0]?.Value !== verified.identity.sub
+    )
+      return "denied";
+    if (account.Enabled === false) return "disabled";
+    return account.Enabled === true ? "enabled" : "unavailable";
+  } catch (error) {
+    return error instanceof UserNotFoundException ? "denied" : "unavailable";
+  }
+}
+
 type CognitoAccess =
   | { status: "allowed"; role: ApplicationRole }
+  | { status: "denied"; reason?: "conflicting-roles" }
   | {
       status:
         | "not-provisioned"
-        | "denied"
         | "stale-role"
         | "token-rejected"
         | "unavailable";
@@ -41,7 +71,8 @@ export async function checkCognitoAccess(
   const roles = new Set(groups.filter(isApplicationRole));
   if (roles.size === 0) return { status: "not-provisioned" };
   const [role] = roles;
-  if (roles.size !== 1 || !role) return { status: "denied" };
+  if (roles.size !== 1 || !role)
+    return { status: "denied", reason: "conflicting-roles" };
 
   const acceptance = await getAcceptedCognitoUser(verified, accessToken);
   if (acceptance.status !== "accepted") return { status: acceptance.status };
@@ -54,7 +85,8 @@ export async function checkCognitoAccess(
       ),
     );
     if (currentRoles.size === 0) return { status: "not-provisioned" };
-    if (currentRoles.size !== 1) return { status: "denied" };
+    if (currentRoles.size !== 1)
+      return { status: "denied", reason: "conflicting-roles" };
     if (!currentRoles.has(role)) return { status: "stale-role" };
     return { status: "allowed", role };
   } catch {

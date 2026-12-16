@@ -51,7 +51,6 @@ test("first login creates an application user by subject and provisions the pati
       cognitoSub: identity.sub,
       fullName: identity.name,
     },
-    { email: identity.email, role: "PATIENT" },
   ]);
   assert.deepEqual(ensurePatientProfile.mock.calls[0]?.arguments, [
     applicationUser.id,

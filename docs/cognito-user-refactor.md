@@ -1,6 +1,6 @@
 # Cognito and PostgreSQL user management before Task 1.12
 
-Tasks 1.10-R.5 and R.6 keep the legacy role and status columns. Use the [account reconciliation and patient setup procedure](cognito-reconciliation-and-patient-setup.md) for this phase. The 0002 cutover below is a separate, later decision.
+The dependency audit and cutover procedure below preserve the pre-0002 design history. The owner reports that development has applied 0002 and standalone 0003, preserved existing application records, and skipped the historical bulk account migration by explicit approval. See the [R.8 and R.9 authentication sign-off](authentication-sign-off.md) for current evidence and deployment requirements.
 
 ## Dependency audit
 
@@ -55,7 +55,7 @@ Keep staff identities separate from public signup identities. Group listing and 
 
 ### Runtime IAM and owner Cognito setup
 
-The deployment role needs `cognito-idp:AdminListGroupsForUser` for protected requests, plus `cognito-idp:AdminGetUser` and `cognito-idp:AdminAddUserToGroup` for automatic patient provisioning. Scope these permissions to the exact user-pool ARN. IAM scopes group writes to the pool, and the application fixes the group name to `PATIENT`. Use an existing permitted Learner Lab role through the AWS SDK credential chain. Verify the role can perform all three operations in the synthetic test pool before cutover. An unavailable permission blocks the corresponding operation. [IAM action scopes](https://docs.aws.amazon.com/service-authorization/latest/reference/list_cognito-idp.html)
+The deployment role needs `cognito-idp:AdminListGroupsForUser` for protected requests, `cognito-idp:AdminGetUser` for patient provisioning and first-login completion, and `cognito-idp:AdminAddUserToGroup` for patient provisioning. Scope these permissions to the exact user-pool ARN where the lab permits. IAM scopes group writes to the pool, and the application fixes the group name to `PATIENT`. Use an existing permitted Learner Lab role through the AWS SDK credential chain. Verification under the deployed principal is pending. An unavailable permission blocks the corresponding operation. [IAM action scopes](https://docs.aws.amazon.com/service-authorization/latest/reference/list_cognito-idp.html)
 
 1. Verify the pool has `PATIENT`, `DOCTOR`, `NUTRITIONIST`, and `ADMIN`. Confirm the configured pool resolves the verified `sub` for the administrative calls. Retain the confidential client, verified email, enabled token revocation, the existing password and refresh flows with rotation off, and the five-minute access-token target.
 2. Verify that `custom:dms_public_signup` is an immutable string attribute. Give the confidential signup client read access for `GetUser` and write access at creation. Remove marker write access from all other clients and exclude it from federated mappings and administrator-created staff identities. Verify that public clients cannot set it. Rehearse settings in an owner-approved test pool before any irreversible custom attribute change. [Cognito custom attributes](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-attributes.html)
@@ -70,8 +70,8 @@ The web app continues to use server-side `AWS_REGION`, `COGNITO_USER_POOL_ID`, `
 
 In the owner-managed test environment, sign in with two synthetic patients and an assigned and unassigned provider. Check that first password sign-in creates one patient profile, and that concurrent and repeated sign-ins preserve the same user ID and existing clinical fields. Visit another role's dashboard directly, try another patient's records, and check that revoking an assignment blocks provider access. Verify wrong credentials, unconfirmed email, disabled account, logout and session renewal. Run the database integrity script against the synthetic test database after applying the reviewed migrations and seeds.
 
-## Offline verification
+## Historical offline verification
 
 All 346 mocked tests passed, including the preserved Task 2 Lambda suite. TypeScript, targeted Biome checks, and Drizzle's migration check passed. The production build passed in a copy without dotenv files using synthetic settings and mocked Google font responses. Repository-wide Biome still reports existing findings in generated metadata, hook code, database scripts, and shared UI. Live IAM, Cognito, and PostgreSQL behavior require owner verification.
 
-No live service was changed. Task 1.12 should wait until the owner has reconciled identities, confirmed Learner Lab permissions, rehearsed migration and rollback, and verified registration, authorization and database integrity against the configured test services.
+The [current sign-off](authentication-sign-off.md) supersedes this historical verification and records the owner's reconciliation decision.

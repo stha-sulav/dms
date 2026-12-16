@@ -1,10 +1,9 @@
 import "server-only";
 
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { db } from "@/db";
 import { patientProfiles } from "@/db/schema/patient-profiles";
 import { type User, users } from "@/db/schema/users";
-import type { ApplicationRole } from "@/features/authorization/role-policy";
 
 export type ApplicationUser = Pick<
   User,
@@ -35,10 +34,10 @@ export async function findUserByCognitoSub(
 
 export interface UserSynchronizationQueries {
   lockUserByCognitoSub(sub: string): Promise<ApplicationUser | undefined>;
-  createProfile(
-    identity: { cognitoSub: string; fullName: string },
-    claims: { email: string; role: ApplicationRole },
-  ): Promise<ApplicationUser | undefined>;
+  createProfile(identity: {
+    cognitoSub: string;
+    fullName: string;
+  }): Promise<ApplicationUser | undefined>;
   ensurePatientProfile(userId: string): Promise<void>;
 }
 
@@ -53,23 +52,7 @@ export async function withUserSynchronization<T>(
           const [user] = await selectBySubject(tx, sub).for("update");
           return user;
         },
-        async createProfile(identity, claims) {
-          const legacy = await tx.execute(sql`
-              SELECT attname FROM pg_attribute
-              WHERE attrelid = 'users'::regclass AND NOT attisdropped
-                AND attname IN ('email', 'role', 'status')
-            `);
-          if (legacy.rows.length === 3) {
-            const inserted = await tx.execute<ApplicationUser>(sql`
-                INSERT INTO users (cognito_sub, full_name, email, role)
-                VALUES (${identity.cognitoSub}, ${identity.fullName}, ${claims.email}, ${claims.role})
-                ON CONFLICT (cognito_sub) DO NOTHING
-                RETURNING id, cognito_sub AS "cognitoSub", full_name AS "fullName", timezone
-              `);
-            return inserted.rows[0];
-          }
-          if (legacy.rows.length !== 0)
-            throw new Error("Unexpected users schema for profile creation");
+        async createProfile(identity) {
           const [user] = await tx
             .insert(users)
             .values(identity)

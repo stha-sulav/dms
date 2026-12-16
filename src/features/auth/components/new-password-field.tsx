@@ -21,12 +21,14 @@ export function PasswordField({
   label,
   errors,
   showRequirements,
+  requirements,
   idPrefix,
 }: {
   name: "password" | "confirmPassword";
   label: string;
   errors?: string[];
   showRequirements?: boolean;
+  requirements?: string;
   idPrefix: string;
 }) {
   const [isVisible, setIsVisible] = useState(false);
@@ -34,7 +36,7 @@ export function PasswordField({
   const errorId = `${id}-error`;
   const requirementsId = `${id}-requirements`;
   const describedBy = [
-    showRequirements ? requirementsId : undefined,
+    showRequirements || requirements ? requirementsId : undefined,
     errors?.length ? errorId : undefined,
   ]
     .filter(Boolean)
@@ -70,13 +72,13 @@ export function PasswordField({
           )}
         </Button>
       </div>
-      {showRequirements && (
+      {(showRequirements || requirements) && (
         <p
           className="text-sm leading-relaxed text-muted-foreground"
           id={requirementsId}
         >
-          Use 8 or more characters with an uppercase letter, a lowercase letter,
-          a number, and a special character.
+          {requirements ??
+            "Use 8 or more characters with an uppercase letter, a lowercase letter, a number, and a special character."}
         </p>
       )}
       <FieldError errors={errors} id={errorId} />

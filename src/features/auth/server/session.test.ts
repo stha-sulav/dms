@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { Readable } from "node:stream";
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import {
   ChallengeNameType,
   CognitoIdentityProviderClient,
@@ -8,8 +9,10 @@ import {
   InitiateAuthCommand,
   InternalErrorException,
   InvalidParameterException,
+  InvalidPasswordException,
   NotAuthorizedException,
   PasswordResetRequiredException,
+  RespondToAuthChallengeCommand,
   RevokeTokenCommand,
   TooManyRequestsException,
   UserNotConfirmedException,
@@ -20,6 +23,7 @@ import { QueryBuilder } from "drizzle-orm/pg-core";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { createElement } from "react";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
+import ChangePasswordPage from "@/app/(auth)/change-password/page";
 import LoginPage from "@/app/(auth)/login/page";
 import AccountPage from "@/app/(dashboard)/account/page";
 import AdminDashboardPage from "@/app/(dashboard)/admin/dashboard/page";
@@ -51,6 +55,11 @@ import {
   submitEmailConfirmation,
   submitPatientSetupRetry,
 } from "./email-verification-actions";
+import {
+  cancelPasswordChallenge,
+  submitPasswordChallenge,
+} from "./password-challenge-actions";
+import { getPasswordChallengeForm } from "./password-challenge-state";
 import { submitRegistration } from "./registration-action";
 import { confirm, signup } from "./registration-test-setup.mjs";
 import { getSession, refreshSession } from "./session";
@@ -79,6 +88,7 @@ import {
   lockUserByCognitoSub,
   requestHeaders,
   resetProvisioning,
+  respond,
   revoke,
   setCookie,
   signJwt,
@@ -245,6 +255,7 @@ beforeEach(async () => {
   Object.assign(process.env, { NODE_ENV: "test" });
   for (const fn of [
     initiate,
+    respond,
     revoke,
     setCookie,
     jwksFetch,
@@ -265,6 +276,684 @@ beforeEach(async () => {
   listGroups.mock.mockImplementation(async () => ({
     Groups: [{ GroupName: tokenRole }],
   }));
+});
+
+const challengeCookie = () => cookieName("password-challenge");
+const challengeSession = "synthetic-private-challenge";
+const newPassword = "Synthetic-Password9";
+const idle = { status: "idle" } as const;
+
+function challengeResponse(parameters: Record<string, string> = {}) {
+  return {
+    ChallengeName: ChallengeNameType.NEW_PASSWORD_REQUIRED,
+    Session: challengeSession,
+    ChallengeParameters: {
+      USER_ID_FOR_SRP: "synthetic-user",
+      requiredAttributes: "[]",
+      userAttributes: JSON.stringify({ email }),
+      ...parameters,
+    },
+  };
+}
+
+async function openPasswordChallenge(response = challengeResponse()) {
+  initiate.mock.mockImplementationOnce(async () => response);
+  await assert.rejects(
+    submitLogin(idle, form()),
+    redirectTo("/change-password"),
+  );
+  const challenge = await getPasswordChallengeForm();
+  assert.ok(challenge);
+  return challenge;
+}
+
+function sendPassword(formKey: string, confirmation = newPassword) {
+  return submitPasswordChallenge(
+    formKey,
+    idle,
+    form({
+      password: newPassword,
+      confirmPassword: confirmation,
+    }),
+  );
+}
+
+function enableChallengeAccount(Enabled = true) {
+  adminGetUser.mock.mockImplementation(async () => ({
+    Enabled,
+    Username: "synthetic-user",
+    UserAttributes: [{ Name: "sub", Value: sub }],
+  }));
+}
+
+test("temporary-password sign-in opens only an opaque, protected challenge cookie", async () => {
+  Object.assign(process.env, { NODE_ENV: "production" });
+  const challenge = await openPasswordChallenge();
+  assert.deepEqual(Object.keys(challenge).sort(), [
+    "email",
+    "formKey",
+    "hasUnsupportedRequiredAttributes",
+    "requiresFullName",
+  ]);
+  assert.equal(challenge.hasUnsupportedRequiredAttributes, false);
+  assert.equal(challenge.requiresFullName, false);
+  assert.equal(challenge.email, email);
+  assert.equal(cookieJar.size, 1);
+  const cookie = cookieJar.get(challengeCookie());
+  assert.ok(cookie);
+  assert.match(cookie.name, /^__Host-/);
+  assert.match(cookie.value, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(cookie.value, challenge.formKey);
+  assert.equal(cookie.options.httpOnly, true);
+  assert.equal(cookie.options.secure, true);
+  assert.equal(cookie.options.sameSite, "lax");
+  assert.equal(cookie.options.path, "/");
+  assert.ok(cookie.options.expires.getTime() <= Date.now() + 180_000);
+  assert.deepEqual(await getSession(), { status: "signed-out" });
+  assert.equal(lockUserByCognitoSub.mock.callCount(), 0);
+});
+
+test("the password setup route redirects without state and renders only safe form data with state", async () => {
+  const renderPage = async (onError: (error: unknown) => void) => {
+    const stream = await renderToReadableStream(
+      createElement(ChangePasswordPage),
+      { onError },
+    );
+    await stream.allReady;
+    return new Response(stream).text();
+  };
+  const failures: unknown[] = [];
+  const signedOut = await renderPage((error) => failures.push(error));
+  assert.equal(failures.length, 1);
+  assert.ok(redirectTo("/login")(failures[0]));
+  assert.doesNotMatch(signedOut, /name="confirmPassword"/);
+
+  const challenge = await openPasswordChallenge();
+  const markup = await renderPage((error) => {
+    throw error;
+  });
+  assert.match(markup, /Set your new password/);
+  assert.match(markup, /readonly=""/i);
+  assert.match(markup, /patient@example.test/);
+  assert.match(markup, /name="password"/);
+  assert.match(markup, /name="confirmPassword"/);
+  assert.match(markup, /autoComplete="new-password"/i);
+  assert.match(markup, /Back to sign in/);
+  assert.ok(!markup.includes(challengeSession));
+  assert.ok(!markup.includes(challenge.formKey));
+  assert.ok(!markup.includes(config.clientSecret));
+  await assert.rejects(
+    cancelPasswordChallenge(challenge.formKey),
+    redirectTo("/login"),
+  );
+});
+
+test("first login fails closed without a Cognito session or canonical username", async () => {
+  for (const response of [
+    { ...challengeResponse(), Session: undefined },
+    { ...challengeResponse(), ChallengeParameters: {} },
+  ]) {
+    initiate.mock.mockImplementationOnce(async () => response);
+    const result = await submitLogin(idle, form());
+    assert.equal(result.status, "error");
+    assert.equal(cookieJar.size, 0);
+  }
+});
+
+test("a correct temporary password redirects even when protected attributes are missing", async () => {
+  for (const requiredAttributes of [
+    '["userAttributes.email"]',
+    '["userAttributes.custom:dms_public_signup"]',
+    '["userAttributes.email_verified"]',
+  ]) {
+    const challenge = await openPasswordChallenge(
+      challengeResponse({ requiredAttributes, userAttributes: "{}" }),
+    );
+    assert.equal(challenge.hasUnsupportedRequiredAttributes, true);
+    const stream = await renderToReadableStream(
+      createElement(ChangePasswordPage),
+    );
+    await stream.allReady;
+    const markup = await new Response(stream).text();
+    assert.match(markup, /missing required profile information/);
+    assert.match(markup, /Back to sign in/);
+    assert.doesNotMatch(markup, /name="password"|userAttributes\./);
+    const submission = await sendPassword(challenge.formKey);
+    assert.equal(submission.status, "error");
+    assert.match(submission.message, /missing required profile information/);
+    assert.deepEqual(await getSession(), { status: "signed-out" });
+    await assert.rejects(
+      cancelPasswordChallenge(challenge.formKey),
+      redirectTo("/login"),
+    );
+  }
+  assert.equal(respond.mock.callCount(), 0);
+  assert.equal(cookieJar.size, 0);
+});
+
+test("the first-login form asks for a missing full name and validates it before submitting", async () => {
+  const challenge = await openPasswordChallenge(
+    challengeResponse({
+      requiredAttributes: '["userAttributes.name"]',
+    }),
+  );
+  const stream = await renderToReadableStream(
+    createElement(ChangePasswordPage),
+  );
+  await stream.allReady;
+  const markup = await new Response(stream).text();
+  assert.match(markup, /name="fullName"/);
+  assert.match(markup, /name="password"/);
+  assert.doesNotMatch(
+    markup,
+    /missing required profile information|userAttributes\./,
+  );
+  const result = await sendPassword(challenge.formKey);
+  assert.equal(result.status, "error");
+  assert.deepEqual(result.fieldErrors?.fullName, ["Enter your full name."]);
+  assert.equal(respond.mock.callCount(), 0);
+  assert.equal((await getPasswordChallengeForm())?.formKey, challenge.formKey);
+  await assert.rejects(
+    cancelPasswordChallenge(challenge.formKey),
+    redirectTo("/login"),
+  );
+});
+
+test("first login preserves a Cognito name and rejects a submitted replacement", async () => {
+  enableChallengeAccount();
+  const { formKey, requiresFullName, hasUnsupportedRequiredAttributes } =
+    await openPasswordChallenge(
+      challengeResponse({
+        requiredAttributes: '["userAttributes.name","userAttributes.email"]',
+        userAttributes: JSON.stringify({ name: "Existing User", email }),
+      }),
+    );
+  assert.equal(requiresFullName, false);
+  assert.equal(hasUnsupportedRequiredAttributes, false);
+  const submission = await submitPasswordChallenge(
+    formKey,
+    idle,
+    form({
+      fullName: "Replacement Name",
+      password: newPassword,
+      confirmPassword: newPassword,
+    }),
+  );
+  assert.equal(submission.status, "error");
+  assert.equal(respond.mock.callCount(), 0);
+
+  respond.mock.mockImplementationOnce(async () => authResult());
+  await assert.rejects(sendPassword(formKey), redirectTo("/patient/dashboard"));
+  const responses =
+    respond.mock.calls[0]?.arguments[0].input.ChallengeResponses;
+  assert.ok(responses);
+  assert.equal("userAttributes.name" in responses, false);
+  assert.equal("userAttributes.email" in responses, false);
+});
+
+test("an incorrect temporary password stays on login with invalid-credentials feedback", async () => {
+  initiate.mock.mockImplementationOnce(async () => {
+    throw new NotAuthorizedException(errorMetadata);
+  });
+  assert.deepEqual(await submitLogin(idle, form()), {
+    status: "error",
+    message: signInFailure,
+  });
+  assert.equal(await getPasswordChallengeForm(), undefined);
+  assert.equal(cookieJar.size, 0);
+});
+
+test("an absent, expired or tampered challenge cannot be read or submitted", async () => {
+  assert.equal(await getPasswordChallengeForm(), undefined);
+  await assert.rejects(
+    sendPassword("missing"),
+    redirectTo("/login?passwordSetup=expired"),
+  );
+  const { formKey } = await openPasswordChallenge();
+  const cookie = cookieJar.get(challengeCookie());
+  assert.ok(cookie);
+  cookieJar.set(challengeCookie(), { ...cookie, value: "x".repeat(43) });
+  assert.equal(await getPasswordChallengeForm(), undefined);
+  await assert.rejects(
+    sendPassword(formKey),
+    redirectTo("/login?passwordSetup=expired"),
+  );
+  cookieJar.set(challengeCookie(), cookie);
+  const now = Date.now();
+  const clock = mock.method(Date, "now", () => now + 180_001);
+  try {
+    assert.equal(await getPasswordChallengeForm(), undefined);
+    await assert.rejects(
+      sendPassword(formKey),
+      redirectTo("/login?passwordSetup=expired"),
+    );
+  } finally {
+    clock.mock.restore();
+  }
+  assert.equal(respond.mock.callCount(), 0);
+});
+
+test("an older form cannot submit or cancel another identity's challenge", async () => {
+  const first = await openPasswordChallenge();
+  const second = await openPasswordChallenge(
+    challengeResponse({
+      USER_ID_FOR_SRP: "other-synthetic-user",
+      userAttributes: '{"email":"second@example.test"}',
+    }),
+  );
+  await assert.rejects(
+    sendPassword(first.formKey),
+    redirectTo("/login?passwordSetup=expired"),
+  );
+  await assert.rejects(
+    cancelPasswordChallenge(first.formKey),
+    redirectTo("/login"),
+  );
+  assert.deepEqual(await getPasswordChallengeForm(), second);
+  assert.equal(respond.mock.callCount(), 0);
+  await assert.rejects(
+    cancelPasswordChallenge(second.formKey),
+    redirectTo("/login"),
+  );
+  assert.equal(cookieJar.size, 0);
+});
+
+test("password setup rejects missing values, mismatch, policy violations and identity injection before consuming", async () => {
+  const { formKey } = await openPasswordChallenge();
+  const mismatch = await sendPassword(formKey, "Different1!");
+  assert.equal(mismatch.status, "error");
+  assert.deepEqual(mismatch.fieldErrors?.confirmPassword, [
+    "Passwords must match.",
+  ]);
+  for (const values of [
+    {},
+    { password: "short", confirmPassword: "short" },
+    { password: "Valid1!".repeat(37), confirmPassword: "Valid1!".repeat(37) },
+    {
+      password: newPassword,
+      confirmPassword: newPassword,
+      username: "another-user",
+    },
+  ]) {
+    const state = await submitPasswordChallenge(
+      formKey,
+      idle,
+      form(values as Record<string, string>),
+    );
+    assert.equal(state.status, "error");
+  }
+  assert.equal((await getPasswordChallengeForm())?.formKey, formKey);
+  assert.equal(respond.mock.callCount(), 0);
+  await assert.rejects(cancelPasswordChallenge(formKey), redirectTo("/login"));
+});
+
+for (const [role, dashboard] of dashboardRoutes) {
+  test(`completed first login checks the account and opens the ${role} dashboard`, async () => {
+    useCognitoRole(role);
+    enableChallengeAccount();
+    const { formKey } = await openPasswordChallenge(
+      challengeResponse({ USERNAME: email }),
+    );
+    const oldCookie = cookieJar.get(challengeCookie());
+    assert.ok(oldCookie);
+    respond.mock.mockImplementationOnce(async () => authResult());
+    await assert.rejects(sendPassword(formKey), redirectTo(dashboard));
+    const command = respond.mock.calls[0]?.arguments[0];
+    assert.ok(command instanceof RespondToAuthChallengeCommand);
+    assert.deepEqual(command.input, {
+      ClientId: config.clientId,
+      ChallengeName: "NEW_PASSWORD_REQUIRED",
+      Session: challengeSession,
+      ChallengeResponses: {
+        USERNAME: "synthetic-user",
+        NEW_PASSWORD: newPassword,
+        SECRET_HASH: createHmac("sha256", config.clientSecret)
+          .update(`synthetic-user${config.clientId}`)
+          .digest("base64"),
+      },
+    });
+    assert.equal(getUser.mock.callCount(), 1);
+    assert.equal(listGroups.mock.callCount(), 1);
+    assert.deepEqual(lockUserByCognitoSub.mock.calls[0]?.arguments, [sub]);
+    assert.equal(
+      ensurePatientProfile.mock.callCount(),
+      role === "PATIENT" ? 1 : 0,
+    );
+    assert.equal(addToGroup.mock.callCount(), 0);
+    assert.equal(cookieJar.size, 4);
+    cookieJar.set(challengeCookie(), oldCookie);
+    await assert.rejects(
+      sendPassword(formKey),
+      redirectTo("/login?passwordSetup=expired"),
+    );
+    assert.equal(respond.mock.callCount(), 1);
+  });
+
+  test(`first login can set a required name and open the ${role} dashboard`, async () => {
+    useCognitoRole(role);
+    enableChallengeAccount();
+    const { formKey } = await openPasswordChallenge(
+      challengeResponse({
+        requiredAttributes: '["userAttributes.name"]',
+      }),
+    );
+    lockUserByCognitoSub.mock.mockImplementationOnce(async () => undefined);
+    const fullName = "Synthetic First Login";
+    respond.mock.mockImplementationOnce(async () =>
+      authResult({
+        AccessToken: access(),
+        IdToken: id({ name: fullName }),
+        RefreshToken: refreshToken,
+      }),
+    );
+    await assert.rejects(
+      submitPasswordChallenge(
+        formKey,
+        idle,
+        form({
+          fullName: `  ${fullName}  `,
+          password: newPassword,
+          confirmPassword: newPassword,
+        }),
+      ),
+      redirectTo(dashboard),
+    );
+    assert.equal(
+      respond.mock.calls[0]?.arguments[0].input.ChallengeResponses?.[
+        "userAttributes.name"
+      ],
+      fullName,
+    );
+    assert.deepEqual(createProfile.mock.calls[0]?.arguments[0], {
+      cognitoSub: sub,
+      fullName,
+    });
+    assert.equal(cookieJar.size, 4);
+  });
+}
+
+test("an in-flight challenge cannot be reused even with the original cookie", async () => {
+  enableChallengeAccount();
+  const { formKey } = await openPasswordChallenge();
+  const oldCookie = cookieJar.get(challengeCookie());
+  assert.ok(oldCookie);
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  respond.mock.mockImplementationOnce(async () => {
+    started.resolve();
+    await finish.promise;
+    return authResult();
+  });
+  const first = assert.rejects(
+    sendPassword(formKey),
+    redirectTo("/patient/dashboard"),
+  );
+  await started.promise;
+  cookieJar.set(challengeCookie(), oldCookie);
+  try {
+    await assert.rejects(
+      sendPassword(formKey),
+      redirectTo("/login?passwordSetup=expired"),
+    );
+    assert.equal(respond.mock.callCount(), 1);
+  } finally {
+    finish.resolve();
+  }
+  await first;
+});
+
+test("cancellation requires a browser origin and invalidates the original challenge", async () => {
+  const { formKey } = await openPasswordChallenge();
+  const oldCookie = cookieJar.get(challengeCookie());
+  assert.ok(oldCookie);
+  requestHeaders.delete("origin");
+  await assert.rejects(cancelPasswordChallenge(formKey), redirectTo("/login"));
+  assert.equal((await getPasswordChallengeForm())?.formKey, formKey);
+  requestHeaders.set("origin", "https://example.test");
+  await assert.rejects(cancelPasswordChallenge(formKey), redirectTo("/login"));
+  assert.equal(cookieJar.size, 0);
+  cookieJar.set(challengeCookie(), oldCookie);
+  await assert.rejects(
+    sendPassword(formKey),
+    redirectTo("/login?passwordSetup=expired"),
+  );
+  assert.equal(respond.mock.callCount(), 0);
+});
+
+const unsuccessfulChallengeResponses = [
+  [
+    "password policy",
+    "policy",
+    () => {
+      throw new InvalidPasswordException(errorMetadata);
+    },
+  ],
+  [
+    "throttling",
+    "throttled",
+    () => {
+      throw new TooManyRequestsException(errorMetadata);
+    },
+  ],
+  [
+    "expired or rejected Cognito session",
+    "rejected",
+    () => {
+      throw new NotAuthorizedException(errorMetadata);
+    },
+  ],
+  [
+    "invalid challenge response",
+    "rejected",
+    () => {
+      throw new InvalidParameterException(errorMetadata);
+    },
+  ],
+  [
+    "network failure",
+    "unavailable",
+    () => {
+      throw new Error(errorMetadata.message);
+    },
+  ],
+  [
+    "missing tokens",
+    "unavailable",
+    () => ({ AuthenticationResult: { AccessToken: access() } }),
+  ],
+  [
+    "follow-up MFA",
+    "additional",
+    () => ({
+      ...authResult(),
+      ChallengeName: ChallengeNameType.SOFTWARE_TOKEN_MFA,
+      Session: "synthetic-next-challenge",
+    }),
+  ],
+] as const;
+
+for (const [name, outcome, response] of unsuccessfulChallengeResponses) {
+  test(`first-login ${name} consumes the challenge without creating a session`, async () => {
+    const { formKey } = await openPasswordChallenge();
+    respond.mock.mockImplementationOnce(async () => response());
+    await assert.rejects(
+      sendPassword(formKey),
+      redirectTo(`/login?passwordSetup=${outcome}`),
+    );
+    assert.equal(cookieJar.size, 0);
+    assert.equal(adminGetUser.mock.callCount(), 0);
+    assert.equal(lockUserByCognitoSub.mock.callCount(), 0);
+    assert.equal(respond.mock.callCount(), 1);
+  });
+}
+
+const unauthorizedChallengeTokens = [
+  [
+    "missing token role",
+    { "cognito:groups": undefined },
+    ["DOCTOR"],
+    "role-missing",
+  ],
+  ["missing current role", {}, [], "role-missing"],
+  [
+    "multiple token roles",
+    { "cognito:groups": ["DOCTOR", "ADMIN"] },
+    ["DOCTOR"],
+    "role-conflict",
+  ],
+  ["multiple current roles", {}, ["DOCTOR", "ADMIN"], "role-conflict"],
+  ["stale role", {}, ["ADMIN"], "role-changed"],
+  [
+    "substituted username",
+    { username: "different-synthetic-user" },
+    ["DOCTOR"],
+    "denied",
+  ],
+] as const;
+
+for (const [
+  name,
+  claims,
+  currentRoles,
+  feedback,
+] of unauthorizedChallengeTokens) {
+  test(`first-login ${name} denies application access`, async () => {
+    useCognitoRole("DOCTOR");
+    enableChallengeAccount();
+    listGroups.mock.mockImplementationOnce(async () => ({
+      Groups: currentRoles.map((GroupName) => ({ GroupName })),
+    }));
+    const { formKey } = await openPasswordChallenge();
+    respond.mock.mockImplementationOnce(async () =>
+      authResult({
+        AccessToken: access(claims),
+        IdToken: id(),
+        RefreshToken: refreshToken,
+      }),
+    );
+    await assert.rejects(
+      sendPassword(formKey),
+      redirectTo(`/login?passwordSetup=${feedback}`),
+    );
+    assert.equal(cookieJar.size, 0);
+    assert.equal(lockUserByCognitoSub.mock.callCount(), 0);
+    assert.equal(revoke.mock.callCount(), 1);
+  });
+}
+
+test("a disabled Cognito account remains blocked even if token issuance succeeded", async () => {
+  enableChallengeAccount(false);
+  const { formKey } = await openPasswordChallenge();
+  respond.mock.mockImplementationOnce(async () => authResult());
+  await assert.rejects(
+    sendPassword(formKey),
+    redirectTo("/login?passwordSetup=disabled"),
+  );
+  assert.equal(lockUserByCognitoSub.mock.callCount(), 0);
+  assert.equal(cookieJar.size, 0);
+});
+
+test("unverified email gets explicit recovery guidance after first-login password change and on retry", async () => {
+  const { formKey } = await openPasswordChallenge();
+  const response = authResult({
+    AccessToken: access(),
+    IdToken: id({ email_verified: false }),
+    RefreshToken: refreshToken,
+  });
+  respond.mock.mockImplementationOnce(async () => response);
+  await assert.rejects(
+    sendPassword(formKey),
+    redirectTo("/login?passwordSetup=email-unverified"),
+  );
+  assert.equal(cookieJar.size, 0);
+  assert.equal(lockUserByCognitoSub.mock.callCount(), 0);
+  assert.equal(revoke.mock.callCount(), 1);
+
+  const stream = await renderToReadableStream(
+    LoginPage({
+      searchParams: Promise.resolve({ passwordSetup: "email-unverified" }),
+    }),
+  );
+  await stream.allReady;
+  const markup = await new Response(stream).text();
+  assert.match(markup, /Your password was changed/);
+  assert.match(markup, /confirm your email is verified/);
+
+  initiate.mock.mockImplementationOnce(async () => response);
+  const retry = await submitLogin(idle, form({ email, password: newPassword }));
+  assert.equal(retry.status, "error");
+  assert.match(retry.message, /Verify your account email before signing in/);
+  assert.equal(cookieJar.size, 0);
+});
+
+test("Cognito access-token rejection blocks the completed challenge", async () => {
+  enableChallengeAccount();
+  disableAccount();
+  const { formKey } = await openPasswordChallenge();
+  respond.mock.mockImplementationOnce(async () => authResult());
+  await assert.rejects(
+    sendPassword(formKey),
+    redirectTo("/login?passwordSetup=denied"),
+  );
+  assert.equal(getUser.mock.callCount(), 1);
+  assert.equal(lockUserByCognitoSub.mock.callCount(), 0);
+  assert.equal(cookieJar.size, 0);
+});
+
+test("an unverifiable token pair cannot complete first login", async () => {
+  const { formKey } = await openPasswordChallenge();
+  respond.mock.mockImplementationOnce(async () =>
+    authResult({
+      AccessToken: access({}, true),
+      IdToken: id(),
+      RefreshToken: refreshToken,
+    }),
+  );
+  await assert.rejects(
+    sendPassword(formKey),
+    redirectTo("/login?passwordSetup=unavailable"),
+  );
+  assert.equal(adminGetUser.mock.callCount(), 0);
+  assert.equal(lockUserByCognitoSub.mock.callCount(), 0);
+  assert.equal(cookieJar.size, 0);
+});
+
+test("PostgreSQL failure allows a new sign-in without replaying the completed challenge", async () => {
+  useCognitoRole("DOCTOR");
+  enableChallengeAccount();
+  const { formKey } = await openPasswordChallenge();
+  respond.mock.mockImplementationOnce(async () => authResult());
+  lockUserByCognitoSub.mock.mockImplementationOnce(async () => {
+    throw Object.assign(new Error("Synthetic database failure"), {
+      code: "ECONNREFUSED",
+    });
+  });
+  await assert.rejects(
+    sendPassword(formKey),
+    redirectTo("/login?passwordSetup=unavailable"),
+  );
+  assert.equal(cookieJar.size, 0);
+  await signIn(authResult(), "/doctor/dashboard");
+  assert.equal(respond.mock.callCount(), 1);
+});
+
+test("a failed session cookie write clears partial writes and revokes issued tokens", async () => {
+  enableChallengeAccount();
+  const { formKey } = await openPasswordChallenge();
+  respond.mock.mockImplementationOnce(async () => authResult());
+  setCookie.mock.mockImplementation((name, value, options) => {
+    if (name === cookieName("id") && value)
+      throw new Error("Synthetic cookie failure");
+    if (!value) cookieJar.delete(name);
+    else cookieJar.set(name, { name, value, options });
+  });
+  await assert.rejects(
+    sendPassword(formKey),
+    redirectTo("/login?passwordSetup=unavailable"),
+  );
+  assert.equal(revoke.mock.callCount(), 1);
+  assert.equal(cookieJar.size, 0);
+  assert.equal(await getPasswordChallengeForm(), undefined);
 });
 
 test("login normalizes email and preserves the exact password without complexity rules", () => {
@@ -1104,6 +1793,21 @@ test("current groups deny protected access on removal, ambiguity, and provider f
   assert.equal(cookieJar.size, 4);
 });
 
+test("fresh patient login denies missing or multiple current groups without restoring PATIENT", async () => {
+  markPublicRegistration();
+  for (const currentGroups of [[], ["PATIENT", "ADMIN"]]) {
+    listGroups.mock.mockImplementationOnce(async () => ({
+      Groups: currentGroups.map((GroupName) => ({ GroupName })),
+    }));
+    initiate.mock.mockImplementationOnce(async () => authResult());
+    const result = await submitLogin(idle, form());
+    assert.equal(result.status, "error");
+    assert.equal(cookieJar.size, 0);
+  }
+  assert.equal(addToGroup.mock.callCount(), 0);
+  assert.equal(lockUserByCognitoSub.mock.callCount(), 0);
+});
+
 test("a legacy administrator role grants no permissions and cannot replace Cognito", async () => {
   const legacyAdministrator = {
     ...applicationUser,
@@ -1357,6 +2061,61 @@ test("protected access and renewal check for disablement even when both JWTs are
   await assert.rejects(renewSessionAction(), redirectTo("/login"));
   assert.equal(initiate.mock.callCount(), 1);
   assert.equal(cookieJar.size, 0);
+});
+
+test("a re-enabled account rejects its revoked session and can sign in with fresh tokens", async () => {
+  useCognitoRole("DOCTOR");
+  const revokedAccess = access({ jti: "before-disablement" });
+  await signIn(
+    authResult({
+      AccessToken: revokedAccess,
+      IdToken: id(),
+      RefreshToken: refreshToken,
+    }),
+    "/doctor/dashboard",
+  );
+  const revokedCookies = [...cookieJar];
+
+  disableAccount();
+  await assert.rejects(DoctorDashboardPage(), redirectTo("/login"));
+
+  // Simulate Cognito accepting fresh sign-ins after re-enablement while
+  // continuing to reject tokens issued before disablement.
+  const providerRejection = () =>
+    new NotAuthorizedException({
+      ...errorMetadata,
+      message: "Synthetic session revoked",
+    });
+  getUser.mock.mockImplementation(async (command) => {
+    if (command.input.AccessToken === revokedAccess) throw providerRejection();
+    return {
+      Username: "synthetic-user",
+      UserAttributes: [{ Name: "sub", Value: sub }],
+    };
+  });
+  for (const [name, cookie] of revokedCookies) cookieJar.set(name, cookie);
+  await assert.rejects(DoctorDashboardPage(), redirectTo("/login"));
+  expireShortCookies();
+  initiate.mock.mockImplementationOnce(async (command) => {
+    assert.equal(command.input.AuthFlow, "REFRESH_TOKEN_AUTH");
+    assert.equal(command.input.AuthParameters?.REFRESH_TOKEN, refreshToken);
+    throw providerRejection();
+  });
+  await assert.rejects(renewSessionAction(), redirectTo("/login"));
+  assert.equal(cookieJar.size, 0);
+
+  await signIn(
+    authResult({
+      AccessToken: access({ jti: "after-re-enablement" }),
+      IdToken: id(),
+      RefreshToken: "synthetic-fresh-refresh",
+    }),
+    "/doctor/dashboard",
+  );
+  assert.match(
+    renderToStaticMarkup(await DoctorDashboardPage()),
+    /Doctor dashboard/,
+  );
 });
 
 for (const status of ["missing-user", "database-unavailable"] as const) {
@@ -1943,6 +2702,34 @@ test("a live role change denies stale access until a newly issued token is accep
     renderToStaticMarkup(await NutritionistDashboardPage()),
     /Established Patient Name/,
   );
+});
+
+test("fresh sign-in follows a changed role and the restored DOCTOR membership", async () => {
+  useCognitoRole("DOCTOR");
+  await signIn(authResult(), "/doctor/dashboard");
+
+  useCognitoRole("NUTRITIONIST");
+  assert.doesNotMatch(
+    renderToStaticMarkup(await DoctorDashboardPage()),
+    /Established Patient Name/,
+  );
+  await signIn(authResult(), "/nutritionist/dashboard");
+  assert.match(
+    renderToStaticMarkup(await NutritionistDashboardPage()),
+    /Established Patient Name/,
+  );
+
+  useCognitoRole("DOCTOR");
+  assert.doesNotMatch(
+    renderToStaticMarkup(await NutritionistDashboardPage()),
+    /Established Patient Name/,
+  );
+  await signIn(authResult(), "/doctor/dashboard");
+  assert.match(
+    renderToStaticMarkup(await DoctorDashboardPage()),
+    /Established Patient Name/,
+  );
+  assert.equal(addToGroup.mock.callCount(), 0);
 });
 
 test("renewal denies a new access token with the recognized group removed", async () => {

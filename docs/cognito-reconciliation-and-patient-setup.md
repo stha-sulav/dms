@@ -1,6 +1,6 @@
 # Cognito account reconciliation and patient setup
 
-Tasks 1.10-R.5 and R.6 use the existing Cognito pool and Next.js backend. The reconciliation utility reads legacy PostgreSQL roles and statuses to propose changes. Protected access continues to depend on verified and currently accepted Cognito tokens, matching group membership, and existing PostgreSQL record scopes.
+The owner approved skipping historical bulk account migration for the current development database. The snapshot instructions below remain available for historical reconciliation. Protected access depends on verified and currently accepted Cognito tokens, matching group membership, and existing PostgreSQL record scopes.
 
 ## Owner prerequisites
 
@@ -67,7 +67,7 @@ The confidential app client sets the pool's immutable `custom:dms_public_signup=
 
 Successful code confirmation proves ownership of the canonical registration. The backend verifies the marker, subject, email, confirmation and enabled state, then reads every group page. It assigns only `PATIENT`, preserves unrelated groups, and verifies the resulting membership and identity state. The same setup runs if Cognito returns a newly created, already-confirmed identity with verified email. A user with a professional application group or multiple application groups receives support feedback. A completed account with a revoked group, or an existing application profile with no recognized group, also goes to support.
 
-The separately reviewed additive SQL in [0003-public-patient-provisioning.sql](../scripts/database/0003-public-patient-provisioning.sql) creates a completion table keyed by pool ID and subject. It is a standalone migration so the owner can apply it independently of the unrelated pending 0002 cutover. Apply it to a synthetic database first. Within one PostgreSQL transaction, a subject-scoped advisory lock serializes provisioning requests across application instances. The app records completion only after Cognito verification. It does not hold or log tokens in the table.
+The separately reviewed additive SQL in [0003-public-patient-provisioning.sql](../scripts/database/0003-public-patient-provisioning.sql) creates a completion table keyed by pool ID and subject. It is standalone and has no Drizzle journal entry. For a fresh installation, apply the main Drizzle migrations through 0002, then apply 0003 once and record it separately. The owner reports 0003 already applied in development. Verify the installed definition before any migration action against an existing database. Within one PostgreSQL transaction, a subject-scoped advisory lock serializes provisioning across application instances. The app records completion only after Cognito verification. The table stores pool ID, subject, and completion time.
 
 After review, the owner can apply only this additive SQL using an owner-configured PostgreSQL connection. Run it as a single transaction.
 
@@ -77,7 +77,7 @@ psql -X --single-transaction -v ON_ERROR_STOP=1 -f scripts/database/0003-public-
 
 If Cognito confirms the email before setup succeeds, open **Verify email**, expand **Retry patient account setup**, and enter the original registration credentials. This flow proves ownership again with verified Cognito tokens and live token acceptance. It creates no app session. A retry recognizes a previously committed PATIENT membership if the prior AWS response or completion write was interrupted. After the setup message, use normal sign-in to obtain fresh tokens and resolve or create the profile. Sign-in, token renewal and password recovery never assign a group.
 
-Cognito provides separate administrative reads and writes. An owner edit can still occur between them. Verify provisioning and authorization again after every suspected concurrent change. The normal guard checks current membership and Cognito token acceptance on protected requests, so disabled or multi-role accounts fail closed. Coordinate administrative changes with provisioning. The legacy PostgreSQL columns, if present, supply required insert fields and preserve old business data. A new profile uses the verified Cognito role for the legacy required value. An existing profile keeps its stored fields and relationships.
+Cognito provides separate administrative reads and writes. An owner edit can still occur between them, and a successful Cognito write can survive a PostgreSQL rollback. A revocation before completion is recorded and before an application profile exists can be indistinguishable from an interrupted signup. Coordinate administrative revocations with provisioning and disable an account in Cognito when immediate denial is required. The normal guard checks current membership and token acceptance on protected requests. The app expects the post-0002 schema and preserves existing profile fields and relationships.
 
 ## IAM and live verification
 
@@ -90,6 +90,6 @@ Cognito provides separate administrative reads and writes. An owner edit can sti
 
 Use the permitted `LabRole` and `LabInstanceProfile` for the deployment where supported. Verify the role used by the actual Next.js deployment. A successful check under an interactive AWS CLI principal does not establish permissions for that deployment role. Start with read checks in the test pool, then verify writes on throwaway synthetic identities with separate owner authorization. Confirm canonical lookup during signup and before confirmation, the marker's immutable and exclusive write configuration, verified email, and retry after a simulated temporary permissions failure. Check the fresh token's PATIENT role, patient profile creation, dashboard routing, and record-scope denial for another patient's records. Rehearse disabled, conflicting, already-reconciled and partially applied plans before approving live changes.
 
-## Offline verification
+## Historical offline verification
 
 The full offline suite passed 380 tests with zero failures or skips. Targeted Biome checks passed for 27 files. `npm run typecheck` generated route types and passed in an isolated staging directory without environment files. A direct TypeScript check of the working copy also passed. The production build was skipped because the current font setup can require access to Google Fonts. Live AWS and PostgreSQL checks remain owner-operated.

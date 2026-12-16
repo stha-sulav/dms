@@ -13,12 +13,23 @@ import {
 } from "@/server/auth/cognito-tokens";
 import { readSessionKey } from "@/server/config/session-config";
 import type { LoginInput } from "../schemas/login-schema";
-import { checkCognitoAccess } from "./cognito-access";
+import type { PasswordChallengeInput } from "../schemas/password-challenge-schema";
+import {
+  checkCognitoAccess,
+  checkCognitoAccountEnabled,
+} from "./cognito-access";
 import {
   authenticateWithPassword,
+  type PasswordChallenge,
   renewCognitoTokens,
+  respondToPasswordChallenge,
   revokeCognitoToken,
+  type SessionTokens,
 } from "./cognito-authentication";
+import {
+  beginPasswordChallenge,
+  discardPasswordChallenge,
+} from "./password-challenge-state";
 import {
   clearSessionCookies,
   epochSeconds,
@@ -65,7 +76,7 @@ async function authorizeSession(
   synchronize = false,
 ) {
   const access = await checkCognitoAccess(verified, accessToken);
-  if (access.status !== "allowed") return { status: access.status } as const;
+  if (access.status !== "allowed") return access;
   const { identity } = verified;
   const account = synchronize
     ? await synchronizeUser(identity, access.role)
@@ -93,21 +104,73 @@ export async function startSession(credentials: LoginInput) {
   const key = readSessionKey();
   if (!key) return { status: "unavailable" } as const;
   const refreshExpiresAt = epochSeconds() + REFRESH_LIFETIME;
+  const store = await cookies();
+  discardPasswordChallenge(store);
   const outcome = await authenticateWithPassword(credentials);
+  if (outcome.status === "password-challenge")
+    return {
+      status: beginPasswordChallenge(store, outcome.challenge)
+        ? "password-challenge"
+        : "unavailable",
+    } as const;
   if (outcome.status !== "authenticated") return { status: outcome.status };
 
-  const { tokens } = outcome;
+  return completeSignIn(outcome.tokens, store, key, refreshExpiresAt);
+}
+
+export async function completePasswordChallenge(
+  challenge: PasswordChallenge,
+  input: PasswordChallengeInput,
+  store: Awaited<ReturnType<typeof cookies>>,
+) {
+  const key = readSessionKey();
+  if (!key) return { status: "unavailable" } as const;
+  const refreshExpiresAt = epochSeconds() + REFRESH_LIFETIME;
+  const outcome = await respondToPasswordChallenge(challenge, input);
+  if (outcome.status !== "authenticated") return { status: outcome.status };
+
+  return completeSignIn(
+    outcome.tokens,
+    store,
+    key,
+    refreshExpiresAt,
+    challenge.username,
+  );
+}
+
+async function completeSignIn(
+  tokens: SessionTokens,
+  store: Awaited<ReturnType<typeof cookies>>,
+  key: Buffer,
+  refreshExpiresAt: number,
+  expectedUsername?: string,
+) {
   const verified = await verifyCognitoTokens(
     tokens.accessToken,
     tokens.idToken,
   );
-  if (verified.status === "unverified-email")
-    return { status: "verify-email" } as const;
+  if (verified.status === "unverified-email") {
+    await revokeCognitoToken(tokens.refreshToken);
+    return { status: "unverified-email" } as const;
+  }
   if (verified.status !== "verified") return { status: "unavailable" } as const;
+
+  if (expectedUsername !== undefined) {
+    const state =
+      verified.username === expectedUsername
+        ? await checkCognitoAccountEnabled(verified)
+        : "denied";
+    if (state !== "enabled") {
+      await revokeCognitoToken(tokens.refreshToken);
+      return { status: state };
+    }
+  }
 
   const account = await authorizeSession(verified, tokens.accessToken, true);
   if (account.status !== "authenticated") {
     await revokeCognitoToken(tokens.refreshToken);
+    if (account.status === "denied" && account.reason === "conflicting-roles")
+      return { status: account.reason } as const;
     return { status: account.status };
   }
 
@@ -116,16 +179,19 @@ export async function startSession(credentials: LoginInput) {
     await revokeCognitoToken(tokens.refreshToken);
     return { status: "unsupported-role" } as const;
   }
-  const written = setSessionCookies(
-    await cookies(),
-    tokens,
-    verified,
-    refreshExpiresAt,
-    key,
-  );
-  return written
-    ? ({ status: "authenticated", dashboardPath } as const)
-    : ({ status: "unavailable" } as const);
+  try {
+    if (setSessionCookies(store, tokens, verified, refreshExpiresAt, key))
+      return { status: "authenticated", dashboardPath } as const;
+  } catch {
+    // If a write failed partway through, clear the partially written session.
+    try {
+      clearSessionCookies(store);
+    } catch {
+      // Revocation is still attempted if the response cannot write cookies.
+    }
+  }
+  await revokeCognitoToken(tokens.refreshToken);
+  return { status: "unavailable" } as const;
 }
 
 export async function refreshSession() {
@@ -179,6 +245,7 @@ export async function endSession() {
   try {
     if (refresh) await revokeCognitoToken(refresh);
   } finally {
+    discardPasswordChallenge(store);
     clearSessionCookies(store);
   }
 }

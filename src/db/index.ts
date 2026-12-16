@@ -1,11 +1,9 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-
+import { requireDatabaseUrl } from "./database-url";
 import * as schema from "./schema";
 
-if (!process.env.DATABASE_URL) {
-  throw new Error("DATABASE_URL is required");
-}
+const connectionString = requireDatabaseUrl(process.env.DATABASE_URL);
 
 const globalForDb = globalThis as unknown as {
   pgPool: Pool | undefined;
@@ -14,7 +12,7 @@ const globalForDb = globalThis as unknown as {
 export const pool =
   globalForDb.pgPool ??
   new Pool({
-    connectionString: process.env.DATABASE_URL,
+    connectionString,
     max: 10,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 5000,

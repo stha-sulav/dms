@@ -113,10 +113,10 @@ export async function synchronizeUser(
             fullName.includes("\0")
           )
             return { status: "invalid-identity" };
-          const created = await queries.createProfile(
-            { cognitoSub: sub, fullName },
-            { email: identity.email, role },
-          );
+          const created = await queries.createProfile({
+            cognitoSub: sub,
+            fullName,
+          });
           return created ? provisionProfile(queries, created, role) : "retry";
         },
       );

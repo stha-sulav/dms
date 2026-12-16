@@ -31,6 +31,8 @@ export async function submitLogin(
   switch (outcome.status) {
     case "authenticated":
       return redirect(outcome.dashboardPath);
+    case "password-challenge":
+      return redirect("/change-password");
     case "invalid-credentials":
     case "verify-email":
     case "password-reset-required":
@@ -57,8 +59,25 @@ export async function submitLogin(
         message:
           "Your account is not set up for application access yet. If you registered as a patient, open Verify email to retry setup, or contact your account administrator.",
       };
-    case "invalid-identity":
     case "unverified-email":
+      return {
+        status: "error",
+        message:
+          "Verify your account email before signing in. If your account was created by an administrator, contact them for help.",
+      };
+    case "conflicting-roles":
+      return {
+        status: "error",
+        message:
+          "Your account has multiple application roles. Ask your account administrator to keep the correct role, then sign in again.",
+      };
+    case "stale-role":
+      return {
+        status: "error",
+        message:
+          "Your application role changed during sign-in. Sign in again to continue.",
+      };
+    case "invalid-identity":
     case "missing-user":
     case "denied":
     case "token-rejected":

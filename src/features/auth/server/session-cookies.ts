@@ -24,12 +24,12 @@ const metadataSchema = z.strictObject({
   refresh: digestSchema,
 });
 
-export function cookieName(name: CookieName) {
+export function cookieName(name: CookieName | "password-challenge") {
   const prefix = process.env.NODE_ENV === "production" ? "__Host-" : "";
   return `${prefix}dms-${name}`;
 }
 
-function cookieOptions(expiresAt: number) {
+export function cookieOptions(expiresAt: number) {
   return {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",

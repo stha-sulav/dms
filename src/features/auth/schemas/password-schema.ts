@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const MAX_PASSWORD_LENGTH = 256;
+export const MAX_PASSWORD_LENGTH = 256;
 const maxLengthMessage = "Use 256 characters or fewer.";
 
 export const passwordFields = {

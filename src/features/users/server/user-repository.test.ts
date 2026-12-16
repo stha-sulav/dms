@@ -8,7 +8,6 @@ import {
 
 const { id, cognitoSub, fullName, timezone } = applicationUser;
 const userRow = [id, cognitoSub, fullName, timezone];
-const claims = { email: "patient@example.test", role: "PATIENT" } as const;
 const projection = '"id", "cognito_sub", "full_name", "timezone"';
 const lookup = `select ${projection} from "users" where "users"."cognito_sub" = $1`;
 const insertUser = `insert into "users" ("id", "cognito_sub", "full_name", "timezone", "created_at", "updated_at") values (default, $1, $2, default, default, default) on conflict ("cognito_sub") do nothing returning ${projection}`;
@@ -49,10 +48,7 @@ test("user and patient inserts preserve existing rows on conflict", async () => 
   }));
   const user = await withUserSynchronization(async (queries) => {
     assert.equal(await queries.lockUserByCognitoSub(cognitoSub), undefined);
-    const created = await queries.createProfile(
-      { cognitoSub, fullName },
-      claims,
-    );
+    const created = await queries.createProfile({ cognitoSub, fullName });
     assert.ok(created);
     await queries.ensurePatientProfile(created.id);
     return created;
@@ -61,10 +57,6 @@ test("user and patient inserts preserve existing rows on conflict", async () => 
   assert.deepEqual(statements(queryUsers), [
     ["begin isolation level read committed", []],
     [`${lookup} for update`, [cognitoSub]],
-    [
-      "SELECT attname FROM pg_attribute WHERE attrelid = 'users'::regclass AND NOT attisdropped AND attname IN ('email', 'role', 'status')",
-      [],
-    ],
     [insertUser, [cognitoSub, fullName]],
     [insertPatient, [id]],
     ["commit", []],
@@ -80,51 +72,29 @@ test("a failed patient profile insert rolls back the new application user", asyn
   });
   await assert.rejects(
     withUserSynchronization(async (queries) => {
-      const user = await queries.createProfile(
-        { cognitoSub, fullName },
-        claims,
-      );
+      const user = await queries.createProfile({ cognitoSub, fullName });
       assert.ok(user);
       await queries.ensurePatientProfile(user.id);
     }),
   );
   assert.deepEqual(statements(queryUsers), [
     ["begin isolation level read committed", []],
-    [
-      "SELECT attname FROM pg_attribute WHERE attrelid = 'users'::regclass AND NOT attisdropped AND attname IN ('email', 'role', 'status')",
-      [],
-    ],
     [insertUser, [cognitoSub, fullName]],
     [insertPatient, [id]],
     ["rollback", []],
   ]);
 });
 
-test("the legacy schema uses verified claims for required insert columns and leaves status to its default", async () => {
+test("a subject conflict leaves the existing profile untouched", async () => {
   const queryUsers = await getDriverMock();
-  const email = "patient@example.test";
-  queryUsers.mock.mockImplementation(async ({ text }) => {
-    if (text.includes("FROM pg_attribute"))
-      return {
-        rows: ["email", "role", "status"].map((attname) => ({ attname })),
-      };
-    if (text.includes("INSERT INTO users")) return { rows: [applicationUser] };
-    return { rows: [] };
-  });
-  await withUserSynchronization(async (queries) => {
-    assert.deepEqual(
-      await queries.createProfile(
-        { cognitoSub, fullName },
-        { email, role: "PATIENT" },
-      ),
-      applicationUser,
-    );
-  });
-  const [, , [query, params]] = statements(queryUsers);
-  assert.match(
-    query,
-    /INSERT INTO users \(cognito_sub, full_name, email, role\)/,
+  queryUsers.mock.mockImplementation(async () => ({ rows: [] }));
+  const user = await withUserSynchronization((queries) =>
+    queries.createProfile({ cognitoSub, fullName }),
   );
-  assert.match(query, /ON CONFLICT \(cognito_sub\) DO NOTHING/);
-  assert.deepEqual(params, [cognitoSub, fullName, email, "PATIENT"]);
+  assert.equal(user, undefined);
+  assert.deepEqual(statements(queryUsers), [
+    ["begin isolation level read committed", []],
+    [insertUser, [cognitoSub, fullName]],
+    ["commit", []],
+  ]);
 });
