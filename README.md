@@ -132,13 +132,21 @@ node --import tsx --import ./src/features/auth/server/session-test-setup.mjs --t
 
 Every role can view its own account, manage its own profile, view published education, and access its own notifications. Each role can open only its listed dashboard. Administrative permissions confer no clinical record access.
 
+### Prescriptions
+
+Doctors open `/doctor/prescriptions` and select a patient from their active medical assignments. At `/doctor/prescriptions/[patientId]`, they can create prescriptions and review the ones they issued. An active prescription can be edited, completed, or cancelled while the assignment remains active. Completed and cancelled prescriptions stay in history. Each prescription stores one medication and its directions.
+
+Patients open `/patient/prescriptions` to review their own prescriptions. An active prescription is current between its start and end dates, inclusive, in the patient's saved time zone. A future start date shows under upcoming prescriptions. An elapsed end date or a completed or cancelled status puts the prescription in history.
+
+In the owner-managed test environment, sign in with a synthetic doctor and two synthetic patients. Verify prescription creation, prefilled edits, status changes, and patient visibility through the two workspaces. Before release, also verify both assignment-revocation lock orders and agree on the handling of in-flight identity revocation as described below.
+
 ### Applying the guards
 
 Use `requirePermission` with an operation selected by server code in a Server Action, Route Handler, or feature service. It throws `AuthorizationError` with status `401` for missing or renewable sessions, `403` for denied access, and `503` when authorization is temporarily unavailable. Map these to a generic client response. In rendered pages, `getPermissionAccess` also supports the renewal view and safe navigation to the user's own dashboard.
 
 For patient data reads, pass the target patient profile UUID, operation, and resource table's patient profile foreign-key column to `patientOwnershipScope` or `activeCareAssignmentScope`. Combine the predicate with the record ID and feature-specific visibility or applicability filters in the same SQL statement. Both guards verify the session and bind the application user UUID. Provider scope also checks explicit actor enablement and current target patient eligibility. It requires an `ACTIVE` assignment with `revoked_at IS NULL` and approved scope matching the current Cognito role. Treat zero matching rows as denied and use the same response for an absent or inaccessible record. The `requirePatientOwnership` and `requireActiveCareAssignment` helpers run stand-alone checks. See [Phase A care assignments](docs/care-assignments.md) for the lifecycle and migration verification.
 
-For future mutations, authorize the acting principal with verified Cognito claims and token acceptance and enforce record scope in the same transaction as the write. Lock the relevant profile and assignment rows so assignment revocation and a write cannot bypass each other. Apply the same scope and feature-specific conditions in the write and verify that an eligible row was affected. Cognito and PostgreSQL cannot share a transaction. Agree on how to handle in-flight writes during identity revocation before releasing clinical mutations. This implementation provides read-only record scopes and checks.
+For protected clinical mutations, authorize the acting principal with verified Cognito claims and token acceptance and enforce record scope in the same transaction as the write. Lock the patient profile and relevant assignment in that order so assignment revocation and a write conflict on the assignment row. Apply the same scope and feature-specific conditions in the write and verify that an eligible row was affected. Cognito and PostgreSQL cannot share a transaction. Agree on how to handle in-flight writes during identity revocation before releasing clinical mutations.
 
 ### Owner browser verification
 

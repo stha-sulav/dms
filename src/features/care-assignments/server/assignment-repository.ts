@@ -119,7 +119,7 @@ export async function findProviderCandidate(providerUserId: string) {
 
 const providerUsers = alias(users, "assignment_provider");
 
-async function lockMatchingParties(
+export async function lockMatchingParties(
   tx: Transaction,
   parties: AssignmentParties,
 ) {

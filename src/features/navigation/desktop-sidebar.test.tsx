@@ -46,6 +46,13 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
               icon: "utensils",
               match: "exact",
             },
+            {
+              id: "exercise",
+              label: "Exercise",
+              href: "/patient/exercise",
+              icon: "activity",
+              match: "exact",
+            },
           ]
         : [];
     const adminItems =
@@ -67,7 +74,7 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
             },
           ]
         : [];
-    const careTeamItems =
+    const patientCareItems =
       role === "PATIENT"
         ? [
             {
@@ -75,6 +82,13 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
               label: "My Care Team",
               href: "/patient/care-team",
               icon: "users",
+              match: "exact",
+            },
+            {
+              id: "prescriptions",
+              label: "Prescriptions",
+              href: "/patient/prescriptions",
+              icon: "pill",
               match: "exact",
             },
           ]
@@ -89,6 +103,17 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
               icon: "users",
               match: "nested",
             },
+            ...(role === "DOCTOR"
+              ? [
+                  {
+                    id: "prescriptions",
+                    label: "Prescriptions",
+                    href: "/doctor/prescriptions",
+                    icon: "pill",
+                    match: "nested",
+                  },
+                ]
+              : []),
           ]
         : [];
     assert.deepEqual(
@@ -116,7 +141,7 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
           ],
         ],
         ...(patientItems.length ? [["Health tracking", patientItems]] : []),
-        ...(careTeamItems.length ? [["My care", careTeamItems]] : []),
+        ...(patientCareItems.length ? [["My care", patientCareItems]] : []),
         ...(professionalItems.length
           ? [["Patient care", professionalItems]]
           : []),
@@ -152,7 +177,7 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
       [
         dashboard,
         ...patientItems.map(({ href }) => href),
-        ...careTeamItems.map(({ href }) => href),
+        ...patientCareItems.map(({ href }) => href),
         ...professionalItems.map(({ href }) => href),
         ...adminItems.map(({ href }) => href),
         "/account",
@@ -166,7 +191,7 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
       [
         "Overview",
         ...(patientItems.length ? ["Health tracking"] : []),
-        ...(careTeamItems.length ? ["My care"] : []),
+        ...(patientCareItems.length ? ["My care"] : []),
         ...(professionalItems.length ? ["Patient care"] : []),
         ...(adminItems.length ? ["Management"] : []),
         secondGroup,

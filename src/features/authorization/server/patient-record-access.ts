@@ -83,11 +83,22 @@ export async function activeCareAssignmentScope(
   permission: ProviderRecordPermission,
   patientIdColumn: AnyPgColumn,
 ) {
+  const binding = await getActiveCareAssignmentBinding(
+    patientProfileId,
+    permission,
+  );
+  return boundCareAssignmentScope(binding, patientIdColumn);
+}
+
+export async function getActiveCareAssignmentBinding(
+  patientProfileId: string,
+  permission: ProviderRecordPermission,
+) {
   if (!patientProfileIdSchema.safeParse(patientProfileId).success)
     throw new AuthorizationError("forbidden");
   const access = await getProviderRecordAccess(permission);
   if (access.status !== "allowed") throw new AuthorizationError(access.status);
-  const { user, careScope } = access;
+  const { user } = access;
 
   const patient = await findPatientCandidate(patientProfileId).catch(() => {
     throw new AuthorizationError("unavailable");
@@ -100,6 +111,19 @@ export async function activeCareAssignmentScope(
   if (eligibility.status !== "eligible")
     throw new AuthorizationError("forbidden");
 
+  return {
+    patientProfileId,
+    patient: { userId: patient.userId, subject: patient.subject },
+    provider: { userId: user.id, subject: access.identity.sub },
+    careScope: access.careScope,
+  };
+}
+
+export function boundCareAssignmentScope(
+  binding: Awaited<ReturnType<typeof getActiveCareAssignmentBinding>>,
+  patientIdColumn: AnyPgColumn,
+) {
+  const { patientProfileId, patient, provider, careScope } = binding;
   return inArray(
     patientIdColumn,
     query
@@ -112,9 +136,9 @@ export async function activeCareAssignmentScope(
       .where(
         and(
           eq(patientProfiles.id, patientProfileId),
-          ...activeProviderAssignmentConditions(user.id, careScope),
+          ...activeProviderAssignmentConditions(provider.userId, careScope),
           eq(patientProfiles.userId, patient.userId),
-          ne(patientProfiles.userId, user.id),
+          ne(patientProfiles.userId, provider.userId),
           inArray(
             patientProfiles.userId,
             query
@@ -127,7 +151,7 @@ export async function activeCareAssignmentScope(
             query
               .select({ id: users.id })
               .from(users)
-              .where(eq(users.cognitoSub, access.identity.sub)),
+              .where(eq(users.cognitoSub, provider.subject)),
           ),
         ),
       ),

@@ -10,6 +10,10 @@ import { assignedPatientPaths } from "@/features/care-assignments/assigned-patie
 import type { ProfessionalRole } from "@/features/care-assignments/assignment-types";
 import { careTeamPath } from "@/features/care-assignments/care-team-types";
 import { mealsPath } from "@/features/meals/meal-fields";
+import {
+  doctorPrescriptionsPath,
+  patientPrescriptionsPath,
+} from "@/features/prescriptions/prescription-paths";
 import type { SidebarIcon } from "./sidebar-icons";
 import type { SidebarRoute } from "./sidebar-route";
 
@@ -135,7 +139,16 @@ const navigation: readonly {
           permission: "meals:manage-own",
         },
       },
-      planned("exercise", "Exercise", "activity"),
+      {
+        id: "exercise",
+        label: "Exercise",
+        icon: "activity",
+        destination: {
+          href: "/patient/exercise",
+          match: "exact",
+          permission: "exercise:manage-own",
+        },
+      },
       planned("medication-adherence", "Medication Adherence", "pill"),
     ],
   },
@@ -154,7 +167,16 @@ const navigation: readonly {
           match: "exact",
         },
       },
-      planned("prescriptions", "Prescriptions", "pill"),
+      {
+        id: "prescriptions",
+        label: "Prescriptions",
+        icon: "pill",
+        destination: {
+          href: patientPrescriptionsPath,
+          match: "exact",
+          permission: "prescriptions:view-own-applicable",
+        },
+      },
       planned("diet-plans", "Diet Plans", "utensils"),
       planned("medical-feedback", "Medical Feedback", "notes"),
     ],
@@ -177,7 +199,17 @@ const navigation: readonly {
     items: [
       myPatients("DOCTOR"),
       planned("health-monitoring", "Health Monitoring", "activity"),
-      planned("prescriptions", "Prescriptions", "pill"),
+      {
+        id: "prescriptions",
+        label: "Prescriptions",
+        icon: "pill",
+        destination: {
+          href: doctorPrescriptionsPath,
+          match: "nested",
+          permission: "prescriptions:manage-assigned",
+        },
+        descendantLabel: "Patient Prescriptions",
+      },
       planned("medication-adherence", "Medication Adherence", "pill"),
       planned("medical-notes", "Medical Notes", "notes"),
     ],

@@ -31,21 +31,33 @@ const searches = {
   NUTRITIONIST: searchNutritionistPatients,
 };
 
+type PatientLinks = { basePath: string; label: string };
+
 function OverviewLink({
   patient,
   role,
+  links,
 }: {
   patient: AssignedPatient;
   role: ProfessionalRole;
+  links?: PatientLinks;
 }) {
+  const { basePath, label } = links ?? {
+    basePath: assignedPatientPaths[role],
+    label: "View overview",
+  };
   return (
     <Link
-      href={`${assignedPatientPaths[role]}/${patient.patientProfileId}`}
+      href={`${basePath}/${patient.patientProfileId}`}
       prefetch={false}
-      aria-label={`Patient overview for ${patient.name}`}
+      aria-label={
+        links
+          ? `${label} for ${patient.name}`
+          : `Patient overview for ${patient.name}`
+      }
       className="inline-flex min-h-11 items-center text-primary underline underline-offset-4"
     >
-      View overview
+      {label}
     </Link>
   );
 }
@@ -54,10 +66,12 @@ export function AssignedPatientResults({
   rows,
   role,
   hasNext,
+  links,
 }: {
   rows: AssignedPatient[];
   role: ProfessionalRole;
   hasNext: boolean;
+  links?: PatientLinks;
 }) {
   if (!rows.length)
     return (
@@ -100,8 +114,10 @@ export function AssignedPatientResults({
             },
             {
               id: "overview",
-              heading: "Patient overview",
-              cell: (patient) => <OverviewLink patient={patient} role={role} />,
+              heading: links?.label ?? "Patient overview",
+              cell: (patient) => (
+                <OverviewLink patient={patient} role={role} links={links} />
+              ),
             },
           ]}
         />
@@ -130,7 +146,7 @@ export function AssignedPatientResults({
                 </dd>
               </div>
             </dl>
-            <OverviewLink patient={patient} role={role} />
+            <OverviewLink patient={patient} role={role} links={links} />
           </li>
         ))}
       </ul>
@@ -141,9 +157,11 @@ export function AssignedPatientResults({
 export function AssignedPatientDirectory({
   initial,
   role,
+  links,
 }: {
   initial: AssignedPatientPage;
   role: ProfessionalRole;
+  links?: PatientLinks;
 }) {
   const [page, setPage] = useState(initial);
   const [request, setRequest] = useState({ search: "", trail: [] as string[] });
@@ -193,6 +211,7 @@ export function AssignedPatientDirectory({
             rows={page.rows}
             role={role}
             hasNext={page.next !== null}
+            links={links}
           />
           {(request.trail.length > 0 || page.next) && (
             <Pagination aria-label="Assigned patient pages">

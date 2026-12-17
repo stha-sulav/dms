@@ -9,6 +9,7 @@ import {
 import Link from "next/link";
 import { careTeamPath } from "@/features/care-assignments/care-team-types";
 import { mealsPath } from "@/features/meals/meal-fields";
+import { patientPrescriptionsPath } from "@/features/prescriptions/prescription-paths";
 import {
   ChartContainer,
   DashboardSection,
@@ -51,10 +52,16 @@ export function PatientOverview() {
             >
               Meal Tracking
             </Button>
+            <Button
+              nativeButton={false}
+              render={<Link href={patientPrescriptionsPath} prefetch={false} />}
+              size="action"
+            >
+              Prescriptions
+            </Button>
           </QuickActions>
         }
         topics={[
-          { title: "Prescriptions", icon: Pill },
           { title: "Diet plans", icon: ClipboardList },
           { title: "Medical feedback", icon: MessageSquare },
           { title: "Educational resources", icon: BookOpen },

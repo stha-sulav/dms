@@ -1,6 +1,7 @@
 import { Activity, ClipboardList, Pill } from "lucide-react";
 import Link from "next/link";
 import { assignedPatientPaths } from "@/features/care-assignments/assigned-patient-types";
+import { doctorPrescriptionsPath } from "@/features/prescriptions/prescription-paths";
 import {
   DashboardSection,
   DashboardTopics,
@@ -24,6 +25,14 @@ export function DoctorOverview() {
           >
             My Patients
           </Button>
+          <Button
+            nativeButton={false}
+            render={<Link href={doctorPrescriptionsPath} prefetch={false} />}
+            size="action"
+            variant="outline"
+          >
+            Prescriptions
+          </Button>
         </QuickActions>
         <div className="grid gap-4 sm:grid-cols-2">
           <StatisticCard icon={Activity} label="Blood glucose monitoring" />
@@ -32,10 +41,7 @@ export function DoctorOverview() {
       </DashboardSection>
       <DashboardTopics
         title="Patient care"
-        topics={[
-          { title: "Prescription management", icon: Pill },
-          { title: "Medical notes and feedback", icon: ClipboardList },
-        ]}
+        topics={[{ title: "Medical notes and feedback", icon: ClipboardList }]}
       />
       <DashboardSection title="Recent patient activity">
         <EmptyState

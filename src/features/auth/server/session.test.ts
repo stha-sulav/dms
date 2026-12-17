@@ -31,6 +31,7 @@ import DoctorDashboardPage from "@/app/(dashboard)/doctor/dashboard/page";
 import DashboardLayout from "@/app/(dashboard)/layout";
 import NutritionistDashboardPage from "@/app/(dashboard)/nutritionist/dashboard/page";
 import PatientDashboardPage from "@/app/(dashboard)/patient/dashboard/page";
+import PatientExercisePage from "@/app/(dashboard)/patient/exercise/page";
 import PatientGlucosePage from "@/app/(dashboard)/patient/glucose/page";
 import PatientMealsPage from "@/app/(dashboard)/patient/meals/page";
 import { glucoseReadings } from "@/db/schema/glucose-readings";
@@ -56,6 +57,13 @@ import {
   getAssignmentDetail,
   revokeAssignment,
 } from "@/features/care-assignments/server/assignment-service";
+import { ExerciseForm } from "@/features/exercise/components/exercise-form";
+import { ExerciseDeletePrompt } from "@/features/exercise/components/exercise-history-list";
+import {
+  submitExercise,
+  submitExerciseCorrection,
+  submitExerciseDeletion,
+} from "@/features/exercise/server/exercise-actions";
 import { GlucoseForm } from "@/features/glucose/components/glucose-form";
 import { GlucoseHistory } from "@/features/glucose/components/glucose-history";
 import { GlucoseDeletePrompt } from "@/features/glucose/components/glucose-history-list";
@@ -2664,11 +2672,18 @@ for (const [role, path, workspace] of dashboardRoutes) {
         [
           path,
           ...(role === "PATIENT"
-            ? ["/patient/glucose", "/patient/meals", "/patient/care-team"]
+            ? [
+                "/patient/glucose",
+                "/patient/meals",
+                "/patient/exercise",
+                "/patient/care-team",
+                "/patient/prescriptions",
+              ]
             : []),
           ...(role === "DOCTOR" || role === "NUTRITIONIST"
             ? [`/${role.toLowerCase()}/patients`]
             : []),
+          ...(role === "DOCTOR" ? ["/doctor/prescriptions"] : []),
           ...(role === "ADMIN" ? ["/admin/users", "/admin/assignments"] : []),
           "/account",
           ...(role === "PATIENT" ? ["/patient/profile"] : []),
@@ -2706,6 +2721,14 @@ for (const [role, path, workspace] of dashboardRoutes) {
           assert.match(
             main,
             /href="\/patient\/care-team"[^>]*>My Care Team<\/a>/,
+          );
+        }
+        if (role === "PATIENT" || role === "DOCTOR") {
+          assert.match(
+            main,
+            new RegExp(
+              `href="/${role.toLowerCase()}/prescriptions"[^>]*>Prescriptions</a>`,
+            ),
           );
         }
         if (role === "ADMIN") {
@@ -5338,4 +5361,628 @@ test("owned meal correction preserves nutrition, time and list position, and del
   assert.deepEqual(await submitMealDeletion(newMealId), { status: "deleted" });
   assert.equal(refresh.mock.callCount(), 3);
   assert.match(await renderHistory(), /You have no meals logged yet/);
+});
+
+const exerciseInput = {
+  activityName: "Evening walk",
+  durationMinutes: "35",
+  intensity: "MODERATE",
+};
+const exerciseProfileLookup =
+  'select "id" from "patient_profiles" where "patient_profiles"."user_id" = $1';
+
+async function renderExercise() {
+  return renderDashboardLayout(
+    await PatientExercisePage(),
+    "/patient/exercise",
+  );
+}
+
+test("exercise validation rejects bad fields and client-supplied storage values", async () => {
+  await signIn();
+  for (const [field, values] of [
+    ["activityName", [" ", "x".repeat(151), "Walk\0"]],
+    ["durationMinutes", ["", "0", "-1", "1.5", "1.0", "1e2", "2147483648"]],
+    ["intensity", ["", "MEDIUM"]],
+    ["notes", ["notes\0"]],
+  ] as const) {
+    for (const value of values) {
+      const result = await submitExercise(idle, {
+        ...exerciseInput,
+        [field]: value,
+      });
+      assert.equal(result.status, "error");
+      assert.ok(
+        result.fieldErrors?.[field]?.length,
+        `Expected an error for ${field}`,
+      );
+    }
+  }
+  for (const field of [
+    "patientId",
+    "userId",
+    "performedAt",
+    "caloriesBurned",
+  ]) {
+    assert.equal(
+      (await submitExercise(idle, { ...exerciseInput, [field]: "1" })).status,
+      "error",
+    );
+  }
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("exercise denies signed-out, non-patient and missing-origin requests", async () => {
+  await assert.rejects(PatientExercisePage(), redirectTo("/login"));
+  assert.equal((await submitExercise(idle, exerciseInput)).status, "error");
+
+  useCognitoRole("NUTRITIONIST");
+  await signIn(authResult(), "/nutritionist/dashboard");
+  const denied = renderWithAppRouter(await PatientExercisePage());
+  assert.match(denied, /Access denied/);
+  assert.match(denied, /data-destination="\/nutritionist\/dashboard"/);
+  assert.doesNotMatch(denied, /Log now/);
+  assert.equal((await submitExercise(idle, exerciseInput)).status, "error");
+
+  useCognitoRole("PATIENT");
+  await signIn();
+  requestHeaders.delete("origin");
+  assert.equal((await submitExercise(idle, exerciseInput)).status, "error");
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("exercise reports a missing patient profile without inserting", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementation(async () => ({ rows: [] }));
+  const result = await submitExercise(idle, exerciseInput);
+  assert.equal(result.status, "error");
+  assert.match(result.message, /patient profile is missing/);
+  assert.deepEqual(
+    queryUsers.mock.calls.map(({ arguments: [query] }) => query.text),
+    ["begin", `${exerciseProfileLookup} for update`, "commit"],
+  );
+  assert.deepEqual(queryUsers.mock.calls[1]?.arguments[1], [
+    applicationUser.id,
+  ]);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("two patients can only save and list their own exercise, ordered by time and ID and limited to 20", async () => {
+  const secondUser = {
+    ...applicationUser,
+    id: otherProviderId,
+    cognitoSub: "f9eeb291-affc-4b8e-817d-84ba67342230",
+  };
+  const profiles = new Map([
+    [applicationUser.id, patientProfileId],
+    [secondUser.id, otherProfileId],
+  ]);
+  const earlier = "2026-12-16T07:00:00.000Z";
+  const later = "2026-12-16T08:00:00.000Z";
+  const stored: {
+    profile: string;
+    id: string;
+    activity: unknown;
+    duration: unknown;
+    intensity: unknown;
+    performed: string;
+    notes: unknown;
+  }[] = Array.from({ length: 21 }, (_, index) => {
+    const number = String(index + 1).padStart(2, "0");
+    return {
+      profile: patientProfileId,
+      id: `exercise-${number}`,
+      activity: `Earlier activity ${number}`,
+      duration: 15,
+      intensity: "LOW",
+      performed: earlier,
+      notes: null,
+    };
+  });
+  let commits = 0;
+  await signIn();
+  findUserByCognitoSub.mock.mockImplementation(async (subject) => ({
+    ...(subject === secondUser.cognitoSub ? secondUser : applicationUser),
+    timezone: "Asia/Kathmandu",
+  }));
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text === "begin") return { rows: [] };
+    if (text === "commit") {
+      assert.equal(refresh.mock.callCount(), commits);
+      commits += 1;
+      return { rows: [] };
+    }
+    if (
+      text === exerciseProfileLookup ||
+      text === `${exerciseProfileLookup} for update`
+    ) {
+      const profile = profiles.get(String(params[0]));
+      assert.ok(profile);
+      return { rows: [[profile]] };
+    }
+    if (text.startsWith('insert into "exercise_logs"')) {
+      assert.match(
+        text,
+        /values \(default, \$1, \$2, \$3, \$4, \$5, clock_timestamp\(\), \$6, default, default\) returning "id"$/,
+      );
+      const [profile, activity, duration, intensity, calories, notes] = params;
+      assert.equal(calories, null);
+      const id = stored.length === 21 ? "exercise-00" : "exercise-22";
+      stored.push({
+        profile: String(profile),
+        id,
+        activity,
+        duration,
+        intensity,
+        performed: later,
+        notes,
+      });
+      return { rows: [[id]] };
+    }
+    assert.match(
+      text,
+      /from "exercise_logs" where "exercise_logs"\."patient_id" in \(select "id" from "patient_profiles" where \("patient_profiles"\."id" = \$1 and "patient_profiles"\."user_id" = \$2\)\)/,
+    );
+    assert.match(
+      text,
+      /order by "exercise_logs"\."performed_at" desc, "exercise_logs"\."id" desc limit \$3$/,
+    );
+    const [profile, userId, limit] = params;
+    assert.equal(profile, profiles.get(String(userId)));
+    assert.equal(limit, 20);
+    return {
+      rows: stored
+        .filter((entry) => entry.profile === profile)
+        .sort(
+          (a, b) =>
+            b.performed.localeCompare(a.performed) || b.id.localeCompare(a.id),
+        )
+        .slice(0, Number(limit))
+        .map(({ id, activity, duration, intensity, performed, notes }) => [
+          id,
+          activity,
+          duration,
+          intensity,
+          performed,
+          notes,
+        ]),
+    };
+  });
+
+  assert.deepEqual(
+    await submitExercise(idle, {
+      ...exerciseInput,
+      activityName: "  Evening walk  ",
+      notes: " \t ",
+    }),
+    { status: "saved" },
+  );
+  assert.deepEqual(stored.at(-1), {
+    profile: patientProfileId,
+    id: "exercise-00",
+    activity: "Evening walk",
+    duration: 35,
+    intensity: "MODERATE",
+    performed: later,
+    notes: null,
+  });
+  assert.equal(commits, 1);
+  assert.equal(refresh.mock.callCount(), 1);
+  const firstMarkup = await renderExercise();
+  assert.match(firstMarkup, /Log now/);
+  assert.match(firstMarkup, /Saving records the current time/);
+  assert.match(
+    firstMarkup,
+    /Evening walk[\s\S]*35 min[\s\S]*Moderate intensity[\s\S]*1:45:00 PM/,
+  );
+  const history = firstMarkup.slice(firstMarkup.indexOf("Recent activity"));
+  assert.deepEqual(
+    [...history.matchAll(/>(Evening walk|Earlier activity \d{2})<\//g)].map(
+      ([, activity]) => activity,
+    ),
+    [
+      "Evening walk",
+      ...Array.from(
+        { length: 19 },
+        (_, index) => `Earlier activity ${String(21 - index).padStart(2, "0")}`,
+      ),
+    ],
+  );
+
+  getUser.mock.mockImplementation(async () => ({
+    UserAttributes: [{ Name: "sub", Value: secondUser.cognitoSub }],
+    Username: "second-synthetic-user",
+  }));
+  await signIn(
+    authResult({
+      AccessToken: access({
+        sub: secondUser.cognitoSub,
+        username: "second-synthetic-user",
+      }),
+      IdToken: id({ sub: secondUser.cognitoSub, email: "second@example.test" }),
+      RefreshToken: "second-synthetic-refresh",
+    }),
+  );
+  const empty = await renderExercise();
+  assert.match(empty, /You have no activity logged yet/);
+  assert.doesNotMatch(empty, /Evening walk|Earlier activity/);
+
+  const activityName = "🚲".repeat(150);
+  assert.deepEqual(
+    await submitExercise(idle, {
+      activityName: `  ${activityName}  `,
+      durationMinutes: "2147483647",
+      intensity: "HIGH",
+      notes: "  Park circuit  ",
+    }),
+    { status: "saved" },
+  );
+  assert.deepEqual(stored.at(-1), {
+    profile: otherProfileId,
+    id: "exercise-22",
+    activity: activityName,
+    duration: 2147483647,
+    intensity: "HIGH",
+    performed: later,
+    notes: "Park circuit",
+  });
+  assert.equal(commits, 2);
+  assert.equal(refresh.mock.callCount(), 2);
+  const secondMarkup = await renderExercise();
+  assert.match(secondMarkup, /High intensity[\s\S]*Park circuit/);
+  assert.doesNotMatch(secondMarkup, /Evening walk|Earlier activity/);
+});
+
+test("exercise history shows a load error instead of an empty state on query failure", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementationOnce(async () => ({
+    rows: [[patientProfileId]],
+  }));
+  const markup = await renderExercise();
+  assert.match(markup, /Recent activity couldn(?:'|&#x27;)t be loaded/);
+  assert.doesNotMatch(markup, /no activity logged yet|Unexpected query/);
+});
+
+const legacyExercise = {
+  id: "3b7f6e50-a022-4aeb-80d1-ac5fd0174f6d",
+  activityName: "Park walk",
+  durationMinutes: 30,
+  intensity: "LOW",
+  performedAt: "2026-12-16T07:00:00.000Z",
+  notes: "First circuit",
+  caloriesBurned: "120.50",
+} as const;
+const unavailableExercise = {
+  status: "error",
+  message:
+    "This activity is unavailable. Reload this page to see your recent activity.",
+};
+
+test("exercise edit and deletion confirmation show the saved activity and original local time", () => {
+  const performedLabel = patientDateTimeFormat("Asia/Kathmandu").format(
+    new Date(legacyExercise.performedAt),
+  );
+  assert.match(performedLabel, /12:45:00 PM/);
+  const activity = { ...legacyExercise, performedLabel };
+  const markup = renderWithAppRouter(
+    createElement(ExerciseForm, {
+      edit: {
+        id: activity.id,
+        initialDraft: {
+          activityName: activity.activityName,
+          durationMinutes: String(activity.durationMinutes),
+          intensity: activity.intensity,
+          notes: activity.notes,
+        },
+        performedTime: createElement(
+          "time",
+          { dateTime: activity.performedAt },
+          performedLabel,
+        ),
+        onCancel: mock.fn(),
+        onSaved: mock.fn(),
+      },
+    }),
+  );
+  assert.match(markup, /value="Park walk"/);
+  assert.match(markup, /name="durationMinutes"[^>]*value="30"/);
+  assert.match(markup, /Low/);
+  assert.match(markup, /<textarea[^>]*>First circuit<\/textarea>/);
+  assert.match(
+    markup,
+    /<time dateTime="2026-12-16T07:00:00\.000Z">.*12:45:00 PM/,
+  );
+  assert.match(markup, /Save changes/);
+  assert.match(markup, /<button[^>]*type="button"[^>]*>Cancel<\/button>/);
+  assert.doesNotMatch(
+    markup,
+    /name="(?:performedAt|caloriesBurned|patientId)"/,
+  );
+
+  const onConfirm = mock.fn();
+  for (const pending of [false, true]) {
+    const dialog = renderWithAppRouter(
+      createElement(
+        AlertDialog,
+        { open: true },
+        createElement(ExerciseDeletePrompt, {
+          entry: activity,
+          pending,
+          error: null,
+          cancelRef: { current: null },
+          onConfirm,
+        }),
+      ),
+    );
+    assert.match(dialog, /Delete this activity\?/);
+    assert.match(dialog, /Park walk[\s\S]*30 min[\s\S]*12:45:00 PM/);
+    const cancel = dialog.match(/<button[^>]*>Cancel<\/button>/)?.[0];
+    const confirm = dialog.match(
+      /<button[^>]*>(?:Delete activity|Deleting[^<]*)<\/button>/,
+    )?.[0];
+    assert.ok(cancel && confirm);
+    assert.match(cancel, /data-slot="alert-dialog-cancel"/);
+    assert.match(cancel, /type="button"/);
+    assert.equal(/\bdisabled=""/.test(cancel), pending);
+    assert.equal(/\bdisabled=""/.test(confirm), pending);
+  }
+  assert.equal(onConfirm.mock.callCount(), 0);
+});
+
+test("exercise changes reject invalid edits, protected fields and malformed IDs without writes", async () => {
+  await signIn();
+  for (const [field, value] of [
+    ["activityName", "  "],
+    ["activityName", "x".repeat(151)],
+    ["durationMinutes", "35.5"],
+    ["durationMinutes", "2147483648"],
+    ["intensity", "MEDIUM"],
+    ["notes", "notes\0"],
+  ] as const) {
+    const result = await submitExerciseCorrection(legacyExercise.id, idle, {
+      ...exerciseInput,
+      [field]: value,
+    });
+    assert.equal(result.status, "error");
+    assert.ok(result.fieldErrors?.[field]?.length);
+  }
+  for (const field of [
+    "performedAt",
+    "caloriesBurned",
+    "patientId",
+    "userId",
+  ]) {
+    assert.equal(
+      (
+        await submitExerciseCorrection(legacyExercise.id, idle, {
+          ...exerciseInput,
+          [field]: "1",
+        })
+      ).status,
+      "error",
+    );
+  }
+  assert.deepEqual(
+    await submitExerciseCorrection("bad-id", idle, exerciseInput),
+    unavailableExercise,
+  );
+  assert.deepEqual(await submitExerciseDeletion("bad-id"), unavailableExercise);
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("exercise changes deny signed-out, non-patient and missing-origin requests", async () => {
+  async function assertDenied() {
+    assert.equal(
+      (await submitExerciseCorrection(legacyExercise.id, idle, exerciseInput))
+        .status,
+      "error",
+    );
+    assert.equal(
+      (await submitExerciseDeletion(legacyExercise.id)).status,
+      "error",
+    );
+  }
+  await assertDenied();
+  useCognitoRole("NUTRITIONIST");
+  await signIn(authResult(), "/nutritionist/dashboard");
+  await assertDenied();
+  useCognitoRole("PATIENT");
+  await signIn();
+  requestHeaders.delete("origin");
+  await assertDenied();
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("exercise changes affect only owned entries, preserve legacy fields, and refresh the latest 20", async () => {
+  await signIn();
+  const newestId = "933a8721-8189-4b32-b4c3-526f40748a3f";
+  const unownedId = "2bf0d93f-05fb-43ee-bdb8-401bb79e2b96";
+  const unknownId = "0547ac0c-acf9-4ca6-a5f3-783f68f6ea61";
+  const older = Array.from({ length: 19 }, (_, index) => ({
+    ...legacyExercise,
+    profile: patientProfileId,
+    id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    activityName: `Earlier ride ${String(index + 1).padStart(2, "0")}`,
+    performedAt: "2026-12-15T07:00:00.000Z",
+    notes: null,
+  }));
+  const oldest = older[0];
+  assert.ok(oldest);
+  const otherPatientEntry = {
+    ...legacyExercise,
+    id: unownedId,
+    profile: otherProfileId,
+  };
+  const rows = [
+    {
+      ...legacyExercise,
+      id: newestId,
+      profile: patientProfileId,
+      activityName: "Latest run",
+      performedAt: "2026-12-16T08:00:00.000Z",
+      notes: null,
+    },
+    { ...legacyExercise, profile: patientProfileId },
+    ...older,
+    otherPatientEntry,
+  ];
+  let hasProfile = true;
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text === exerciseProfileLookup) {
+      assert.deepEqual(params, [applicationUser.id]);
+      return { rows: hasProfile ? [[patientProfileId]] : [] };
+    }
+    if (text.startsWith('update "exercise_logs"')) {
+      assert.equal(
+        text,
+        'update "exercise_logs" set "activity_name" = $1, "duration_minutes" = $2, "intensity" = $3, "notes" = $4 where ("exercise_logs"."id" = $5 and "exercise_logs"."patient_id" in (select "id" from "patient_profiles" where "patient_profiles"."user_id" = $6)) returning "id"',
+      );
+      const [name, duration, intensity, notes, id, userId] = params;
+      assert.equal(userId, applicationUser.id);
+      const entry = rows.find(
+        (row) =>
+          hasProfile && row.id === id && row.profile === patientProfileId,
+      );
+      if (!entry) return { rows: [] };
+      assert.deepEqual(
+        [name, duration, intensity, notes],
+        ["Park circuit", 45, "HIGH", null],
+      );
+      Object.assign(entry, {
+        activityName: name,
+        durationMinutes: duration,
+        intensity,
+        notes,
+      });
+      return { rows: [[entry.id]] };
+    }
+    if (text.startsWith('delete from "exercise_logs"')) {
+      assert.equal(
+        text,
+        'delete from "exercise_logs" where ("exercise_logs"."id" = $1 and "exercise_logs"."patient_id" in (select "id" from "patient_profiles" where "patient_profiles"."user_id" = $2)) returning "id"',
+      );
+      const [id, userId] = params;
+      assert.equal(userId, applicationUser.id);
+      const index = rows.findIndex(
+        (row) =>
+          hasProfile && row.id === id && row.profile === patientProfileId,
+      );
+      if (index < 0) return { rows: [] };
+      rows.splice(index, 1);
+      return { rows: [[id]] };
+    }
+    assert.match(
+      text,
+      /order by "exercise_logs"\."performed_at" desc, "exercise_logs"\."id" desc limit \$3$/,
+    );
+    assert.deepEqual(params, [patientProfileId, applicationUser.id, 20]);
+    return {
+      rows: rows
+        .filter((row) => row.profile === patientProfileId)
+        .sort(
+          (a, b) =>
+            b.performedAt.localeCompare(a.performedAt) ||
+            b.id.localeCompare(a.id),
+        )
+        .slice(0, 20)
+        .map(
+          ({
+            id,
+            activityName,
+            durationMinutes,
+            intensity,
+            performedAt,
+            notes,
+          }) => [
+            id,
+            activityName,
+            durationMinutes,
+            intensity,
+            performedAt,
+            notes,
+          ],
+        ),
+    };
+  });
+
+  const correction = {
+    activityName: "  Park circuit  ",
+    durationMinutes: "45",
+    intensity: "HIGH",
+    notes: "  \t  ",
+  };
+  const before = await renderExercise();
+  assert.match(before, /aria-label="Edit Park walk,/);
+  assert.match(before, /aria-label="Delete Park walk,/);
+  assert.doesNotMatch(before, /Earlier ride 01/);
+
+  for (const id of [unownedId, unknownId]) {
+    assert.deepEqual(
+      await submitExerciseCorrection(id, idle, correction),
+      unavailableExercise,
+    );
+    assert.deepEqual(await submitExerciseDeletion(id), unavailableExercise);
+  }
+  hasProfile = false;
+  assert.deepEqual(
+    await submitExerciseCorrection(legacyExercise.id, idle, correction),
+    unavailableExercise,
+  );
+  assert.deepEqual(
+    await submitExerciseDeletion(legacyExercise.id),
+    unavailableExercise,
+  );
+  assert.equal(refresh.mock.callCount(), 0);
+  hasProfile = true;
+
+  assert.deepEqual(
+    await submitExerciseCorrection(legacyExercise.id, idle, correction),
+    { status: "saved" },
+  );
+  assert.deepEqual(
+    rows.find((row) => row.id === legacyExercise.id),
+    {
+      ...legacyExercise,
+      profile: patientProfileId,
+      activityName: "Park circuit",
+      durationMinutes: 45,
+      intensity: "HIGH",
+      notes: null,
+    },
+  );
+  assert.equal(refresh.mock.callCount(), 1);
+  const edited = await renderExercise();
+  assert.match(
+    edited,
+    /Latest run[\s\S]*Park circuit[\s\S]*45 min[\s\S]*High intensity[\s\S]*Earlier ride 19/,
+  );
+  assert.match(edited, /<time dateTime="2026-12-16T07:00:00\.000Z">/);
+  assert.doesNotMatch(edited, /First circuit|Earlier ride 01/);
+
+  assert.deepEqual(await submitExerciseDeletion(legacyExercise.id), {
+    status: "deleted",
+  });
+  assert.equal(refresh.mock.callCount(), 2);
+  const refilled = await renderExercise();
+  assert.match(refilled, /Latest run[\s\S]*Earlier ride 01/);
+  assert.doesNotMatch(refilled, /Park circuit|Park walk/);
+  assert.deepEqual(
+    await submitExerciseDeletion(legacyExercise.id),
+    unavailableExercise,
+  );
+  assert.deepEqual(
+    await submitExerciseCorrection(legacyExercise.id, idle, correction),
+    unavailableExercise,
+  );
+  assert.equal(refresh.mock.callCount(), 2);
+
+  for (const id of [newestId, ...older.map((row) => row.id)]) {
+    assert.deepEqual(await submitExerciseDeletion(id), { status: "deleted" });
+  }
+  assert.deepEqual(rows, [otherPatientEntry]);
+  assert.match(await renderExercise(), /You have no activity logged yet/);
 });

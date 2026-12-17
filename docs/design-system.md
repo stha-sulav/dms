@@ -86,8 +86,8 @@ The server layout calls `getPermissionAccess("account:view-own")` to obtain the 
 
 | Workspace | Available groups and links | Planned groups and links |
 | --- | --- | --- |
-| Patient | Overview → Dashboard (`/patient/dashboard`). Resources → Profile (`/account`). | Health tracking → Blood Glucose, Meal Tracking, Exercise, Medication Adherence. My care → Prescriptions, Diet Plans, Medical Feedback. Resources → Education, Notifications. |
-| Doctor | Overview → Dashboard (`/doctor/dashboard`). Account → Profile (`/account`). | Patient care → My Patients, Health Monitoring, Prescriptions, Medication Adherence, Medical Notes. Account → Notifications. |
+| Patient | Overview → Dashboard (`/patient/dashboard`). Health tracking → Blood Glucose, Meal Tracking, Exercise. My care → My Care Team, Prescriptions (`/patient/prescriptions`). Resources → Profile (`/account`), Health profile. | Health tracking → Medication Adherence. My care → Diet Plans, Medical Feedback. Resources → Education, Notifications. |
+| Doctor | Overview → Dashboard (`/doctor/dashboard`). Patient care → My Patients, Prescriptions (`/doctor/prescriptions`). Account → Profile (`/account`). | Patient care → Health Monitoring, Medication Adherence, Medical Notes. Account → Notifications. |
 | Nutritionist | Overview → Dashboard (`/nutritionist/dashboard`). Account → Profile (`/account`). | Patient care → My Patients, Meal History, Nutritional Analysis, Diet Plans, Dietary Recommendations. Account → Notifications. |
 | Administrator | Overview → Dashboard (`/admin/dashboard`). Account → Profile (`/account`). | Management → User Management, Care Assignments, Educational Content, System Statistics. Account → Notifications. |
 
