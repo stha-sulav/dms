@@ -40,6 +40,19 @@ export function patientProfileSchemas(today: string) {
   const dateOfBirth = calendarDate(today, "date of birth");
   const fields = z.strictObject({
     dateOfBirth,
+    contactNumber: z
+      .string()
+      .trim()
+      .max(40)
+      .transform((value) =>
+        value === "" ? null : value.replace(/[ ().-]/g, ""),
+      )
+      .refine(
+        (value) => value === null || /^\+[1-9]\d{6,14}$/.test(value),
+        "Enter an international contact number with its country code, such as +977.",
+      )
+      .nullable()
+      .optional(),
     diabetesType: z.enum(DIABETES_TYPES, { error: "Select a diabetes type." }),
     diagnosisDate: z.preprocess(
       (value) => (value === "" ? null : value),
@@ -48,9 +61,13 @@ export function patientProfileSchemas(today: string) {
     heightCm: optionalMeasurement(3, "cm"),
     weightKg: optionalMeasurement(4, "kg"),
   });
+  const clinical = fields.omit({ dateOfBirth: true, contactNumber: true });
 
   return {
+    clinical,
+    clinicalChanges: clinical.partial(),
     birth: fields.pick({ dateOfBirth: true }),
+    personal: fields.pick({ dateOfBirth: true, contactNumber: true }),
     onboarding: fields.refine(
       ({ dateOfBirth, diagnosisDate }) =>
         !diagnosisDate || diagnosisDate >= dateOfBirth,
@@ -70,6 +87,7 @@ export type PatientProfileErrors = Partial<
 
 export const PATIENT_PROFILE_FIELDS = [
   "dateOfBirth",
+  "contactNumber",
   "diabetesType",
   "diagnosisDate",
   "heightCm",

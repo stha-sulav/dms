@@ -149,6 +149,8 @@ import {
   revoke,
   setCookie,
   signJwt,
+  updateUserAttributes,
+  verifyProfessionalCode,
 } from "./session-test-setup.mjs";
 
 const email = "patient@example.test";
@@ -2795,6 +2797,446 @@ function profileForm(fullName = "  Synthetic Updated Name  ") {
   return data;
 }
 
+test("Cognito profile edits use the verified access token and override stale ID-token attributes", async (t) => {
+  process.env.COGNITO_PROFILE_ENABLED = "true";
+  t.after(() => {
+    delete process.env.COGNITO_PROFILE_ENABLED;
+    updateUserAttributes.mock.restore();
+  });
+  const current = new Map([
+    ["sub", sub],
+    ["name", applicationUser.fullName],
+    ["birthdate", "2000-02-29"],
+    ["zoneinfo", "Asia/Kathmandu"],
+  ]);
+  getUser.mock.mockImplementation(async () => ({
+    Username: "synthetic-user",
+    UserAttributes: Array.from(current, ([Name, Value]) => ({ Name, Value })),
+  }));
+  await signIn(
+    authResult({
+      AccessToken: access(),
+      IdToken: id({ name: "Older Signed Name", birthdate: "2001-01-01" }),
+      RefreshToken: refreshToken,
+    }),
+  );
+  let projected = applicationUser.fullName;
+  findUserByCognitoSub.mock.mockImplementation(async () => ({
+    ...applicationUser,
+    fullName: projected,
+  }));
+  queryUsers.mock.mockImplementation(async ({ text }, values) => {
+    assert.match(text, /set "full_name" = \$1/);
+    assert.deepEqual(values?.slice(1), [applicationUser.id, sub, projected]);
+    projected = String(values?.[0]);
+    return { rows: [[applicationUser.id]] };
+  });
+  updateUserAttributes.mock.mockImplementationOnce(async ({ input }) => {
+    assert.equal(input.AccessToken, getCookie("access").value);
+    assert.deepEqual(input.UserAttributes, [
+      { Name: "name", Value: "New Cognito Name" },
+    ]);
+    current.set("name", "New Cognito Name");
+    return {};
+  });
+  assert.equal(
+    (await submitProfile(otherProfileId, idle, profileForm("Wrong Account")))
+      .status,
+    "error",
+  );
+  const result = await submitProfile(
+    sub,
+    idle,
+    profileForm("New Cognito Name"),
+  );
+  assert.equal(result.status, "saved");
+  const initial = renderWithAppRouter(await AccountDetails());
+  assert.match(initial, /New Cognito Name/);
+  assert.match(initial, /2000-02-29/);
+  assert.match(initial, /Asia\/Kathmandu/);
+  assert.doesNotMatch(initial, /Older Signed Name|2001-01-01/);
+  assert.equal(projected, "New Cognito Name");
+  await signIn(
+    authResult({
+      AccessToken: access(),
+      IdToken: id({ name: "Older Signed Name", birthdate: "2001-01-01" }),
+      RefreshToken: refreshToken,
+    }),
+  );
+  assert.match(renderWithAppRouter(await AccountDetails()), /2000-02-29/);
+
+  updateUserAttributes.mock.mockImplementationOnce(async ({ input }) => {
+    assert.deepEqual(input.UserAttributes, [
+      { Name: "birthdate", Value: "" },
+      { Name: "zoneinfo", Value: "" },
+    ]);
+    current.delete("birthdate");
+    current.delete("zoneinfo");
+    return {};
+  });
+  const clear = profileForm("New Cognito Name");
+  clear.set("dateOfBirth", "");
+  clear.set("timezone", "");
+  assert.equal((await submitProfile(sub, idle, clear)).status, "saved");
+  assert.doesNotMatch(
+    renderWithAppRouter(await AccountDetails()),
+    /2000-02-29|2001-01-01|Asia\/Kathmandu/,
+  );
+});
+
+test("Cognito phone changes keep the old number pending SMS confirmation and protect SMS MFA", async (t) => {
+  const { submitPhoneProfile } = await import(
+    "@/features/users/server/phone-profile-actions"
+  );
+  process.env.COGNITO_PROFILE_ENABLED = "true";
+  process.env.COGNITO_PROFILE_PHONE_ENABLED = "true";
+  t.after(() => {
+    delete process.env.COGNITO_PROFILE_ENABLED;
+    delete process.env.COGNITO_PROFILE_PHONE_ENABLED;
+    updateUserAttributes.mock.restore();
+    verifyProfessionalCode.mock.restore();
+  });
+  let current = "+12025550101";
+  let smsMfa = false;
+  getUser.mock.mockImplementation(async () => ({
+    Username: "synthetic-user",
+    UserMFASettingList: smsMfa ? ["SMS_MFA"] : [],
+    UserAttributes: [
+      { Name: "sub", Value: sub },
+      { Name: "name", Value: applicationUser.fullName },
+      ...(current
+        ? [
+            { Name: "phone_number", Value: current },
+            { Name: "phone_number_verified", Value: "true" },
+          ]
+        : []),
+    ],
+  }));
+  await signIn();
+  const phoneForm = (intent: string, field?: [string, string]) => {
+    const values = new FormData();
+    values.set("intent", intent);
+    if (field) values.set(...field);
+    return values;
+  };
+  updateUserAttributes.mock.mockImplementationOnce(async ({ input }) => {
+    assert.equal(input.AccessToken, getCookie("access").value);
+    assert.deepEqual(input.UserAttributes, [
+      { Name: "phone_number", Value: "+9779800000000" },
+    ]);
+    return {
+      CodeDeliveryDetailsList: [
+        { AttributeName: "phone_number", DeliveryMedium: "SMS" },
+      ],
+    };
+  });
+  const change = phoneForm("save", ["phone", "+977 980-000-0000"]);
+  assert.equal(
+    (await submitPhoneProfile(otherProfileId, idle, change)).status,
+    "error",
+  );
+  const result = await submitPhoneProfile(sub, idle, change);
+  assert.equal(result.status, "pending");
+  const pending = renderWithAppRouter(await AccountDetails());
+  assert.match(pending, /awaiting verification/);
+  assert.match(pending, /\+12025550101/);
+  assert.doesNotMatch(pending, /\+9779800000000/);
+  smsMfa = true;
+  assert.equal(
+    (await submitPhoneProfile(sub, idle, phoneForm("remove"))).status,
+    "error",
+  );
+  smsMfa = false;
+  verifyProfessionalCode.mock.mockImplementationOnce(async ({ input }) => {
+    assert.equal(input.AttributeName, "phone_number");
+    assert.equal(input.AccessToken, getCookie("access").value);
+    current = "+9779800000000";
+  });
+  assert.equal(
+    (
+      await submitPhoneProfile(
+        sub,
+        idle,
+        phoneForm("verify", ["code", "123456"]),
+      )
+    ).status,
+    "saved",
+  );
+  assert.match(renderWithAppRouter(await AccountDetails()), /\+9779800000000/);
+  updateUserAttributes.mock.mockImplementationOnce(async ({ input }) => {
+    assert.deepEqual(input.UserAttributes, [
+      { Name: "phone_number", Value: "" },
+    ]);
+    current = "";
+    return {};
+  });
+  assert.equal(
+    (await submitPhoneProfile(sub, idle, phoneForm("remove"))).status,
+    "saved",
+  );
+  assert.doesNotMatch(
+    renderWithAppRouter(await AccountDetails()),
+    /awaiting verification|9800000000|Remove phone number/,
+  );
+});
+
+test("profile pictures use private write-once keys and preserve the saved reference on failure or stale submission", async (t) => {
+  const { submitProfilePhoto } = await import(
+    "@/features/users/server/profile-photo-actions"
+  );
+  const sharp = (await import("sharp")).default;
+  process.env.AWS_STORAGE_BUCKET = "dms-synthetic-profile-pictures";
+  t.after(() => {
+    delete process.env.AWS_STORAGE_BUCKET;
+  });
+  await signIn();
+  const input = await sharp({
+    create: { width: 8, height: 8, channels: 3, background: "white" },
+  })
+    .png()
+    .toBuffer();
+  function photoForm(intent: "save" | "remove") {
+    const form = new FormData();
+    form.set("intent", intent);
+    if (intent === "save")
+      form.set("photo", new File([new Uint8Array(input)], "picture.png"));
+    return form;
+  }
+  let currentKey: string | null = null;
+  let putSucceeds = true;
+  const uploaded: string[] = [];
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: URL, options: RequestInit) => {
+      assert.equal(
+        input.hostname,
+        "dms-synthetic-profile-pictures.s3.us-east-1.amazonaws.com",
+      );
+      assert.equal(options.method, "PUT");
+      assert.equal(new Headers(options.headers).get("if-none-match"), "*");
+      assert.equal(
+        new Headers(options.headers).get("content-type"),
+        "image/webp",
+      );
+      assert.equal(
+        new Headers(options.headers).get("cache-control"),
+        "private, no-store",
+      );
+      const image = await new Response(options.body).arrayBuffer();
+      assert.equal((await sharp(Buffer.from(image)).metadata()).format, "webp");
+      if (putSucceeds) uploaded.push(input.pathname.slice(1));
+      return new Response(null, { status: putSucceeds ? 200 : 503 });
+    },
+  );
+  queryUsers.mock.mockImplementation(async ({ text }, params = []) => {
+    assert.match(
+      text,
+      /where \("users"\."id" = \$2 and "users"\."cognito_sub" = \$3 and "users"\."photo_object_key"/,
+    );
+    const [next, id, subject, previous = null] = params;
+    assert.equal(id, applicationUser.id);
+    assert.equal(subject, sub);
+    if (next) assert.ok(uploaded.includes(String(next)));
+    if (previous !== currentKey) return { rows: [] };
+    currentKey = next === null ? null : String(next);
+    return { rows: [[id]] };
+  });
+  findUserByCognitoSub.mock.mockImplementation(async () => ({
+    ...applicationUser,
+    photoObjectKey: currentKey,
+  }));
+  const submit = (
+    expected: string | null,
+    intent: "save" | "remove",
+    subject = sub,
+  ) => submitProfilePhoto(subject, expected, idle, photoForm(intent));
+
+  assert.match(
+    renderWithAppRouter(await AccountDetails()),
+    /src="\/default-avatar\.png"/,
+  );
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal((await submit(null, "save", otherProfileId)).status, "error");
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(queryUsers.mock.callCount(), 0);
+
+  assert.equal((await submit(null, "save")).status, "saved");
+  const first = uploaded.at(-1);
+  assert.ok(first);
+  assert.ok(first.startsWith(`profile-photos/${applicationUser.id}/`));
+  assert.equal(currentKey, first);
+  const photoMarkup = renderWithAppRouter(await AccountDetails());
+  assert.match(photoMarkup, /X-Amz-Expires=60/);
+  assert.match(photoMarkup, /Remove picture/);
+
+  putSucceeds = false;
+  const writes = queryUsers.mock.callCount();
+  assert.equal((await submit(first, "save")).status, "error");
+  assert.equal(queryUsers.mock.callCount(), writes);
+  assert.equal(currentKey, first);
+  putSucceeds = true;
+  assert.equal((await submit(first, "save")).status, "saved");
+  const replacement = uploaded.at(-1);
+  assert.ok(replacement);
+  assert.notEqual(replacement, first);
+  assert.equal((await submit(first, "remove")).status, "error");
+  assert.equal(currentKey, replacement);
+
+  process.env.AWS_STORAGE_BUCKET = "invalid.bucket";
+  const fallback = renderWithAppRouter(await AccountDetails());
+  assert.match(fallback, /src="\/default-avatar\.png"/);
+  assert.match(fallback, /Remove picture/);
+  assert.equal(currentKey, replacement);
+
+  const requests = fetch.mock.callCount();
+  assert.equal((await submit(replacement, "remove")).status, "saved");
+  assert.equal(currentKey, null);
+  assert.equal(fetch.mock.callCount(), requests);
+  assert.match(
+    renderWithAppRouter(await AccountDetails()),
+    /src="\/default-avatar\.png"/,
+  );
+});
+
+test("a new application account starts with the local default picture", async () => {
+  lockUserByCognitoSub.mock.mockImplementationOnce(async () => undefined);
+  await signIn();
+  const [initial] = createProfile.mock.calls;
+  assert.ok(initial);
+  assert.equal(Object.hasOwn(initial.arguments[0], "photoObjectKey"), false);
+  assert.match(
+    renderWithAppRouter(await AccountDetails()),
+    /src="\/default-avatar\.png"/,
+  );
+});
+
+test("Cognito picture keeps the stable owner reference, preserves it on failed upload and clears it on removal", async (t) => {
+  const { submitProfilePhoto } = await import(
+    "@/features/users/server/profile-photo-actions"
+  );
+  const sharp = (await import("sharp")).default;
+  const bucket = "synthetic-profile-bucket";
+  const photoKey =
+    "profile-photos/" +
+    applicationUser.id +
+    "/c83aff2b-76a2-42ac-8254-ffd8382bd218.webp";
+  let picture = `s3://${bucket}/${photoKey}`;
+  process.env.COGNITO_PROFILE_ENABLED = "true";
+  process.env.AWS_STORAGE_BUCKET = bucket;
+  t.after(() => {
+    delete process.env.COGNITO_PROFILE_ENABLED;
+    delete process.env.AWS_STORAGE_BUCKET;
+    updateUserAttributes.mock.restore();
+  });
+  getUser.mock.mockImplementation(async () => ({
+    Username: "synthetic-user",
+    UserAttributes: [
+      { Name: "sub", Value: sub },
+      { Name: "name", Value: applicationUser.fullName },
+      ...(picture ? [{ Name: "picture", Value: picture }] : []),
+    ],
+  }));
+  await signIn();
+  queryUsers.mock.mockImplementation(async ({ text }) => ({
+    rows: text.endsWith("for update") ? [[applicationUser.id]] : [],
+  }));
+  const input = await sharp({
+    create: { width: 8, height: 8, channels: 3, background: "white" },
+  })
+    .png()
+    .toBuffer();
+  const form = new FormData();
+  form.set("intent", "save");
+  form.set("photo", new File([new Uint8Array(input)], "synthetic.png"));
+  let uploadOk = false;
+  let uploaded: string | undefined;
+  const diagnostic = t.mock.method(console, "warn", () => {});
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    assert.equal(url.hostname, `${bucket}.s3.us-east-1.amazonaws.com`);
+    if (uploadOk) uploaded = url.pathname.slice(1);
+    return uploadOk
+      ? new Response(null, { status: 200 })
+      : new Response(
+          "<Error><Code>AccessDenied</Code><Message>synthetic-private-details</Message></Error>",
+          { status: 403 },
+        );
+  });
+  const original = picture;
+  assert.match(renderWithAppRouter(await AccountDetails()), /X-Amz-Expires=60/);
+  const storageFailure = await submitProfilePhoto(
+    sub,
+    photoKey,
+    idle,
+    form,
+    original,
+  );
+  assert.equal(storageFailure.status, "error");
+  assert.equal(
+    storageFailure.message,
+    "Could not update your profile picture. Try again.",
+  );
+  assert.deepEqual(diagnostic.mock.calls.at(-1)?.arguments, [
+    "Profile picture update failed",
+    { stage: "s3-upload", code: "AccessDenied", status: 403 },
+  ]);
+  assert.equal(picture, original);
+  uploadOk = true;
+  updateUserAttributes.mock.mockImplementationOnce(async () => {
+    throw new NotAuthorizedException({
+      $metadata: {},
+      message: "synthetic-private-details",
+    });
+  });
+  const cognitoFailure = await submitProfilePhoto(
+    sub,
+    photoKey,
+    idle,
+    form,
+    original,
+  );
+  assert.equal(cognitoFailure.status, "error");
+  assert.equal(cognitoFailure.message, storageFailure.message);
+  assert.deepEqual(diagnostic.mock.calls.at(-1)?.arguments, [
+    "Profile picture update failed",
+    { stage: "cognito-write", code: "NotAuthorizedException" },
+  ]);
+  assert.equal(picture, original);
+  updateUserAttributes.mock.mockImplementationOnce(async ({ input }) => {
+    assert.ok(uploaded);
+    assert.deepEqual(input.UserAttributes, [
+      { Name: "picture", Value: `s3://${bucket}/${uploaded}` },
+    ]);
+    picture = String(input.UserAttributes?.[0]?.Value);
+    return {};
+  });
+  assert.equal(
+    (await submitProfilePhoto(sub, photoKey, idle, form, original)).status,
+    "saved",
+  );
+  assert.notEqual(picture, original);
+  assert.ok(uploaded);
+  const clear = new FormData();
+  clear.set("intent", "remove");
+  assert.equal(
+    (await submitProfilePhoto(sub, photoKey, idle, clear, original)).status,
+    "error",
+  );
+  updateUserAttributes.mock.mockImplementationOnce(async ({ input }) => {
+    assert.deepEqual(input.UserAttributes, [{ Name: "picture", Value: "" }]);
+    picture = "";
+    return {};
+  });
+  assert.equal(
+    (await submitProfilePhoto(sub, uploaded, idle, clear, picture)).status,
+    "saved",
+  );
+  assert.match(
+    renderWithAppRouter(await AccountDetails()),
+    /src="\/default-avatar\.png"/,
+  );
+});
+
 for (const [role, path, workspace] of dashboardRoutes) {
   test(`${role} can update only their own display name while keeping their account time zone`, async () => {
     useCognitoRole(role);
@@ -2842,7 +3284,9 @@ for (const [role, path, workspace] of dashboardRoutes) {
     await signIn(authResult(), path);
     assert.equal(setCookie.mock.callCount(), 4);
     const account = renderWithAppRouter(await AccountDetails());
-    assert.equal(account.match(/<button\b/g)?.length, 1);
+    assert.match(account, /<button[^>]*>Upload picture<\/button>/);
+    assert.match(account, /src="\/default-avatar\.png"/);
+    assert.doesNotMatch(account, /Remove picture/);
     assert.match(account, /<button[^>]*>Edit profile<\/button>/);
 
     assert.doesNotMatch(
@@ -2910,7 +3354,7 @@ for (const [role, path, workspace] of dashboardRoutes) {
         header,
         /<button\b[^>]*type="button"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"/,
       );
-      assert.match(header, /data-slot="avatar-fallback"[^>]*>EN<\/span>/);
+      assert.match(header, /src="\/default-avatar\.png"/);
       if (role === "PATIENT") {
         assert.match(markup, /aria-label="Patient bottom navigation"/);
         assert.doesNotMatch(header, /Open workspace navigation/);
@@ -3057,6 +3501,7 @@ test("Account reads the newly signed-in user's profile and rejects a previous us
     cognitoSub: otherProfileId,
     fullName: "Second Synthetic Account",
     timezone: "America/Toronto",
+    photoObjectKey: null,
   };
   useCognitoRole("DOCTOR");
   getUser.mock.mockImplementation(async () => ({
@@ -3130,7 +3575,7 @@ test("the authenticated layout reads the desktop sidebar preference on reload", 
   assert.match(markup, /Account menu for Established Patient Name/);
 });
 
-test("the profile avatar uses whole initials from the authenticated user's name", async () => {
+test("an existing user with no photo renders the bundled default avatar", async () => {
   await signIn();
   findUserByCognitoSub.mock.mockImplementationOnce(async () => ({
     ...applicationUser,
@@ -3138,10 +3583,10 @@ test("the profile avatar uses whole initials from the authenticated user's name"
   }));
 
   const markup = await renderDashboardLayout(null);
-  assert.match(markup, /data-slot="avatar-fallback"[^>]*>E\u0301李<\/span>/);
+  assert.match(markup, /src="\/default-avatar\.png"/);
 });
 
-test("the header uses an accessible display fallback and verified email initial when the account name is blank", async () => {
+test("the header keeps the default avatar and accessible label when the account name is blank", async () => {
   await signIn();
   findUserByCognitoSub.mock.mockImplementationOnce(async () => ({
     ...applicationUser,
@@ -3150,7 +3595,7 @@ test("the header uses an accessible display fallback and verified email initial 
 
   const markup = await renderDashboardLayout(null);
   assert.match(markup, /aria-label="Account menu for Signed-in user"/);
-  assert.match(markup, /data-slot="avatar-fallback"[^>]*>P<\/span>/);
+  assert.match(markup, /src="\/default-avatar\.png"/);
 });
 
 test("a renewable or signed-out session renders no role navigation", async () => {
@@ -4034,7 +4479,15 @@ const patientOnboardingInput = {
   dateOfBirth: "2000-02-29",
   diabetesType: "UNKNOWN",
 } as const;
-const patientInitialProfileRow = [null, "UNKNOWN", null, null, null, null];
+const patientInitialProfileRow = [
+  null,
+  "UNKNOWN",
+  null,
+  null,
+  null,
+  null,
+  null,
+];
 const patientCompleteProfileRow = [
   "2000-02-29",
   "UNKNOWN",
@@ -4042,7 +4495,58 @@ const patientCompleteProfileRow = [
   null,
   null,
   "2026-12-16T12:00:00.000Z",
+  null,
 ];
+
+test("Cognito mode allows clinical onboarding without a DOB and rejects personal fields on health actions", async (t) => {
+  process.env.COGNITO_PROFILE_ENABLED = "true";
+  t.after(() => {
+    delete process.env.COGNITO_PROFILE_ENABLED;
+  });
+  getUser.mock.mockImplementation(async () => ({
+    Username: "synthetic-user",
+    UserAttributes: [
+      { Name: "sub", Value: sub },
+      { Name: "name", Value: applicationUser.fullName },
+    ],
+  }));
+  await signIn();
+  assert.equal(
+    (await submitPatientProfile(idle, { dateOfBirth: "2000-01-01" })).status,
+    "error",
+  );
+  assert.equal(
+    (await submitPatientProfile(idle, { contactNumber: "+9779800000000" }))
+      .status,
+    "error",
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.endsWith("for update"))
+      return { rows: [patientInitialProfileRow] };
+    if (text.startsWith('update "patient_profiles"')) {
+      assert.deepEqual(params, ["UNKNOWN", applicationUser.id]);
+      assert.doesNotMatch(
+        text.split(" where ")[0],
+        /date_of_birth|contact_number/,
+      );
+      return {
+        rows: [
+          [null, "UNKNOWN", null, null, null, "2026-12-16T12:00:00Z", null],
+        ],
+      };
+    }
+    return { rows: [] };
+  });
+  await assert.rejects(
+    submitPatientOnboarding(idle, { diabetesType: "UNKNOWN" }),
+    (error: unknown) =>
+      error instanceof Error &&
+      "digest" in error &&
+      typeof error.digest === "string" &&
+      /NEXT_REDIRECT;(push|replace);\/patient\/profile;/.test(error.digest),
+  );
+});
 
 test("patient health reads and mutations deny signed-out and disabled accounts", async () => {
   const denied = async () => {
@@ -4181,6 +4685,105 @@ test("the onboarding form starts with saved personal details and a way to comple
   assert.equal(queryUsers.mock.callCount(), 1);
 });
 
+test("Cognito suggests an unconfirmed calendar birthdate and later sign-in keeps the saved name and DOB", async () => {
+  getUser.mock.mockImplementation(async () => ({
+    Username: "synthetic-user",
+    UserAttributes: [
+      { Name: "sub", Value: sub },
+      { Name: "birthdate", Value: "2001-03-04" },
+    ],
+  }));
+  await signIn();
+  let storedRow = patientInitialProfileRow;
+  const updatedName = "Synthetic Edited Name";
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.startsWith('update "users"')) {
+      assert.deepEqual(params, [updatedName, applicationUser.id, sub]);
+      return { rows: [[applicationUser.id]] };
+    }
+    if (text.startsWith('update "patient_profiles"')) {
+      assert.deepEqual(params, ["2000-02-29", "UNKNOWN", applicationUser.id]);
+      storedRow = patientCompleteProfileRow;
+    }
+    return { rows: [storedRow] };
+  });
+  const suggested = renderWithAppRouter(
+    await PatientHealthPage({ mode: "onboarding" }),
+  );
+  assert.match(suggested, /value="2001-03-04"/);
+  assert.equal(storedRow[0], null);
+  await assert.rejects(
+    submitPatientOnboarding(idle, patientOnboardingInput),
+    (error: unknown) =>
+      error instanceof Error &&
+      "digest" in error &&
+      typeof error.digest === "string" &&
+      /NEXT_REDIRECT;(push|replace);\/patient\/profile;/.test(error.digest),
+  );
+  assert.equal(
+    (await submitProfile(sub, idle, profileForm(updatedName))).status,
+    "saved",
+  );
+  findUserByCognitoSub.mock.mockImplementation(async () => ({
+    ...applicationUser,
+    fullName: updatedName,
+  }));
+  lockUserByCognitoSub.mock.mockImplementation(async () => ({
+    ...applicationUser,
+    fullName: updatedName,
+  }));
+  await signIn();
+  const account = renderWithAppRouter(await AccountDetails());
+  const health = renderWithAppRouter(
+    await PatientHealthPage({ mode: "profile" }),
+  );
+  assert.match(account, /Synthetic Edited Name/);
+  assert.match(health, /value="2000-02-29"/);
+  assert.doesNotMatch(health, /2001-03-04/);
+});
+
+test("the contact number is normalized, cleared, and restricted to the signed-in patient's row", async () => {
+  await signIn();
+  const contact = "+977 980-000-0000";
+  assert.equal(
+    (
+      await submitPatientProfile(idle, {
+        contactNumber: contact,
+        userId: otherProviderId,
+      })
+    ).status,
+    "error",
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+  let contactNumber: string | null = null;
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.endsWith("for update")) {
+      assert.deepEqual(params, [applicationUser.id]);
+    }
+    if (text.startsWith('update "patient_profiles"')) {
+      assert.match(
+        text,
+        /set "contact_number" = \$1 where "patient_profiles"\."user_id" = \$2/,
+      );
+      assert.equal(params?.[1], applicationUser.id);
+      contactNumber = params?.[0] === null ? null : String(params?.[0]);
+    }
+    return {
+      rows: [[...patientCompleteProfileRow.slice(0, -1), contactNumber]],
+    };
+  });
+  const saved = await submitPatientProfile(idle, { contactNumber: contact });
+  assert.equal(
+    saved.status === "saved" && saved.profile.contactNumber,
+    "+9779800000000",
+  );
+  const cleared = await submitPatientProfile(idle, { contactNumber: "" });
+  assert.equal(
+    cleared.status === "saved" && cleared.profile.contactNumber,
+    null,
+  );
+});
+
 test("incomplete profile details hide default UNKNOWN and require explicit onboarding", async () => {
   await signIn();
   queryUsers.mock.mockImplementationOnce(async () => ({
@@ -4268,6 +4871,7 @@ test("the health profile edit action returns current values and refreshes the pa
       diagnosisDate: null,
       heightCm: "172.00",
       weightKg: null,
+      contactNumber: null,
     },
   });
   assert.equal(refresh.mock.callCount(), 1);

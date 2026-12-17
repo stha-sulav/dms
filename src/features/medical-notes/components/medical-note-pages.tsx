@@ -5,6 +5,7 @@ import { AuthorizationError } from "@/features/authorization/server/authorizatio
 import { getProviderRecordAccess } from "@/features/authorization/server/patient-record-access";
 import { AssignedPatientDirectory } from "@/features/care-assignments/components/assigned-patient-directory";
 import { listMyAssignedPatients } from "@/features/care-assignments/server/assigned-patient-service";
+import { reportServerError } from "@/server/report-server-error";
 import { BrowserTime } from "@/shared/components/browser-time";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import {
@@ -28,6 +29,11 @@ function pageNumber(page?: string | string[]) {
 }
 
 const loadFailure = { status: "unavailable" } as const;
+
+function reportMedicalNotesLoadFailure(error: unknown) {
+  reportServerError("Load medical notes failed", error);
+  return loadFailure;
+}
 const linkStyle = "text-sm font-medium underline underline-offset-4";
 
 function HistoryUnavailable() {
@@ -144,7 +150,7 @@ export async function DoctorPatientMedicalNotes({
     (error: unknown) =>
       error instanceof AuthorizationError
         ? ({ status: error.code } as const)
-        : loadFailure,
+        : reportMedicalNotesLoadFailure(error),
   );
   if (result.status === "unauthenticated") redirect("/login");
   if (result.status === "renewable")
@@ -194,7 +200,7 @@ export async function PatientMedicalFeedback({
 }) {
   const page = pageNumber((await searchParams).page);
   const result = await readPatientMedicalFeedback(page).catch(
-    () => loadFailure,
+    reportMedicalNotesLoadFailure,
   );
   if (result.status === "unauthenticated") redirect("/login");
   if (result.status === "unavailable") return <HistoryUnavailable />;

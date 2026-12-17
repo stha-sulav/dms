@@ -91,7 +91,7 @@ export async function submitPasswordReset(
           password: [
             outcome === "password-reused"
               ? "Choose a password you have not used recently."
-              : "Cognito rejected this password. Try another password that meets the requirements.",
+              : "This password doesn't meet the requirements. Try a different one.",
           ],
         },
       };

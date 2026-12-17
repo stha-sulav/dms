@@ -1,3 +1,4 @@
+import { reportServerError } from "@/server/report-server-error";
 import { TodayFilter } from "@/shared/components/today-filter";
 import { todayInTimezone } from "@/shared/lib/patient-date-time";
 import { readRecentGlucose } from "../server/glucose-repository";
@@ -11,12 +12,12 @@ export async function GlucoseHistory({
   today?: string | string[];
 }) {
   const day = todayInTimezone(today);
-  const readings = await readRecentGlucose(userId, day?.range).catch(() => {
-    console.warn("Glucose reading storage unavailable", {
-      operation: "read-history",
-    });
-    return null;
-  });
+  const readings = await readRecentGlucose(userId, day?.range).catch(
+    (error) => {
+      reportServerError("Read glucose reading history failed", error);
+      return null;
+    },
+  );
 
   return (
     <div className="space-y-4">

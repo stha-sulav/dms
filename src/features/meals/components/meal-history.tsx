@@ -1,3 +1,4 @@
+import { reportServerError } from "@/server/report-server-error";
 import { TodayFilter } from "@/shared/components/today-filter";
 import { todayInTimezone } from "@/shared/lib/patient-date-time";
 import { readRecentMeals } from "../server/meal-repository";
@@ -11,8 +12,8 @@ export async function MealHistory({
   today?: string | string[];
 }) {
   const day = todayInTimezone(today);
-  const meals = await readRecentMeals(userId, day?.range).catch(() => {
-    console.warn("Meal storage unavailable", { operation: "read-history" });
+  const meals = await readRecentMeals(userId, day?.range).catch((error) => {
+    reportServerError("Read meal history failed", error);
     return null;
   });
 

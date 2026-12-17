@@ -1,3 +1,4 @@
+import { reportServerError } from "@/server/report-server-error";
 import "server-only";
 
 import { randomUUID } from "node:crypto";
@@ -47,7 +48,8 @@ async function readAsAdmin<T>(
       result =
         cognito && refs ? await read(refs, cognito) : { status: "unavailable" };
     }
-  } catch {
+  } catch (error) {
+    reportServerError("Load assignment directory failed", error);
     result = { status: "unavailable" };
   }
   if (result.status === "ready") return result;

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { hasActionOrigin } from "@/features/auth/server/auth-action-origin";
 import { requirePermission } from "@/features/authorization/server/authorization";
 import { patientPrescriptionsPath } from "@/features/prescriptions/prescription-paths";
+import { reportServerError } from "@/server/report-server-error";
 import { adherenceSchema } from "../adherence-schema";
 import { recordAdherence } from "./adherence-repository";
 
@@ -41,7 +42,8 @@ export async function saveAdherence(input: unknown) {
       if (result === "duplicate") revalidatePath(patientPrescriptionsPath);
       return { status: "error", message: messages[result] } as const;
     }
-  } catch {
+  } catch (error) {
+    reportServerError("Save medication adherence failed", error);
     return saveFailed;
   }
 

@@ -16,6 +16,7 @@ import {
   ListUsersCommand,
   RespondToAuthChallengeCommand,
   RevokeTokenCommand,
+  UpdateUserAttributesCommand,
   VerifyUserAttributeCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { FetchError } from "aws-jwt-verify/error";
@@ -85,7 +86,7 @@ export const confirmReset = mock.fn(async (_command) => ({}));
 
 /**
  * @param {GetUserCommand} _command
- * @returns {Promise<Pick<import("@aws-sdk/client-cognito-identity-provider").GetUserCommandOutput, "UserAttributes" | "Username">>}
+ * @returns {Promise<Omit<import("@aws-sdk/client-cognito-identity-provider").GetUserCommandOutput, "$metadata">>}
  */
 async function getCurrentUser(_command) {
   return {
@@ -94,6 +95,13 @@ async function getCurrentUser(_command) {
   };
 }
 export const getUser = mock.fn(getCurrentUser);
+/** @param {UpdateUserAttributesCommand} _command
+ * @returns {Promise<Omit<import("@aws-sdk/client-cognito-identity-provider").UpdateUserAttributesCommandOutput, "$metadata">>}
+ */
+async function updateAttributes(_command) {
+  throw new Error("Unexpected profile update");
+}
+export const updateUserAttributes = mock.fn(updateAttributes);
 /** @param {AdminListGroupsForUserCommand} _command
  * @returns {Promise<Pick<import("@aws-sdk/client-cognito-identity-provider").AdminListGroupsForUserCommandOutput, "Groups" | "NextToken">>}
  */
@@ -199,6 +207,8 @@ const connection = {
         return createProfessional(command);
       if (command instanceof AdminAddUserToGroupCommand)
         return addToGroup(command);
+      if (command instanceof UpdateUserAttributesCommand)
+        return updateUserAttributes(command);
       if (command instanceof GetUserAttributeVerificationCodeCommand)
         return requestProfessionalCode(command);
       if (command instanceof VerifyUserAttributeCommand)
@@ -247,10 +257,14 @@ export const applicationUser = {
   id: "9531065a-8046-49eb-be99-69620e979e76",
   cognitoSub: "d7757457-2039-45d6-9094-0148b0320340",
   fullName: "Established Patient Name",
+  photoObjectKey: null,
   timezone: "UTC",
 };
 
-/** @param {string} sub */
+/**
+ * @param {string} sub
+ * @returns {Promise<Omit<import("../../users/server/user-repository").ApplicationUser, "photoObjectKey"> & { photoObjectKey?: string | null } | undefined>}
+ */
 async function lookupUser(sub) {
   return sub === applicationUser.cognitoSub ? applicationUser : undefined;
 }
@@ -300,16 +314,28 @@ export async function headers() {
 export const refresh = mock.fn();
 export const revalidatePath = mock.fn();
 
+export function defaultProvider() {
+  return async () => ({
+    accessKeyId: "SYNTHETIC_KEY_ID",
+    secretAccessKey: "synthetic-s3-signing-key",
+    sessionToken: "synthetic-lab-session",
+  });
+}
+
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (
       (specifier === "aws-jwt-verify/jwk" &&
         context.parentURL !== import.meta.url) ||
+      (specifier === "@aws-sdk/credential-provider-node" &&
+        context.parentURL?.endsWith("/profile-photo-storage.ts")) ||
       ["@/db", "@/server/aws/cognito-client", "next/headers"].includes(
         specifier,
       ) ||
       (specifier === "next/cache" &&
         (context.parentURL?.endsWith("/profile-actions.ts") ||
+          context.parentURL?.endsWith("/profile-photo-actions.ts") ||
+          context.parentURL?.endsWith("/phone-profile-actions.ts") ||
           context.parentURL?.endsWith("/patient-profile-actions.ts") ||
           context.parentURL?.endsWith("/glucose-actions.ts") ||
           context.parentURL?.endsWith("/meal-actions.ts") ||

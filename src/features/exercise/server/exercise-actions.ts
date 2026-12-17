@@ -7,6 +7,7 @@ import {
   AuthorizationError,
   requirePermission,
 } from "@/features/authorization/server/authorization";
+import { reportServerError } from "@/server/report-server-error";
 import {
   type LogExerciseInput,
   logExerciseSchema,
@@ -72,7 +73,7 @@ async function saveExercise(
     if (error instanceof AuthorizationError)
       return error.code === "unavailable" ? saveFailed : accessFailed;
 
-    console.warn("Exercise storage unavailable", { operation });
+    reportServerError(operation, error);
     return saveFailed;
   }
 
@@ -124,9 +125,7 @@ export async function submitExerciseDeletion(
     if (error instanceof AuthorizationError)
       return error.code === "unavailable" ? deleteFailed : accessFailed;
 
-    console.warn("Exercise storage unavailable", {
-      operation: "delete-exercise",
-    });
+    reportServerError("Delete exercise entry failed", error);
     return deleteFailed;
   }
 

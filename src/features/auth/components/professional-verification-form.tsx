@@ -9,7 +9,7 @@ import {
 } from "../server/professional-verification-actions";
 
 const messages: Record<string, string> = {
-  sent: "Cognito accepted the code request. Check your inbox.",
+  sent: "Check your inbox for a verification code.",
   cooldown:
     "Wait before trying again. You can request another code after 60 seconds.",
   "invalid-code": "Enter the six-digit code from your email.",
@@ -19,7 +19,7 @@ const messages: Record<string, string> = {
   denied:
     "Your account could not be verified. Return to sign-in or contact your administrator.",
   unconfirmed:
-    "Cognito could not confirm the request. Check your inbox before requesting another code.",
+    "We couldn?t confirm the request. Check your inbox before requesting another code.",
   unavailable: "Verification is temporarily unavailable. Try again shortly.",
 };
 

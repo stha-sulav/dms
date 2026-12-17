@@ -3,7 +3,12 @@ import "server-only";
 import { cookies } from "next/headers";
 import { cache } from "react";
 import { professionalProvisioningEnabled } from "@/features/admin-users/server/professional-provisioning";
-import { getDashboardPath } from "@/features/authorization/role-policy";
+import {
+  getDashboardPath,
+  hasPermission,
+} from "@/features/authorization/role-policy";
+import { readCognitoProfile } from "@/features/users/server/cognito-profile";
+import { projectCognitoName } from "@/features/users/server/user-repository";
 import {
   getApplicationProfile,
   synchronizeUser,
@@ -12,6 +17,7 @@ import {
   type VerifiedTokens,
   verifyCognitoTokens,
 } from "@/server/auth/cognito-tokens";
+import { cognitoProfileEnabled } from "@/server/config/profile-config";
 import { readSessionKey } from "@/server/config/session-config";
 import type { LoginInput } from "../schemas/login-schema";
 import type { PasswordChallengeInput } from "../schemas/password-challenge-schema";
@@ -88,7 +94,9 @@ async function inspectSession(
           if (enabled.status !== "enabled")
             return { status: "denied" } as const;
         }
-        return authorized;
+        return authorized.status === "authenticated"
+          ? { ...authorized, accessToken: access, verified }
+          : authorized;
       }
       case "expired":
         break;
@@ -113,7 +121,13 @@ async function authorizeSession(
     return { status: access.status } as const;
   }
   if (access.status !== "allowed") return access;
-  const { identity } = verified;
+  const profile = readCognitoProfile(access.account.attributes);
+  const useCognito = cognitoProfileEnabled();
+  const identity = useCognito
+    ? { ...verified.identity, name: profile.name, birthdate: profile.birthdate }
+    : profile.birthdate && access.role === "PATIENT"
+      ? { ...verified.identity, birthdate: profile.birthdate }
+      : verified.identity;
   const account = newProfile
     ? await synchronizeUser(identity, access.role, newProfile.timezone)
     : await getApplicationProfile(identity);
@@ -126,11 +140,34 @@ async function authorizeSession(
       reportSignInFailure("PostgreSQL profile synchronization", account.status);
     return { status: account.status } as const;
   }
+  const user = useCognito
+    ? {
+        ...account.user,
+        fullName: profile.name ?? "",
+        timezone: profile.zoneinfo ?? "UTC",
+        photoObjectKey: null,
+      }
+    : account.user;
+  if (useCognito && profile.name && profile.name !== account.user.fullName) {
+    await projectCognitoName(
+      user.id,
+      identity.sub,
+      account.user.fullName,
+      profile.name,
+    ).catch(() => false);
+  }
+  const details: { cognitoProfile?: typeof profile & { usesSmsMfa: boolean } } =
+    useCognito
+      ? {
+          cognitoProfile: { ...profile, usesSmsMfa: access.account.usesSmsMfa },
+        }
+      : {};
   return {
     status: "authenticated",
     identity,
-    user: account.user,
+    user,
     role: access.role,
+    ...details,
   } as const;
 }
 
@@ -140,7 +177,14 @@ type Session =
 
 export const getSession = cache(async (): Promise<Session> => {
   const session = await inspectSession(await cookies());
-  if (session.status === "authenticated") return session;
+  if (session.status === "authenticated") {
+    const {
+      accessToken: _accessToken,
+      verified: _verified,
+      ...publicSession
+    } = session;
+    return publicSession;
+  }
   return { status: session.status };
 });
 
@@ -148,8 +192,34 @@ export async function getFreshEnabledSession(
   options: { requireVerifiedEmail?: boolean } = {},
 ): Promise<Session> {
   const session = await inspectSession(await cookies(), options);
-  if (session.status === "authenticated") return session;
+  if (session.status === "authenticated") {
+    const {
+      accessToken: _accessToken,
+      verified: _verified,
+      ...publicSession
+    } = session;
+    return publicSession;
+  }
   return { status: session.status };
+}
+
+export async function getCognitoProfileEditor(subject: string) {
+  if (!cognitoProfileEnabled()) return undefined;
+  const session = await inspectSession(await cookies());
+  if (
+    session.status !== "authenticated" ||
+    session.identity.sub !== subject ||
+    !hasPermission(session.role, "profile:manage-own") ||
+    !session.cognitoProfile
+  )
+    return undefined;
+  return {
+    token: session.accessToken,
+    verified: session.verified,
+    userId: session.user.id,
+    role: session.role,
+    profile: session.cognitoProfile,
+  };
 }
 
 export async function startSession(credentials: LoginInput, timezone?: string) {

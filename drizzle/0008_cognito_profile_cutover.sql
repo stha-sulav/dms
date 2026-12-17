@@ -1,0 +1,2 @@
+ALTER TABLE "patient_profiles" DROP CONSTRAINT "chk_patient_profiles_diagnosis_date";--> statement-breakpoint
+ALTER TABLE "patient_profiles" DROP CONSTRAINT "chk_patient_profiles_onboarding_birth_date";

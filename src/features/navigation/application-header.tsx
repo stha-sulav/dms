@@ -12,26 +12,13 @@ const ROLE_LABELS = {
   ADMIN: "Administrator",
 } satisfies Record<ApplicationRole, string>;
 
-const initialsSegmenter = new Intl.Segmenter("und", {
-  granularity: "grapheme",
-});
-
-function getInitials(fullName: string, email: string) {
-  const words = fullName.trim().split(/\s+/);
-  const first = words[0] || email;
-  const last = words.length > 1 ? words.at(-1) : undefined;
-
-  return [first, last]
-    .map((word) => {
-      if (!word) return "";
-      return initialsSegmenter.segment(word).containing(0)?.segment ?? "";
-    })
-    .join("")
-    .toUpperCase();
-}
-
 type ApplicationHeaderProps = {
-  profile?: { fullName: string; email: string; role: ApplicationRole };
+  profile?: {
+    fullName: string;
+    email: string;
+    role: ApplicationRole;
+    photoUrl?: string;
+  };
   hasDesktopSidebar?: boolean;
   navigation?: ReactNode;
   breadcrumbs?: ReactNode;
@@ -71,7 +58,7 @@ export function ApplicationHeader({
         <UserProfileMenu
           email={profile.email}
           fullName={displayName}
-          initials={getInitials(profile.fullName, profile.email)}
+          photoUrl={profile.photoUrl}
           logoutAction={submitLogout}
           roleLabel={ROLE_LABELS[profile.role]}
         />

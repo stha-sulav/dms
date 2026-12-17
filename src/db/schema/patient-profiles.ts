@@ -6,6 +6,7 @@ import {
   pgTable,
   timestamp,
   uuid,
+  varchar,
 } from "drizzle-orm/pg-core";
 import { diabetesTypeEnum } from "./enums";
 import { users } from "./users";
@@ -22,6 +23,7 @@ export const patientProfiles = pgTable(
         onUpdate: "no action",
       }),
     dateOfBirth: date("date_of_birth"),
+    contactNumber: varchar("contact_number", { length: 16 }),
     diabetesType: diabetesTypeEnum("diabetes_type")
       .notNull()
       .default("UNKNOWN"),
@@ -41,19 +43,15 @@ export const patientProfiles = pgTable(
       .defaultNow(),
   },
   (table) => [
+    check(
+      "chk_patient_profiles_contact_number",
+      sql`${table.contactNumber} ~ '^[+][1-9][0-9]{6,14}$'`,
+    ),
     check("chk_patient_profiles_height_positive", sql`(${table.heightCm} > 0)`),
     check("chk_patient_profiles_weight_positive", sql`(${table.weightKg} > 0)`),
     check(
       "chk_patient_profiles_glucose_targets",
       sql`( (${table.targetGlucoseMin} IS NULL AND ${table.targetGlucoseMax} IS NULL) OR (${table.targetGlucoseMin} IS NOT NULL AND ${table.targetGlucoseMax} IS NOT NULL AND ${table.targetGlucoseMin} > 0 AND ${table.targetGlucoseMax} > ${table.targetGlucoseMin}) )`,
-    ),
-    check(
-      "chk_patient_profiles_diagnosis_date",
-      sql`(${table.diagnosisDate} IS NULL OR ${table.dateOfBirth} IS NULL OR ${table.diagnosisDate} >= ${table.dateOfBirth})`,
-    ),
-    check(
-      "chk_patient_profiles_onboarding_birth_date",
-      sql`(${table.onboardingCompletedAt} IS NULL OR ${table.dateOfBirth} IS NOT NULL)`,
     ),
   ],
 );

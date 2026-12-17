@@ -2,7 +2,7 @@ export const passwordChallengeMessages = {
   expired:
     "This password setup attempt is no longer available. Sign in again to continue.",
   rejected:
-    "Cognito could not complete password setup. Sign in again or contact your account administrator for help.",
+    "We couldn?t complete password setup. Sign in again or contact your account administrator for help.",
   policy:
     "Your new password did not meet the account password policy. Sign in with your temporary password and choose a different password.",
   throttled: "Too many attempts. Wait a few minutes, then sign in again.",

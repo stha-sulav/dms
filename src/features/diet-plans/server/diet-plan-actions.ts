@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { hasActionOrigin } from "@/features/auth/server/auth-action-origin";
 import { AuthorizationError } from "@/features/authorization/server/authorization";
+import { reportServerError } from "@/server/report-server-error";
 import {
   assignedPatientDietPlansPath,
   patientDietPlansPath,
@@ -49,6 +50,7 @@ export async function saveDietPlan(input: unknown) {
   } catch (error) {
     if (error instanceof AuthorizationError && error.code !== "unavailable")
       return denied;
+    reportServerError("Save diet plan failed", error);
     return uncertain;
   }
 }

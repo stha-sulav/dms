@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useTheme } from "next-themes";
 import { useId } from "react";
 import { useFormStatus } from "react-dom";
-import { Avatar, AvatarFallback } from "@/shared/components/ui/avatar";
+import { ProfileAvatar } from "@/shared/components/profile-avatar";
 import { Button } from "@/shared/components/ui/button";
 import {
   DropdownMenu,
@@ -47,7 +47,7 @@ function SignOutMenuItem({ formId }: { formId: string }) {
 type UserProfileMenuProps = {
   email: string;
   fullName: string;
-  initials: string;
+  photoUrl?: string;
   roleLabel: string;
   logoutAction: () => Promise<void>;
 };
@@ -55,7 +55,7 @@ type UserProfileMenuProps = {
 export function UserProfileMenu({
   email,
   fullName,
-  initials,
+  photoUrl,
   roleLabel,
   logoutAction,
 }: UserProfileMenuProps) {
@@ -80,11 +80,7 @@ export function UserProfileMenu({
             />
           }
         >
-          <Avatar aria-hidden="true">
-            <AvatarFallback className="bg-primary-soft font-semibold text-primary-soft-foreground">
-              {initials}
-            </AvatarFallback>
-          </Avatar>
+          <ProfileAvatar url={photoUrl} />
           <span className="hidden min-w-0 text-start sm:block">
             <span className="block truncate text-dms-label">{fullName}</span>
             <span className="block truncate text-dms-caption text-muted-foreground">

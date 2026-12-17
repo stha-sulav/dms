@@ -12,7 +12,7 @@ const required = {
   dateOfBirth: "2000-02-29",
   diabetesType: "UNKNOWN",
 } as const;
-const initializedRow = [null, "UNKNOWN", null, null, null, null];
+const initializedRow = [null, "UNKNOWN", null, null, null, null, null];
 const completedAt = "2026-12-16T12:00:00.000Z";
 const completedRow = [
   required.dateOfBirth,
@@ -21,6 +21,7 @@ const completedRow = [
   null,
   null,
   completedAt,
+  null,
 ];
 const updateSql = /^update "patient_profiles"/;
 const beginSql = /^begin isolation level read committed$/;
@@ -45,6 +46,7 @@ test("profile reads use the verified internal user ID, omit protected fields and
       diagnosisDate: null,
       heightCm: null,
       weightKg: null,
+      contactNumber: null,
     },
   });
   queryUsers.mock.mockImplementationOnce(async () => ({ rows: [] }));
@@ -204,6 +206,7 @@ test("profile edits patch only supplied fields and preserve the stored completio
     "180.00",
     "75.00",
     completedAt,
+    null,
   ];
   const updated = [
     required.dateOfBirth,
@@ -212,6 +215,7 @@ test("profile edits patch only supplied fields and preserve the stored completio
     null,
     "76.50",
     completedAt,
+    null,
   ];
   queryUsers.mock.mockImplementation(async ({ text }, params) => {
     if (text.endsWith("for update")) return { rows: [current] };
@@ -240,6 +244,7 @@ test("profile edits patch only supplied fields and preserve the stored completio
         diagnosisDate: "2010-03-01",
         heightCm: null,
         weightKg: "76.50",
+        contactNumber: null,
       },
     },
   );
@@ -256,6 +261,7 @@ test("date edits are checked against the latest stored dates while the row is lo
             null,
             null,
             completedAt,
+            null,
           ],
         ]
       : [],

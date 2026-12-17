@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
+import { reportServerError } from "@/server/report-server-error";
 import { BrowserTime } from "@/shared/components/browser-time";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { Badge } from "@/shared/components/ui/badge";
@@ -20,9 +21,10 @@ export async function NotificationInbox({
     typeof rawPage === "string" && /^[1-9]\d{0,5}$/.test(rawPage)
       ? Number(rawPage)
       : 1;
-  const result = await readMyNotifications(page).catch(
-    () => ({ status: "load-error" }) as const,
-  );
+  const result = await readMyNotifications(page).catch((error) => {
+    reportServerError("Load notifications failed", error);
+    return { status: "load-error" } as const;
+  });
   if (result.status === "unauthenticated") redirect("/login");
   if (result.status === "load-error")
     return (

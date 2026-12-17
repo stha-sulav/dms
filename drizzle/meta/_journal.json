@@ -43,6 +43,20 @@
       "when": 1797428327939,
       "tag": "0006_care_assignment_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797497844644,
+      "tag": "0007_profile_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797500640772,
+      "tag": "0008_cognito_profile_cutover",
+      "breakpoints": true
     }
   ]
 }

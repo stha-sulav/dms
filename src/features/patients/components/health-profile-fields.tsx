@@ -21,9 +21,11 @@ export type ProfileDraft = Record<PatientProfileField, string>;
 export function profileDraft(
   profile: HealthProfile | undefined,
   onboarding: boolean,
+  suggestedBirthDate?: string,
 ): ProfileDraft {
   return {
-    dateOfBirth: profile?.dateOfBirth ?? "",
+    dateOfBirth: profile?.dateOfBirth ?? suggestedBirthDate ?? "",
+    contactNumber: profile?.contactNumber ?? "",
     diabetesType: onboarding ? "" : (profile?.diabetesType ?? ""),
     diagnosisDate: profile?.diagnosisDate ?? "",
     heightCm: profile?.heightCm ?? "",
@@ -70,6 +72,34 @@ export function BirthField({
           required
           type="date"
           value={draft.dateOfBirth}
+        />
+      )}
+    </FormField>
+  );
+}
+
+export function ContactNumberField({
+  draft,
+  errors,
+  disabled,
+  change,
+}: FieldsProps) {
+  return (
+    <FormField error={errors?.contactNumber?.[0]} label="Contact number">
+      {({ labelId: _labelId, ...field }) => (
+        <Input
+          {...field}
+          autoComplete="tel"
+          className="h-11"
+          maxLength={40}
+          name="contactNumber"
+          onChange={(event) =>
+            change("contactNumber", event.currentTarget.value)
+          }
+          placeholder="+977"
+          readOnly={disabled}
+          type="tel"
+          value={draft.contactNumber}
         />
       )}
     </FormField>

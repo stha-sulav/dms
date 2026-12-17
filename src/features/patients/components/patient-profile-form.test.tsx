@@ -11,11 +11,17 @@ const profile = {
   diagnosisDate: "2012-06-01",
   heightCm: "171.00",
   weightKg: null,
+  contactNumber: null,
 } as const;
 
 test("an existing draft prefills health fields but requires an explicit diabetes type at setup", () => {
   const draft = profileDraft(profile, true);
-  assert.deepEqual(draft, { ...profile, diabetesType: "", weightKg: "" });
+  assert.deepEqual(draft, {
+    ...profile,
+    diabetesType: "",
+    weightKg: "",
+    contactNumber: "",
+  });
   const markup = renderToStaticMarkup(
     <DiabetesFields
       change={() => {}}

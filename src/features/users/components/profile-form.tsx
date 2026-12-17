@@ -5,11 +5,16 @@ import { FormActions } from "@/shared/components/form-actions";
 import { FormField } from "@/shared/components/form-layout";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
+import { getBrowserTimezone } from "@/shared/lib/patient-date-time";
 import type { ProfileInput } from "../schemas/profile-schema";
 import type { ProfileState } from "../server/profile-actions";
 
 type ProfileFormProps = {
-  profile: ProfileInput & { timezone: string };
+  profile: ProfileInput & {
+    timezone: string;
+    dateOfBirth?: string;
+    managedByCognito?: boolean;
+  };
   saveAction: (
     state: ProfileState,
     formData: FormData,
@@ -49,8 +54,14 @@ export function ProfileForm({ profile, saveAction }: ProfileFormProps) {
           </div>
           <div>
             <dt className="font-medium">Account time zone</dt>
-            <dd className="wrap-anywhere">{profile.timezone}</dd>
+            <dd className="wrap-anywhere">{profile.timezone || "Not set"}</dd>
           </div>
+          {profile.managedByCognito && (
+            <div>
+              <dt className="font-medium">Date of birth</dt>
+              <dd>{profile.dateOfBirth || "Not provided"}</dd>
+            </div>
+          )}
         </dl>
       )}
       <output className={mode === "saved" ? "block text-sm" : "sr-only"}>
@@ -79,7 +90,9 @@ function ProfileEditor({
   const [state, action, isPending] = useActionState(saveAction, {
     status: "idle",
   });
-  const [changes, setChanges] = useState<Partial<ProfileInput>>({});
+  const [changes, setChanges] = useState<Partial<ProfileFormProps["profile"]>>(
+    {},
+  );
   const fullNameInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => fullNameInput.current?.focus(), []);
@@ -108,6 +121,55 @@ function ProfileEditor({
           />
         )}
       </FormField>
+      {profile.managedByCognito && (
+        <>
+          <FormField
+            error={errors?.dateOfBirth?.[0]}
+            label="Date of birth (optional)"
+          >
+            {({ labelId: _labelId, ...field }) => (
+              <Input
+                {...field}
+                name="dateOfBirth"
+                type="date"
+                autoComplete="bday"
+                defaultValue={profile.dateOfBirth ?? ""}
+                readOnly={isPending}
+              />
+            )}
+          </FormField>
+          <FormField
+            error={errors?.timezone?.[0]}
+            label="Account time zone (optional)"
+          >
+            {({ labelId: _labelId, ...field }) => (
+              <Input
+                {...field}
+                name="timezone"
+                placeholder="Asia/Kathmandu"
+                value={changes.timezone ?? profile.timezone}
+                onChange={(event) =>
+                  setChanges({
+                    ...changes,
+                    timezone: event.currentTarget.value,
+                  })
+                }
+                readOnly={isPending}
+              />
+            )}
+          </FormField>
+          <Button
+            disabled={isPending}
+            onClick={() =>
+              setChanges({ ...changes, timezone: getBrowserTimezone() })
+            }
+            type="button"
+            variant="outline"
+          >
+            Use device time zone
+          </Button>
+        </>
+      )}
       {state.status === "error" && (
         <p className="text-sm text-destructive" role="alert">
           {state.message}

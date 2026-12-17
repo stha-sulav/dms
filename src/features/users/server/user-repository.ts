@@ -7,7 +7,7 @@ import { ensurePatientProfile } from "@/features/patients/server/patient-profile
 
 export type ApplicationUser = Pick<
   User,
-  "id" | "cognitoSub" | "fullName" | "timezone"
+  "id" | "cognitoSub" | "fullName" | "timezone" | "photoObjectKey"
 >;
 
 const userColumns = {
@@ -15,6 +15,7 @@ const userColumns = {
   cognitoSub: users.cognitoSub,
   fullName: users.fullName,
   timezone: users.timezone,
+  photoObjectKey: users.photoObjectKey,
 };
 
 function selectBySubject(connection: Pick<typeof db, "select">, sub: string) {
@@ -43,6 +44,27 @@ export async function updateUserProfile(
     .where(and(eq(users.id, identity.id), eq(users.cognitoSub, identity.sub)))
     .returning({ id: users.id });
   return updated !== undefined;
+}
+
+export async function projectCognitoName(
+  id: string,
+  sub: string,
+  previousName: string,
+  name: string,
+) {
+  const { db } = await import("@/db");
+  const [updated] = await db
+    .update(users)
+    .set({ fullName: name })
+    .where(
+      and(
+        eq(users.id, id),
+        eq(users.cognitoSub, sub),
+        eq(users.fullName, previousName),
+      ),
+    )
+    .returning({ id: users.id });
+  return Boolean(updated);
 }
 
 export interface UserSynchronizationQueries {

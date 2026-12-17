@@ -22,6 +22,7 @@ function selectProfile(connection: Pick<typeof db, "select">, userId: string) {
     .select({
       ...profileColumns,
       completedAt: patientProfiles.onboardingCompletedAt,
+      contactNumber: patientProfiles.contactNumber,
     })
     .from(patientProfiles)
     .where(eq(patientProfiles.userId, userId));
@@ -50,6 +51,15 @@ export async function readPatientProfile(userId: string) {
   return row ? toHealthProfile(row) : undefined;
 }
 
+export async function readPatientDiagnosisDate(userId: string) {
+  const { db } = await import("@/db");
+  const [row] = await db
+    .select({ diagnosisDate: patientProfiles.diagnosisDate })
+    .from(patientProfiles)
+    .where(eq(patientProfiles.userId, userId));
+  return row?.diagnosisDate;
+}
+
 export async function hasCompletedPatientOnboarding(userId: string) {
   const { db } = await import("@/db");
   const [row] = await db
@@ -65,6 +75,7 @@ export async function savePatientProfile(
   userId: string,
   changes: PatientProfileChanges,
   isOnboarding: boolean,
+  cognitoBirth?: { date: string | undefined },
 ) {
   const { db } = await import("@/db");
   return db.transaction(
@@ -78,7 +89,9 @@ export async function savePatientProfile(
       if (!isOnboarding && current.completedAt === null)
         return { status: "needs-onboarding" } as const;
 
-      const dateOfBirth = changes.dateOfBirth ?? current.dateOfBirth;
+      const dateOfBirth = cognitoBirth
+        ? cognitoBirth.date
+        : (changes.dateOfBirth ?? current.dateOfBirth);
       const diagnosisDate =
         changes.diagnosisDate === undefined
           ? current.diagnosisDate
@@ -108,6 +121,7 @@ export async function savePatientProfile(
         .returning({
           ...profileColumns,
           completedAt: patientProfiles.onboardingCompletedAt,
+          contactNumber: patientProfiles.contactNumber,
         });
 
       if (!updated) throw new Error("Patient profile update affected no rows.");

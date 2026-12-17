@@ -1,3 +1,4 @@
+import { reportServerError } from "@/server/report-server-error";
 import "server-only";
 
 import { and, count, eq, gt, lte, sum } from "drizzle-orm";
@@ -76,10 +77,22 @@ export async function readPatientDashboard(now = new Date()) {
   const window = lastSevenDays(now);
   const [glucose, exercise, currentPrescriptions, doseOutcomes] =
     await Promise.all([
-      readGlucose().catch(() => undefined),
-      readExerciseMinutes(window).catch(() => undefined),
-      countCurrentPatientPrescriptions(now).catch(() => undefined),
-      readDoseOutcomes(window).catch(() => undefined),
+      readGlucose().catch((error) => {
+        reportServerError("Read dashboard glucose failed", error);
+        return undefined;
+      }),
+      readExerciseMinutes(window).catch((error) => {
+        reportServerError("Read dashboard exercise failed", error);
+        return undefined;
+      }),
+      countCurrentPatientPrescriptions(now).catch((error) => {
+        reportServerError("Count dashboard prescriptions failed", error);
+        return undefined;
+      }),
+      readDoseOutcomes(window).catch((error) => {
+        reportServerError("Read dashboard medication outcomes failed", error);
+        return undefined;
+      }),
     ]);
   return { glucose, exercise, currentPrescriptions, doseOutcomes };
 }

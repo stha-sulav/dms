@@ -64,7 +64,7 @@ export async function checkCognitoAccountEnabled(
 }
 
 type CognitoAccess =
-  | { status: "allowed"; role: ApplicationRole }
+  | { status: "allowed"; role: ApplicationRole; account: AcceptedCognitoUser }
   | { status: "denied"; reason?: "conflicting-roles" }
   | {
       status: "unavailable";
@@ -117,7 +117,7 @@ export async function checkCognitoAccess(
     if (currentRoles.size !== 1)
       return { status: "denied", reason: "conflicting-roles" };
     if (!currentRoles.has(role)) return { status: "stale-role" };
-    return { status: "allowed", role };
+    return { status: "allowed", role, account: acceptance };
   } catch (error) {
     return {
       status: "unavailable",
@@ -133,6 +133,11 @@ type TokenIdentity = Pick<
 > & {
   identity: { sub: string };
 };
+
+type AcceptedCognitoUser = Extract<
+  Awaited<ReturnType<typeof getAcceptedCognitoUser>>,
+  { status: "accepted" }
+>;
 
 export async function getAcceptedCognitoUser(
   verified: TokenIdentity,
@@ -158,6 +163,13 @@ export async function getAcceptedCognitoUser(
     return {
       status: "accepted",
       attributes: user.UserAttributes ?? [],
+      usesSmsMfa: Boolean(
+        user.UserMFASettingList?.includes("SMS_MFA") ||
+          user.PreferredMfaSetting === "SMS_MFA" ||
+          user.MFAOptions?.some(
+            ({ DeliveryMedium }) => DeliveryMedium === "SMS",
+          ),
+      ),
     } as const;
   } catch (error) {
     return {

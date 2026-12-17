@@ -46,6 +46,12 @@ The patient dashboard shows a setup reminder until the patient completes `/patie
 
 Patients view and edit their own submitted information at `/patient/profile`, available in the desktop sidebar and mobile **More** menu. Edit your name on `/account`. See the [field definitions, authorization and owner live verification](docs/patient-health-profile.md).
 
+Patients can add or clear a **Contact number** in their health profile. Enter the international country code, such as `+977`. If the patient has no saved date of birth and Cognito supplies a valid one, the onboarding form suggests it for confirmation.
+
+All four roles can upload, replace, or remove a profile picture in **Account**. The picture is optional, and accounts with no picture use a bundled default. See the [profile migration, private S3 setup, and verification steps](docs/profile-pictures.md).
+
+For the gated move of personal attributes to Cognito, see the [Cognito profile backfill and cutover](docs/cognito-profile-cutover.md).
+
 ## Patient email verification
 
 After submitting registration, follow the verification link or open `/verify-email` directly. The link prefills the submitted email in the same tab. The Next.js backend assigns `PATIENT` after successful email confirmation for eligible public signups. If setup is interrupted, expand **Retry patient account setup** on the verification page and enter the registration credentials. Once setup is complete, sign in to obtain fresh Cognito claims and open the patient dashboard. See the [owner setup and reconciliation procedure](docs/cognito-reconciliation-and-patient-setup.md).

@@ -1,3 +1,4 @@
+import { reportServerError } from "@/server/report-server-error";
 import "server-only";
 
 import { z } from "zod";
@@ -26,16 +27,36 @@ export async function getOwnPatientProfile() {
 
   try {
     const health = await readPatientProfile(access.user.id);
+    const today = calendarDateInZone(access.user.timezone);
+    const suggestedBirth = health?.profile.dateOfBirth
+      ? undefined
+      : patientProfileSchemas(today).birth.safeParse({
+          dateOfBirth: access.identity.birthdate,
+        });
     return {
       status: "ready",
-      health,
-      today: calendarDateInZone(access.user.timezone),
+      health:
+        health && access.cognitoProfile
+          ? {
+              ...health,
+              profile: {
+                ...health.profile,
+                dateOfBirth: access.cognitoProfile.birthdate ?? null,
+                contactNumber: access.cognitoProfile.phoneVerified
+                  ? (access.cognitoProfile.phone ?? null)
+                  : null,
+              },
+            }
+          : health,
+      personalInAccount: Boolean(access.cognitoProfile),
+      today,
+      suggestedBirthDate: suggestedBirth?.success
+        ? suggestedBirth.data.dateOfBirth
+        : undefined,
       fullName: access.user.fullName,
     } as const;
-  } catch {
-    console.warn("Patient health profile storage unavailable", {
-      operation: "read-profile",
-    });
+  } catch (error) {
+    reportServerError("read-profile", error);
     return { status: "unavailable" } as const;
   }
 }
@@ -47,10 +68,8 @@ export async function getOwnOnboardingState() {
   try {
     const complete = await hasCompletedPatientOnboarding(access.user.id);
     return { status: "ready", complete } as const;
-  } catch {
-    console.warn("Patient health profile storage unavailable", {
-      operation: "read-completion",
-    });
+  } catch (error) {
+    reportServerError("read-completion", error);
     return { status: "unavailable" } as const;
   }
 }
@@ -62,9 +81,14 @@ async function saveOwnProfile(input: unknown, isOnboarding: boolean) {
   const schemas = patientProfileSchemas(
     calendarDateInZone(access.user.timezone),
   );
-  const parsed = (
-    isOnboarding ? schemas.onboarding : schemas.changes
-  ).safeParse(input);
+  const schema = access.cognitoProfile
+    ? isOnboarding
+      ? schemas.clinical
+      : schemas.clinicalChanges
+    : isOnboarding
+      ? schemas.onboarding
+      : schemas.changes;
+  const parsed = schema.safeParse(input);
   if (!parsed.success)
     return {
       status: "invalid",
@@ -72,11 +96,28 @@ async function saveOwnProfile(input: unknown, isOnboarding: boolean) {
     } as const;
 
   try {
-    return await savePatientProfile(access.user.id, parsed.data, isOnboarding);
-  } catch {
-    console.warn("Patient health profile storage unavailable", {
-      operation: isOnboarding ? "complete-onboarding" : "edit-profile",
-    });
+    const result = await savePatientProfile(
+      access.user.id,
+      parsed.data,
+      isOnboarding,
+      access.cognitoProfile && { date: access.cognitoProfile.birthdate },
+    );
+    if (result.status !== "saved" || !access.cognitoProfile) return result;
+    return {
+      ...result,
+      profile: {
+        ...result.profile,
+        dateOfBirth: access.cognitoProfile.birthdate ?? null,
+        contactNumber: access.cognitoProfile.phoneVerified
+          ? (access.cognitoProfile.phone ?? null)
+          : null,
+      },
+    };
+  } catch (error) {
+    reportServerError(
+      isOnboarding ? "complete-onboarding" : "edit-profile",
+      error,
+    );
     return { status: "unavailable" } as const;
   }
 }

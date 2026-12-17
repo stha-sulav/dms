@@ -1,3 +1,4 @@
+import { reportServerError } from "@/server/report-server-error";
 import "server-only";
 
 import { z } from "zod";
@@ -115,7 +116,8 @@ export async function listMyCareTeam(
       }),
       next,
     };
-  } catch {
+  } catch (error) {
+    reportServerError("Load care team failed", error);
     return { status: "unavailable" };
   }
 }

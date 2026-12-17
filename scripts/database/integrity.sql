@@ -137,7 +137,9 @@ BEGIN
  PERFORM pg_temp.reject_write($q$UPDATE patient_profiles SET height_cm=0 WHERE id=(SELECT id FROM patient_profiles LIMIT 1)$q$, '23514', 'chk_patient_profiles_height_positive');
  PERFORM pg_temp.reject_write($q$UPDATE patient_profiles SET weight_kg=0 WHERE id=(SELECT id FROM patient_profiles LIMIT 1)$q$, '23514', 'chk_patient_profiles_weight_positive');
  PERFORM pg_temp.reject_write($q$UPDATE patient_profiles SET target_glucose_min=90,target_glucose_max=NULL WHERE id=(SELECT id FROM patient_profiles LIMIT 1)$q$, '23514', 'chk_patient_profiles_glucose_targets');
- PERFORM pg_temp.reject_write($q$UPDATE patient_profiles SET diagnosis_date=date_of_birth-1 WHERE id=(SELECT id FROM patient_profiles LIMIT 1)$q$, '23514', 'chk_patient_profiles_diagnosis_date');
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'patient_profiles'::regclass AND conname = 'chk_patient_profiles_diagnosis_date') THEN
+  PERFORM pg_temp.reject_write($q$UPDATE patient_profiles SET diagnosis_date=date_of_birth-1 WHERE id=(SELECT id FROM patient_profiles LIMIT 1)$q$, '23514', 'chk_patient_profiles_diagnosis_date');
+ END IF;
  PERFORM pg_temp.reject_write($q$UPDATE prescriptions SET medication_name='   ' WHERE id=(SELECT id FROM prescriptions LIMIT 1)$q$, '23514', 'chk_prescriptions_medication_not_blank');
  PERFORM pg_temp.reject_write($q$UPDATE prescriptions SET dosage='   ' WHERE id=(SELECT id FROM prescriptions LIMIT 1)$q$, '23514', 'chk_prescriptions_dosage_not_blank');
  PERFORM pg_temp.reject_write($q$UPDATE prescriptions SET frequency='   ' WHERE id=(SELECT id FROM prescriptions LIMIT 1)$q$, '23514', 'chk_prescriptions_frequency_not_blank');

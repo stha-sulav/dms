@@ -1,3 +1,4 @@
+import { reportServerError } from "@/server/report-server-error";
 import { TodayFilter } from "@/shared/components/today-filter";
 import { todayInTimezone } from "@/shared/lib/patient-date-time";
 import { readRecentExercise } from "../server/exercise-repository";
@@ -11,10 +12,12 @@ export async function ExerciseHistory({
   today?: string | string[];
 }) {
   const day = todayInTimezone(today);
-  const entries = await readRecentExercise(userId, day?.range).catch(() => {
-    console.warn("Exercise storage unavailable", { operation: "read-history" });
-    return null;
-  });
+  const entries = await readRecentExercise(userId, day?.range).catch(
+    (error) => {
+      reportServerError("Read exercise entry history failed", error);
+      return null;
+    },
+  );
 
   return (
     <div className="space-y-4">

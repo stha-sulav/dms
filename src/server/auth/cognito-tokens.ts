@@ -17,6 +17,7 @@ export type AuthenticatedIdentity = {
   email: string;
   emailVerified: true;
   name?: string;
+  birthdate?: string;
 };
 
 export type VerifiedTokens = {
@@ -118,7 +119,12 @@ export function createCognitoTokenVerifier(
     )
       return { status: "invalid" };
 
-    const { email, email_verified: emailVerified, name } = idResult.value;
+    const {
+      email,
+      email_verified: emailVerified,
+      name,
+      birthdate,
+    } = idResult.value;
     const verifiedEmail = verifiedEmailSchema.safeParse(email);
     const common = {
       username: username.data,
@@ -157,6 +163,7 @@ export function createCognitoTokenVerifier(
         email: verifiedEmail.data,
         emailVerified,
         ...(typeof name === "string" && name.trim() ? { name } : {}),
+        ...(typeof birthdate === "string" ? { birthdate } : {}),
       },
     };
   };

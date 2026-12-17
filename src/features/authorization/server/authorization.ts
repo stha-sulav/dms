@@ -47,6 +47,9 @@ export async function getPermissionAccess(
           user: session.user,
           role: session.role,
           identity: session.identity,
+          ...(session.cognitoProfile
+            ? { cognitoProfile: session.cognitoProfile }
+            : {}),
           dashboardPath,
         } as const;
       return { status: "forbidden", dashboardPath } as const;

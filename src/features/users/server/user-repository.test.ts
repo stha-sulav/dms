@@ -7,12 +7,13 @@ import {
 } from "./user-repository";
 
 const { id, cognitoSub, fullName, timezone } = applicationUser;
-const userRow = [id, cognitoSub, fullName, timezone];
-const projection = '"id", "cognito_sub", "full_name", "timezone"';
+const userRow = [id, cognitoSub, fullName, timezone, null];
+const projection =
+  '"id", "cognito_sub", "full_name", "timezone", "photo_object_key"';
 const lookup = `select ${projection} from "users" where "users"."cognito_sub" = $1`;
-const insertUser = `insert into "users" ("id", "cognito_sub", "full_name", "timezone", "created_at", "updated_at") values (default, $1, $2, default, default, default) on conflict ("cognito_sub") do nothing returning ${projection}`;
+const insertUser = `insert into "users" ("id", "cognito_sub", "full_name", "photo_object_key", "timezone", "created_at", "updated_at") values (default, $1, $2, default, default, default, default) on conflict ("cognito_sub") do nothing returning ${projection}`;
 const insertPatient =
-  'insert into "patient_profiles" ("id", "user_id", "date_of_birth", "diabetes_type", "diagnosis_date", "height_cm", "weight_kg", "target_glucose_min", "target_glucose_max", "onboarding_completed_at", "created_at", "updated_at") values (default, $1, default, default, default, default, default, default, default, default, default, default) on conflict ("user_id") do nothing';
+  'insert into "patient_profiles" ("id", "user_id", "date_of_birth", "contact_number", "diabetes_type", "diagnosis_date", "height_cm", "weight_kg", "target_glucose_min", "target_glucose_max", "onboarding_completed_at", "created_at", "updated_at") values (default, $1, default, default, default, default, default, default, default, default, default, default, default) on conflict ("user_id") do nothing';
 
 async function getDriverMock() {
   const { queryUsers } = await import(

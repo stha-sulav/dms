@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validNamedTimezone } from "@/shared/lib/patient-date-time";
 
 export const profileSchema = z.strictObject({
   fullName: z
@@ -19,3 +20,27 @@ export const profileSchema = z.strictObject({
 });
 
 export type ProfileInput = z.infer<typeof profileSchema>;
+
+export function cognitoProfileSchema(today: string) {
+  return profileSchema.extend({
+    dateOfBirth: z
+      .union([
+        z.literal(""),
+        z.iso
+          .date()
+          .refine(
+            (date) => !date.startsWith("0000") && date <= today,
+            "Enter a date of birth on or before today.",
+          ),
+      ])
+      .optional(),
+    timezone: z
+      .string()
+      .trim()
+      .refine(
+        (zone) => !zone || Boolean(validNamedTimezone(zone)),
+        "Enter an IANA time zone, such as Asia/Kathmandu.",
+      )
+      .optional(),
+  });
+}

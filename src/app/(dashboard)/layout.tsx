@@ -13,6 +13,10 @@ import {
   isSidebarExpanded,
   SIDEBAR_PREFERENCE_COOKIE,
 } from "@/features/navigation/sidebar-preference";
+import {
+  ownedCognitoPhotoKey,
+  profilePhotoUrl,
+} from "@/features/users/server/profile-photo-display";
 import { ApplicationShell } from "@/shared/components/application-shell";
 
 async function AuthenticatedShell({ children }: { children: ReactNode }) {
@@ -22,6 +26,15 @@ async function AuthenticatedShell({ children }: { children: ReactNode }) {
       ? {
           fullName: access.user.fullName,
           email: access.identity.email,
+          photoUrl: await profilePhotoUrl(
+            access.user.id,
+            access.cognitoProfile
+              ? ownedCognitoPhotoKey(
+                  access.user.id,
+                  access.cognitoProfile.picture,
+                )
+              : access.user.photoObjectKey,
+          ),
           role: access.role,
         }
       : undefined;

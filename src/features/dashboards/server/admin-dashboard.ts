@@ -1,3 +1,4 @@
+import { reportServerError } from "@/server/report-server-error";
 import "server-only";
 
 import { count } from "drizzle-orm";
@@ -17,7 +18,8 @@ export async function readAdminDashboard() {
     const totals = { ACTIVE: 0, PENDING: 0, REVOKED: 0 };
     for (const { status, total } of rows) totals[status] = total;
     return totals;
-  } catch {
+  } catch (error) {
+    reportServerError("Load administration dashboard failed", error);
     return undefined;
   }
 }

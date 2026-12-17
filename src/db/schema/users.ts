@@ -7,6 +7,7 @@ export const users = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     cognitoSub: uuid("cognito_sub").unique(),
     fullName: varchar("full_name", { length: 150 }).notNull(),
+    photoObjectKey: varchar("photo_object_key", { length: 128 }),
     timezone: varchar("timezone", { length: 100 }).notNull().default("UTC"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

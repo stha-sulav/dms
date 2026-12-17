@@ -5,6 +5,7 @@ import { AuthorizationError } from "@/features/authorization/server/authorizatio
 import { getProviderRecordAccess } from "@/features/authorization/server/patient-record-access";
 import { AssignedPatientDirectory } from "@/features/care-assignments/components/assigned-patient-directory";
 import { listMyAssignedPatients } from "@/features/care-assignments/server/assigned-patient-service";
+import { reportServerError } from "@/server/report-server-error";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { Button } from "@/shared/components/ui/button";
 import {
@@ -200,9 +201,10 @@ export async function PatientDietPlans({
   searchParams: Search;
 }) {
   const page = await pageNumber(searchParams);
-  const result = await readPatientDietPlans(page).catch(
-    () => ({ status: "unavailable" }) as const,
-  );
+  const result = await readPatientDietPlans(page).catch((error) => {
+    reportServerError("Load patient diet plans failed", error);
+    return { status: "unavailable" } as const;
+  });
   if (result.status === "unauthenticated") redirect("/login");
   if (result.status === "unavailable") return <LoadFailed />;
   if (result.status !== "ready")

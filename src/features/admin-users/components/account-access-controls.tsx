@@ -41,7 +41,7 @@ const failureMessages = {
   unavailable:
     "Account access could not be checked or changed. Refresh the details and try again when available.",
   failed:
-    "Cognito rejected the change. Review the account and contact the deployment owner if this continues.",
+    "We couldn?t change this account?s access. Try again or contact your account administrator.",
   unconfirmed:
     "The change could not be confirmed. Review the refreshed details before deciding whether to try again.",
 };

@@ -1,0 +1,2262 @@
+{
+  "id": "30ed8b8f-48b5-44f8-8881-a1c1dc7eeb3a",
+  "prevId": "95753b67-2541-4500-ab2b-23917586e147",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.care_assignments": {
+      "name": "care_assignments",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "patient_id": {
+          "name": "patient_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "assignment_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PENDING'"
+        },
+        "care_scope": {
+          "name": "care_scope",
+          "type": "care_scope",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "assigned_at": {
+          "name": "assigned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "uq_care_current_assignment": {
+          "name": "uq_care_current_assignment",
+          "columns": [
+            {
+              "expression": "patient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "provider_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"care_assignments\".\"status\" IN ('PENDING', 'ACTIVE')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_care_provider_status": {
+          "name": "idx_care_provider_status",
+          "columns": [
+            {
+              "expression": "provider_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_care_patient_status": {
+          "name": "idx_care_patient_status",
+          "columns": [
+            {
+              "expression": "patient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "care_assignments_patient_id_patient_profiles_id_fk": {
+          "name": "care_assignments_patient_id_patient_profiles_id_fk",
+          "tableFrom": "care_assignments",
+          "tableTo": "patient_profiles",
+          "columnsFrom": [
+            "patient_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "care_assignments_provider_id_users_id_fk": {
+          "name": "care_assignments_provider_id_users_id_fk",
+          "tableFrom": "care_assignments",
+          "tableTo": "users",
+          "columnsFrom": [
+            "provider_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "chk_care_assignments_revocation_status": {
+          "name": "chk_care_assignments_revocation_status",
+          "value": "( (\"care_assignments\".\"status\" = 'REVOKED' AND \"care_assignments\".\"revoked_at\" IS NOT NULL) OR (\"care_assignments\".\"status\" <> 'REVOKED' AND \"care_assignments\".\"revoked_at\" IS NULL) )"
+        },
+        "chk_care_assignments_revocation_date": {
+          "name": "chk_care_assignments_revocation_date",
+          "value": "\"care_assignments\".\"revoked_at\" IS NULL OR \"care_assignments\".\"revoked_at\" >= \"care_assignments\".\"assigned_at\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.diet_plan_items": {
+      "name": "diet_plan_items",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "diet_plan_id": {
+          "name": "diet_plan_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "day_number": {
+          "name": "day_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "meal_type": {
+          "name": "meal_type",
+          "type": "meal_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "food_name": {
+          "name": "food_name",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "portion": {
+          "name": "portion",
+          "type": "varchar(100)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "calories": {
+          "name": "calories",
+          "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "carbohydrates_g": {
+          "name": "carbohydrates_g",
+          "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "protein_g": {
+          "name": "protein_g",
+          "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fat_g": {
+          "name": "fat_g",
+          "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "instructions": {
+          "name": "instructions",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_diet_items_plan_day": {
+          "name": "idx_diet_items_plan_day",
+          "columns": [
+            {
+              "expression": "diet_plan_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "day_number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "diet_plan_items_diet_plan_id_diet_plans_id_fk": {
+          "name": "diet_plan_items_diet_plan_id_diet_plans_id_fk",
+          "tableFrom": "diet_plan_items",
+          "tableTo": "diet_plans",
+          "columnsFrom": [
+            "diet_plan_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "chk_diet_plan_items_food_not_blank": {
+          "name": "chk_diet_plan_items_food_not_blank",
+          "value": "\"diet_plan_items\".\"food_name\" ~ '[^[:space:]]'"
+        },
+        "chk_diet_plan_items_day": {
+          "name": "chk_diet_plan_items_day",
+          "value": "(\"diet_plan_items\".\"day_number\" > 0)"
+        },
+        "chk_diet_plan_items_calories": {
+          "name": "chk_diet_plan_items_calories",
+          "value": "(\"diet_plan_items\".\"calories\" >= 0)"
+        },
+        "chk_diet_plan_items_carbs": {
+          "name": "chk_diet_plan_items_carbs",
+          "value": "(\"diet_plan_items\".\"carbohydrates_g\" >= 0)"
+        },
+        "chk_diet_plan_items_protein": {
+          "name": "chk_diet_plan_items_protein",
+          "value": "(\"diet_plan_items\".\"protein_g\" >= 0)"
+        },
+        "chk_diet_plan_items_fat": {
+          "name": "chk_diet_plan_items_fat",
+          "value": "(\"diet_plan_items\".\"fat_g\" >= 0)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.diet_plans": {
+      "name": "diet_plans",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "patient_id": {
+          "name": "patient_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nutritionist_id": {
+          "name": "nutritionist_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "varchar(200)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "daily_calorie_target": {
+          "name": "daily_calorie_target",
+          "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "daily_carb_target_g": {
+          "name": "daily_carb_target_g",
+          "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "start_date": {
+          "name": "start_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_date": {
+          "name": "end_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "diet_plan_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'DRAFT'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_diet_patient_status": {
+          "name": "idx_diet_patient_status",
+          "columns": [
+            {
+              "expression": "patient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_diet_nutritionist": {
+          "name": "idx_diet_nutritionist",
+          "columns": [
+            {
+              "expression": "nutritionist_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "diet_plans_patient_id_patient_profiles_id_fk": {
+          "name": "diet_plans_patient_id_patient_profiles_id_fk",
+          "tableFrom": "diet_plans",
+          "tableTo": "patient_profiles",
+          "columnsFrom": [
+            "patient_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "diet_plans_nutritionist_id_users_id_fk": {
+          "name": "diet_plans_nutritionist_id_users_id_fk",
+          "tableFrom": "diet_plans",
+          "tableTo": "users",
+          "columnsFrom": [
+            "nutritionist_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "chk_diet_plans_title_not_blank": {
+          "name": "chk_diet_plans_title_not_blank",
+          "value": "\"diet_plans\".\"title\" ~ '[^[:space:]]'"
+        },
+        "chk_diet_plans_calories": {
+          "name": "chk_diet_plans_calories",
+          "value": "(\"diet_plans\".\"daily_calorie_target\" > 0)"
+        },
+        "chk_diet_plans_carbs": {
+          "name": "chk_diet_plans_carbs",
+          "value": "(\"diet_plans\".\"daily_carb_target_g\" >= 0)"
+        },
+        "chk_diet_plans_dates": {
+          "name": "chk_diet_plans_dates",
+          "value": "(\"diet_plans\".\"end_date\" IS NULL OR \"diet_plans\".\"end_date\" >= \"diet_plans\".\"start_date\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.educational_articles": {
+      "name": "educational_articles",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "author_id": {
+          "name": "author_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "category": {
+          "name": "category",
+          "type": "varchar(100)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "summary": {
+          "name": "summary",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "content": {
+          "name": "content",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cover_image_key": {
+          "name": "cover_image_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "article_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'DRAFT'"
+        },
+        "published_at": {
+          "name": "published_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_articles_author": {
+          "name": "idx_articles_author",
+          "columns": [
+            {
+              "expression": "author_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_articles_published": {
+          "name": "idx_articles_published",
+          "columns": [
+            {
+              "expression": "published_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"educational_articles\".\"status\" = 'PUBLISHED'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "educational_articles_author_id_users_id_fk": {
+          "name": "educational_articles_author_id_users_id_fk",
+          "tableFrom": "educational_articles",
+          "tableTo": "users",
+          "columnsFrom": [
+            "author_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "educational_articles_slug_unique": {
+          "name": "educational_articles_slug_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "slug"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_educational_articles_title_not_blank": {
+          "name": "chk_educational_articles_title_not_blank",
+          "value": "\"educational_articles\".\"title\" ~ '[^[:space:]]'"
+        },
+        "chk_educational_articles_slug_not_blank": {
+          "name": "chk_educational_articles_slug_not_blank",
+          "value": "\"educational_articles\".\"slug\" ~ '[^[:space:]]'"
+        },
+        "chk_educational_articles_category_not_blank": {
+          "name": "chk_educational_articles_category_not_blank",
+          "value": "\"educational_articles\".\"category\" ~ '[^[:space:]]'"
+        },
+        "chk_educational_articles_content_not_blank": {
+          "name": "chk_educational_articles_content_not_blank",
+          "value": "\"educational_articles\".\"content\" ~ '[^[:space:]]'"
+        },
+        "chk_educational_articles_published_at": {
+          "name": "chk_educational_articles_published_at",
+          "value": "(\"educational_articles\".\"status\" <> 'PUBLISHED' OR \"educational_articles\".\"published_at\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.exercise_logs": {
+      "name": "exercise_logs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "patient_id": {
+          "name": "patient_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "activity_name": {
+          "name": "activity_name",
+          "type": "varchar(150)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "duration_minutes": {
+          "name": "duration_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "intensity": {
+          "name": "intensity",
+          "type": "exercise_intensity",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "calories_burned": {
+          "name": "calories_burned",
+          "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "performed_at": {
+          "name": "performed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_exercise_patient_time": {
+          "name": "idx_exercise_patient_time",
+          "columns": [
+            {
+              "expression": "patient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "performed_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "exercise_logs_patient_id_patient_profiles_id_fk": {
+          "name": "exercise_logs_patient_id_patient_profiles_id_fk",
+          "tableFrom": "exercise_logs",
+          "tableTo": "patient_profiles",
+          "columnsFrom": [
+            "patient_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "chk_exercise_logs_activity_not_blank": {
+          "name": "chk_exercise_logs_activity_not_blank",
+          "value": "\"exercise_logs\".\"activity_name\" ~ '[^[:space:]]'"
+        },
+        "chk_exercise_logs_duration": {
+          "name": "chk_exercise_logs_duration",
+          "value": "(\"exercise_logs\".\"duration_minutes\" > 0)"
+        },
+        "chk_exercise_logs_calories": {
+          "name": "chk_exercise_logs_calories",
+          "value": "(\"exercise_logs\".\"calories_burned\" >= 0)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.glucose_readings": {
+      "name": "glucose_readings",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "patient_id": {
+          "name": "patient_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "glucose_mg_dl": {
+          "name": "glucose_mg_dl",
+          "type": "numeric(7, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "context": {
+          "name": "context",
+          "type": "glucose_context",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "measured_at": {
+          "name": "measured_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_glucose_patient_time": {
+          "name": "idx_glucose_patient_time",
+          "columns": [
+            {
+              "expression": "patient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "measured_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "glucose_readings_patient_id_patient_profiles_id_fk": {
+          "name": "glucose_readings_patient_id_patient_profiles_id_fk",
+          "tableFrom": "glucose_readings",
+          "tableTo": "patient_profiles",
+          "columnsFrom": [
+            "patient_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "chk_glucose_readings_positive": {
+          "name": "chk_glucose_readings_positive",
+          "value": "(\"glucose_readings\".\"glucose_mg_dl\" > 0)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.meal_logs": {
+      "name": "meal_logs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "patient_id": {
+          "name": "patient_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "meal_type": {
+          "name": "meal_type",
+          "type": "meal_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "food_name": {
+          "name": "food_name",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "calories": {
+          "name": "calories",
+          "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "carbohydrates_g": {
+          "name": "carbohydrates_g",
+          "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "protein_g": {
+          "name": "protein_g",
+          "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fat_g": {
+          "name": "fat_g",
+          "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "consumed_at": {
+          "name": "consumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_meals_patient_time": {
+          "name": "idx_meals_patient_time",
+          "columns": [
+            {
+              "expression": "patient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "consumed_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "meal_logs_patient_id_patient_profiles_id_fk": {
+          "name": "meal_logs_patient_id_patient_profiles_id_fk",
+          "tableFrom": "meal_logs",
+          "tableTo": "patient_profiles",
+          "columnsFrom": [
+            "patient_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "chk_meal_logs_food_not_blank": {
+          "name": "chk_meal_logs_food_not_blank",
+          "value": "\"meal_logs\".\"food_name\" ~ '[^[:space:]]'"
+        },
+        "chk_meal_logs_calories": {
+          "name": "chk_meal_logs_calories",
+          "value": "(\"meal_logs\".\"calories\" >= 0)"
+        },
+        "chk_meal_logs_carbs": {
+          "name": "chk_meal_logs_carbs",
+          "value": "(\"meal_logs\".\"carbohydrates_g\" >= 0)"
+        },
+        "chk_meal_logs_protein": {
+          "name": "chk_meal_logs_protein",
+          "value": "(\"meal_logs\".\"protein_g\" >= 0)"
+        },
+        "chk_meal_logs_fat": {
+          "name": "chk_meal_logs_fat",
+          "value": "(\"meal_logs\".\"fat_g\" >= 0)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.medical_notes": {
+      "name": "medical_notes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "patient_id": {
+          "name": "patient_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "varchar(200)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content": {
+          "name": "content",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "visible_to_patient": {
+          "name": "visible_to_patient",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_notes_patient_time": {
+          "name": "idx_notes_patient_time",
+          "columns": [
+            {
+              "expression": "patient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_notes_provider": {
+          "name": "idx_notes_provider",
+          "columns": [
+            {
+              "expression": "provider_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "medical_notes_patient_id_patient_profiles_id_fk": {
+          "name": "medical_notes_patient_id_patient_profiles_id_fk",
+          "tableFrom": "medical_notes",
+          "tableTo": "patient_profiles",
+          "columnsFrom": [
+            "patient_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "medical_notes_provider_id_users_id_fk": {
+          "name": "medical_notes_provider_id_users_id_fk",
+          "tableFrom": "medical_notes",
+          "tableTo": "users",
+          "columnsFrom": [
+            "provider_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "chk_medical_notes_title_not_blank": {
+          "name": "chk_medical_notes_title_not_blank",
+          "value": "\"medical_notes\".\"title\" ~ '[^[:space:]]'"
+        },
+        "chk_medical_notes_content_not_blank": {
+          "name": "chk_medical_notes_content_not_blank",
+          "value": "\"medical_notes\".\"content\" ~ '[^[:space:]]'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.medication_logs": {
+      "name": "medication_logs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "prescription_id": {
+          "name": "prescription_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scheduled_at": {
+          "name": "scheduled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "taken_at": {
+          "name": "taken_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "medication_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_medication_scheduled_status": {
+          "name": "idx_medication_scheduled_status",
+          "columns": [
+            {
+              "expression": "scheduled_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "medication_logs_prescription_id_prescriptions_id_fk": {
+          "name": "medication_logs_prescription_id_prescriptions_id_fk",
+          "tableFrom": "medication_logs",
+          "tableTo": "prescriptions",
+          "columnsFrom": [
+            "prescription_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "medication_logs_prescription_id_scheduled_at_key": {
+          "name": "medication_logs_prescription_id_scheduled_at_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "prescription_id",
+            "scheduled_at"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_medication_logs_taken_at": {
+          "name": "chk_medication_logs_taken_at",
+          "value": "( (\"medication_logs\".\"status\" = 'TAKEN' AND \"medication_logs\".\"taken_at\" IS NOT NULL) OR (\"medication_logs\".\"status\" <> 'TAKEN' AND \"medication_logs\".\"taken_at\" IS NULL) )"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.notifications": {
+      "name": "notifications",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "notification_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "varchar(200)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message": {
+          "name": "message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "notification_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PENDING'"
+        },
+        "deduplication_key": {
+          "name": "deduplication_key",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scheduled_at": {
+          "name": "scheduled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "read_at": {
+          "name": "read_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_notifications_user_time": {
+          "name": "idx_notifications_user_time",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_notifications_unread": {
+          "name": "idx_notifications_unread",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"notifications\".\"read_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_notifications_pending": {
+          "name": "idx_notifications_pending",
+          "columns": [
+            {
+              "expression": "scheduled_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"notifications\".\"status\" = 'PENDING'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "notifications_user_id_users_id_fk": {
+          "name": "notifications_user_id_users_id_fk",
+          "tableFrom": "notifications",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "notifications_deduplication_key_unique": {
+          "name": "notifications_deduplication_key_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "deduplication_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_notifications_title_not_blank": {
+          "name": "chk_notifications_title_not_blank",
+          "value": "\"notifications\".\"title\" ~ '[^[:space:]]'"
+        },
+        "chk_notifications_message_not_blank": {
+          "name": "chk_notifications_message_not_blank",
+          "value": "\"notifications\".\"message\" ~ '[^[:space:]]'"
+        },
+        "chk_notifications_sent_at": {
+          "name": "chk_notifications_sent_at",
+          "value": "(\"notifications\".\"status\" <> 'SENT' OR \"notifications\".\"sent_at\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.patient_profiles": {
+      "name": "patient_profiles",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "date_of_birth": {
+          "name": "date_of_birth",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "contact_number": {
+          "name": "contact_number",
+          "type": "varchar(16)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "diabetes_type": {
+          "name": "diabetes_type",
+          "type": "diabetes_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'UNKNOWN'"
+        },
+        "diagnosis_date": {
+          "name": "diagnosis_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "height_cm": {
+          "name": "height_cm",
+          "type": "numeric(5, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "weight_kg": {
+          "name": "weight_kg",
+          "type": "numeric(6, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "target_glucose_min": {
+          "name": "target_glucose_min",
+          "type": "numeric(7, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "target_glucose_max": {
+          "name": "target_glucose_max",
+          "type": "numeric(7, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "onboarding_completed_at": {
+          "name": "onboarding_completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "patient_profiles_user_id_users_id_fk": {
+          "name": "patient_profiles_user_id_users_id_fk",
+          "tableFrom": "patient_profiles",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "patient_profiles_user_id_unique": {
+          "name": "patient_profiles_user_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_patient_profiles_contact_number": {
+          "name": "chk_patient_profiles_contact_number",
+          "value": "\"patient_profiles\".\"contact_number\" ~ '^[+][1-9][0-9]{6,14}$'"
+        },
+        "chk_patient_profiles_height_positive": {
+          "name": "chk_patient_profiles_height_positive",
+          "value": "(\"patient_profiles\".\"height_cm\" > 0)"
+        },
+        "chk_patient_profiles_weight_positive": {
+          "name": "chk_patient_profiles_weight_positive",
+          "value": "(\"patient_profiles\".\"weight_kg\" > 0)"
+        },
+        "chk_patient_profiles_glucose_targets": {
+          "name": "chk_patient_profiles_glucose_targets",
+          "value": "( (\"patient_profiles\".\"target_glucose_min\" IS NULL AND \"patient_profiles\".\"target_glucose_max\" IS NULL) OR (\"patient_profiles\".\"target_glucose_min\" IS NOT NULL AND \"patient_profiles\".\"target_glucose_max\" IS NOT NULL AND \"patient_profiles\".\"target_glucose_min\" > 0 AND \"patient_profiles\".\"target_glucose_max\" > \"patient_profiles\".\"target_glucose_min\") )"
+        },
+        "chk_patient_profiles_diagnosis_date": {
+          "name": "chk_patient_profiles_diagnosis_date",
+          "value": "(\"patient_profiles\".\"diagnosis_date\" IS NULL OR \"patient_profiles\".\"date_of_birth\" IS NULL OR \"patient_profiles\".\"diagnosis_date\" >= \"patient_profiles\".\"date_of_birth\")"
+        },
+        "chk_patient_profiles_onboarding_birth_date": {
+          "name": "chk_patient_profiles_onboarding_birth_date",
+          "value": "(\"patient_profiles\".\"onboarding_completed_at\" IS NULL OR \"patient_profiles\".\"date_of_birth\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.prescriptions": {
+      "name": "prescriptions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "patient_id": {
+          "name": "patient_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "doctor_id": {
+          "name": "doctor_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "medication_name": {
+          "name": "medication_name",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dosage": {
+          "name": "dosage",
+          "type": "varchar(100)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "frequency": {
+          "name": "frequency",
+          "type": "varchar(150)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "instructions": {
+          "name": "instructions",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reminder_times": {
+          "name": "reminder_times",
+          "type": "time[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::time[]"
+        },
+        "start_date": {
+          "name": "start_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_date": {
+          "name": "end_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "prescription_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'ACTIVE'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_prescriptions_patient_status": {
+          "name": "idx_prescriptions_patient_status",
+          "columns": [
+            {
+              "expression": "patient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_prescriptions_doctor": {
+          "name": "idx_prescriptions_doctor",
+          "columns": [
+            {
+              "expression": "doctor_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "prescriptions_patient_id_patient_profiles_id_fk": {
+          "name": "prescriptions_patient_id_patient_profiles_id_fk",
+          "tableFrom": "prescriptions",
+          "tableTo": "patient_profiles",
+          "columnsFrom": [
+            "patient_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "prescriptions_doctor_id_users_id_fk": {
+          "name": "prescriptions_doctor_id_users_id_fk",
+          "tableFrom": "prescriptions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "doctor_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "chk_prescriptions_medication_not_blank": {
+          "name": "chk_prescriptions_medication_not_blank",
+          "value": "\"prescriptions\".\"medication_name\" ~ '[^[:space:]]'"
+        },
+        "chk_prescriptions_dosage_not_blank": {
+          "name": "chk_prescriptions_dosage_not_blank",
+          "value": "\"prescriptions\".\"dosage\" ~ '[^[:space:]]'"
+        },
+        "chk_prescriptions_frequency_not_blank": {
+          "name": "chk_prescriptions_frequency_not_blank",
+          "value": "\"prescriptions\".\"frequency\" ~ '[^[:space:]]'"
+        },
+        "chk_prescriptions_dates": {
+          "name": "chk_prescriptions_dates",
+          "value": "(\"prescriptions\".\"end_date\" IS NULL OR \"prescriptions\".\"end_date\" >= \"prescriptions\".\"start_date\")"
+        },
+        "chk_prescriptions_reminder_times": {
+          "name": "chk_prescriptions_reminder_times",
+          "value": "(array_position(\"prescriptions\".\"reminder_times\", NULL) IS NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.professional_provisioning_operations": {
+      "name": "professional_provisioning_operations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_pool_id": {
+          "name": "user_pool_id",
+          "type": "varchar(128)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "normalized_email": {
+          "name": "normalized_email",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requested_role": {
+          "name": "requested_role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requested_by": {
+          "name": "requested_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requested_full_name": {
+          "name": "requested_full_name",
+          "type": "varchar(150)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cognito_username": {
+          "name": "cognito_username",
+          "type": "varchar(128)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cognito_sub": {
+          "name": "cognito_sub",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'RESERVED'"
+        },
+        "pending_write": {
+          "name": "pending_write",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_error_code": {
+          "name": "last_error_code",
+          "type": "varchar(48)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "review_required_at": {
+          "name": "review_required_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "claim_id": {
+          "name": "claim_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "claim_expires_at": {
+          "name": "claim_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_invitation_attempt_at": {
+          "name": "last_invitation_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "professional_provisioning_operations_requested_by_users_id_fk": {
+          "name": "professional_provisioning_operations_requested_by_users_id_fk",
+          "tableFrom": "professional_provisioning_operations",
+          "tableTo": "users",
+          "columnsFrom": [
+            "requested_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "uq_professional_pool_email": {
+          "name": "uq_professional_pool_email",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_pool_id",
+            "normalized_email"
+          ]
+        },
+        "uq_professional_pool_subject": {
+          "name": "uq_professional_pool_subject",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_pool_id",
+            "cognito_sub"
+          ]
+        },
+        "uq_professional_pool_username": {
+          "name": "uq_professional_pool_username",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_pool_id",
+            "cognito_username"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_professional_role": {
+          "name": "chk_professional_role",
+          "value": "\"professional_provisioning_operations\".\"requested_role\" IN ('DOCTOR', 'NUTRITIONIST')"
+        },
+        "chk_professional_email": {
+          "name": "chk_professional_email",
+          "value": "\"professional_provisioning_operations\".\"normalized_email\" = lower(btrim(\"professional_provisioning_operations\".\"normalized_email\")) AND position('@' in \"professional_provisioning_operations\".\"normalized_email\") > 1"
+        },
+        "chk_professional_stage": {
+          "name": "chk_professional_stage",
+          "value": "\"professional_provisioning_operations\".\"stage\" IN ('RESERVED', 'ACCOUNT_CREATED', 'GROUP_ASSIGNED', 'READY_TO_INVITE', 'INVITATION_ACCEPTED')"
+        },
+        "chk_professional_identity": {
+          "name": "chk_professional_identity",
+          "value": "(\n      (\"professional_provisioning_operations\".\"stage\" = 'RESERVED' AND \"professional_provisioning_operations\".\"cognito_sub\" IS NULL AND \"professional_provisioning_operations\".\"cognito_username\" IS NULL AND \"professional_provisioning_operations\".\"requested_full_name\" IS NOT NULL AND btrim(\"professional_provisioning_operations\".\"requested_full_name\") <> '') OR\n      (\"professional_provisioning_operations\".\"stage\" <> 'RESERVED' AND \"professional_provisioning_operations\".\"cognito_sub\" IS NOT NULL AND \"professional_provisioning_operations\".\"cognito_username\" IS NOT NULL AND \"professional_provisioning_operations\".\"requested_full_name\" IS NULL)\n    )"
+        },
+        "chk_professional_claim": {
+          "name": "chk_professional_claim",
+          "value": "(\"professional_provisioning_operations\".\"claim_id\" IS NULL) = (\"professional_provisioning_operations\".\"claim_expires_at\" IS NULL)"
+        },
+        "chk_professional_completion": {
+          "name": "chk_professional_completion",
+          "value": "(\"professional_provisioning_operations\".\"stage\" = 'INVITATION_ACCEPTED') = (\"professional_provisioning_operations\".\"completed_at\" IS NOT NULL) AND (\"professional_provisioning_operations\".\"completed_at\" IS NULL OR \"professional_provisioning_operations\".\"last_invitation_attempt_at\" IS NOT NULL)"
+        },
+        "chk_professional_pending_write": {
+          "name": "chk_professional_pending_write",
+          "value": "\"professional_provisioning_operations\".\"pending_write\" IS NULL OR\n      (\"professional_provisioning_operations\".\"pending_write\" = 'create' AND \"professional_provisioning_operations\".\"stage\" = 'RESERVED') OR\n      (\"professional_provisioning_operations\".\"pending_write\" = 'group' AND \"professional_provisioning_operations\".\"stage\" = 'ACCOUNT_CREATED') OR\n      (\"professional_provisioning_operations\".\"pending_write\" = 'invite' AND \"professional_provisioning_operations\".\"stage\" IN ('READY_TO_INVITE', 'INVITATION_ACCEPTED') AND \"professional_provisioning_operations\".\"last_invitation_attempt_at\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.professional_verification_contexts": {
+      "name": "professional_verification_contexts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "handle_digest": {
+          "name": "handle_digest",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "encrypted_tokens": {
+          "name": "encrypted_tokens",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_code_attempt_at": {
+          "name": "last_code_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_verify_attempt_at": {
+          "name": "last_verify_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "professional_verification_contexts_id_professional_provisioning_operations_id_fk": {
+          "name": "professional_verification_contexts_id_professional_provisioning_operations_id_fk",
+          "tableFrom": "professional_verification_contexts",
+          "tableTo": "professional_provisioning_operations",
+          "columnsFrom": [
+            "id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "professional_verification_contexts_handle_digest_unique": {
+          "name": "professional_verification_contexts_handle_digest_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "handle_digest"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_professional_verification_credentials": {
+          "name": "chk_professional_verification_credentials",
+          "value": "(\"professional_verification_contexts\".\"handle_digest\" IS NULL) = (\"professional_verification_contexts\".\"encrypted_tokens\" IS NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "cognito_sub": {
+          "name": "cognito_sub",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "full_name": {
+          "name": "full_name",
+          "type": "varchar(150)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "photo_object_key": {
+          "name": "photo_object_key",
+          "type": "varchar(128)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "timezone": {
+          "name": "timezone",
+          "type": "varchar(100)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'UTC'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "users_cognito_sub_unique": {
+          "name": "users_cognito_sub_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "cognito_sub"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chk_users_full_name_not_blank": {
+          "name": "chk_users_full_name_not_blank",
+          "value": "\"users\".\"full_name\" ~ '[^[:space:]]'"
+        },
+        "chk_users_timezone_not_blank": {
+          "name": "chk_users_timezone_not_blank",
+          "value": "\"users\".\"timezone\" ~ '[^[:space:]]'"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "public.article_status": {
+      "name": "article_status",
+      "schema": "public",
+      "values": [
+        "DRAFT",
+        "PUBLISHED",
+        "ARCHIVED"
+      ]
+    },
+    "public.assignment_status": {
+      "name": "assignment_status",
+      "schema": "public",
+      "values": [
+        "PENDING",
+        "ACTIVE",
+        "REVOKED"
+      ]
+    },
+    "public.care_scope": {
+      "name": "care_scope",
+      "schema": "public",
+      "values": [
+        "MEDICAL",
+        "NUTRITION"
+      ]
+    },
+    "public.diabetes_type": {
+      "name": "diabetes_type",
+      "schema": "public",
+      "values": [
+        "TYPE_1",
+        "TYPE_2",
+        "GESTATIONAL",
+        "PREDIABETES",
+        "OTHER",
+        "UNKNOWN"
+      ]
+    },
+    "public.diet_plan_status": {
+      "name": "diet_plan_status",
+      "schema": "public",
+      "values": [
+        "DRAFT",
+        "ACTIVE",
+        "COMPLETED",
+        "CANCELLED"
+      ]
+    },
+    "public.exercise_intensity": {
+      "name": "exercise_intensity",
+      "schema": "public",
+      "values": [
+        "LOW",
+        "MODERATE",
+        "HIGH"
+      ]
+    },
+    "public.glucose_context": {
+      "name": "glucose_context",
+      "schema": "public",
+      "values": [
+        "FASTING",
+        "BEFORE_MEAL",
+        "AFTER_MEAL",
+        "BEDTIME",
+        "RANDOM"
+      ]
+    },
+    "public.meal_type": {
+      "name": "meal_type",
+      "schema": "public",
+      "values": [
+        "BREAKFAST",
+        "LUNCH",
+        "DINNER",
+        "SNACK"
+      ]
+    },
+    "public.medication_status": {
+      "name": "medication_status",
+      "schema": "public",
+      "values": [
+        "TAKEN",
+        "MISSED",
+        "SKIPPED"
+      ]
+    },
+    "public.notification_status": {
+      "name": "notification_status",
+      "schema": "public",
+      "values": [
+        "PENDING",
+        "SENT",
+        "FAILED"
+      ]
+    },
+    "public.notification_type": {
+      "name": "notification_type",
+      "schema": "public",
+      "values": [
+        "GLUCOSE_ALERT",
+        "MEDICATION_REMINDER",
+        "DIET_PLAN_UPDATE",
+        "MEDICAL_FEEDBACK",
+        "SYSTEM"
+      ]
+    },
+    "public.prescription_status": {
+      "name": "prescription_status",
+      "schema": "public",
+      "values": [
+        "ACTIVE",
+        "COMPLETED",
+        "CANCELLED"
+      ]
+    }
+  },
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

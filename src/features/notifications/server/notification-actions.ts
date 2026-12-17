@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { hasActionOrigin } from "@/features/auth/server/auth-action-origin";
+import { reportServerError } from "@/server/report-server-error";
 import { markMyNotificationRead } from "./notification-repository";
 
 const failed = {
@@ -18,7 +19,8 @@ export async function markNotificationRead(
 
   try {
     await markMyNotificationRead(id.data);
-  } catch {
+  } catch (error) {
+    reportServerError("Mark notification read failed", error);
     return failed;
   }
 

@@ -345,7 +345,7 @@ for (const [name, ErrorType, expected] of [
       message: "Choose a different password and try again.",
       fieldErrors: {
         password: [
-          "Cognito rejected this password. Try another password that meets the requirements.",
+          "This password doesn't meet the requirements. Try a different one.",
         ],
       },
     },

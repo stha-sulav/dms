@@ -7,6 +7,7 @@ import {
   AuthorizationError,
   requirePermission,
 } from "@/features/authorization/server/authorization";
+import { reportServerError } from "@/server/report-server-error";
 import {
   type GlucoseReadingInput,
   glucoseReadingSchema,
@@ -75,7 +76,7 @@ async function saveGlucoseReading(
     if (error instanceof AuthorizationError) {
       return error.code === "unavailable" ? saveFailed : accessFailed;
     }
-    console.warn("Glucose reading storage unavailable", { operation });
+    reportServerError(operation, error);
     return saveFailed;
   }
 
@@ -130,9 +131,7 @@ export async function submitGlucoseDeletion(
     if (error instanceof AuthorizationError)
       return error.code === "unavailable" ? deleteFailed : accessFailed;
 
-    console.warn("Glucose reading storage unavailable", {
-      operation: "delete-reading",
-    });
+    reportServerError("Delete glucose reading failed", error);
     return deleteFailed;
   }
 

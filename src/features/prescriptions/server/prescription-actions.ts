@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { hasActionOrigin } from "@/features/auth/server/auth-action-origin";
 import { AuthorizationError } from "@/features/authorization/server/authorization";
+import { reportServerError } from "@/server/report-server-error";
 import {
   doctorPatientPrescriptionsPath,
   patientPrescriptionsPath,
@@ -46,6 +47,7 @@ export async function savePrescription(input: unknown) {
   } catch (error) {
     if (error instanceof AuthorizationError && error.code !== "unavailable")
       return accessFailed;
+    reportServerError("Save prescription failed", error);
     return saveFailed;
   }
 

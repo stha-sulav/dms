@@ -2,9 +2,19 @@
 
 import { refresh } from "next/cache";
 import { hasActionOrigin } from "@/features/auth/server/auth-action-origin";
+import { getCognitoProfileEditor } from "@/features/auth/server/session";
 import { validateAuthForm } from "@/features/auth/server/validate-auth-form";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
-import { type ProfileInput, profileSchema } from "../schemas/profile-schema";
+import { readPatientDiagnosisDate } from "@/features/patients/server/patient-profile-repository";
+import { cognitoProfileEnabled } from "@/server/config/profile-config";
+import { reportServerError } from "@/server/report-server-error";
+import { calendarDateInZone } from "@/shared/lib/patient-date-time";
+import {
+  cognitoProfileSchema,
+  type ProfileInput,
+  profileSchema,
+} from "../schemas/profile-schema";
+import { updateCognitoProfile } from "./cognito-profile";
 import { updateUserProfile } from "./user-repository";
 
 export type ProfileState =
@@ -13,7 +23,9 @@ export type ProfileState =
   | {
       status: "error";
       message: string;
-      fieldErrors?: Partial<Record<keyof ProfileInput, string[]>>;
+      fieldErrors?: Partial<
+        Record<keyof ProfileInput | "dateOfBirth" | "timezone", string[]>
+      >;
     };
 
 const saveFailed = {
@@ -27,6 +39,57 @@ export async function submitProfile(
   formData: FormData,
 ): Promise<ProfileState> {
   if (!(await hasActionOrigin())) return saveFailed;
+
+  if (cognitoProfileEnabled()) {
+    if (!expectedSubject) return saveFailed;
+    const editor = await getCognitoProfileEditor(expectedSubject);
+    if (!editor) return saveFailed;
+    const parsed = validateAuthForm(
+      cognitoProfileSchema(
+        calendarDateInZone(editor.profile.zoneinfo ?? "UTC"),
+      ),
+      formData,
+    );
+    if (!parsed.success) return parsed.error;
+    const { fullName, dateOfBirth, timezone } = parsed.data;
+    try {
+      if (
+        editor.role === "PATIENT" &&
+        dateOfBirth &&
+        dateOfBirth !== editor.profile.birthdate
+      ) {
+        const diagnosis = await readPatientDiagnosisDate(editor.userId);
+        if (diagnosis && dateOfBirth > diagnosis)
+          return {
+            status: "error",
+            message: "Check the highlighted field and try again.",
+            fieldErrors: {
+              dateOfBirth: [
+                "Date of birth must be on or before the saved diagnosis date.",
+              ],
+            },
+          };
+      }
+      const changes = {
+        ...(fullName !== editor.profile.name && { name: fullName }),
+        ...(dateOfBirth !== undefined &&
+          dateOfBirth !== (editor.profile.birthdate ?? "") && {
+            birthdate: dateOfBirth,
+          }),
+        ...(timezone !== undefined &&
+          timezone !== (editor.profile.zoneinfo ?? "") && {
+            zoneinfo: timezone,
+          }),
+      };
+      if (Object.keys(changes).length)
+        await updateCognitoProfile(editor.token, changes);
+    } catch (error) {
+      reportServerError("Save profile failed", error);
+      return saveFailed;
+    }
+    refresh();
+    return { status: "saved", profile: { fullName } };
+  }
 
   const access = await getPermissionAccess("profile:manage-own");
   if (access.status !== "allowed" || access.identity.sub !== expectedSubject)
@@ -44,7 +107,8 @@ export async function submitProfile(
       parsed.data,
     );
     if (!updated) return saveFailed;
-  } catch {
+  } catch (error) {
+    reportServerError("Save profile failed", error);
     return saveFailed;
   }
 

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { hasActionOrigin } from "@/features/auth/server/auth-action-origin";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
+import { reportServerError } from "@/server/report-server-error";
 import { articleMutationSchema } from "../education-article";
 import {
   articlePath,
@@ -41,7 +42,10 @@ export async function saveArticle(_previous: string | null, form: FormData) {
   }
 
   const result = await writeArticle(parsed.data, access.user.id).catch(
-    () => ({ status: "unavailable" }) as const,
+    (error) => {
+      reportServerError("Save article failed", error);
+      return { status: "unavailable" } as const;
+    },
   );
   if (result.status === "duplicate")
     return "That article link is already in use.";

@@ -153,13 +153,13 @@ export async function ProfessionalProvisioningPage({
             ? "Email verified"
             : provisioningLabel(operation);
         const outcome = operation.reviewRequired
-          ? "The owner must check the account and operation in Cognito."
+          ? "Ask the account administrator to review this invitation."
           : operation.pendingWrite === "invite"
-            ? "Cognito may have accepted the invitation request."
+            ? "The invitation may have been sent."
             : operation.lastErrorCode
               ? "The last request needs follow-up."
               : operation.completedAt
-                ? "Cognito accepted a request. Mailbox delivery is unconfirmed."
+                ? "The invitation was requested. Delivery is unconfirmed."
                 : "Awaiting completion.";
         const eligibility =
           operation.reviewRequired || providerState === "blocked" ? (

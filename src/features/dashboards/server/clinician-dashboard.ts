@@ -1,3 +1,4 @@
+import { reportServerError } from "@/server/report-server-error";
 import "server-only";
 
 import { and, count, eq, or } from "drizzle-orm";
@@ -115,7 +116,8 @@ export async function readClinicianDashboard(role: ProfessionalRole) {
           : undefined;
     } while (cursor);
     return { patientTotal: seen.size, authoredTotal, recentPatients };
-  } catch {
+  } catch (error) {
+    reportServerError("Load clinician dashboard failed", error);
     return undefined;
   }
 }

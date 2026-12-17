@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
+import { reportServerError } from "@/server/report-server-error";
 import { BrowserTime } from "@/shared/components/browser-time";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { PageHeader } from "@/shared/components/page-header";
@@ -33,7 +34,10 @@ export type EducationSearch = Promise<{
 }>;
 
 const loadFailed = Symbol("education load failed");
-const markLoadFailed = (): typeof loadFailed => loadFailed;
+function markLoadFailed(error: unknown): typeof loadFailed {
+  reportServerError("Load educational content failed", error);
+  return loadFailed;
+}
 const saveMessages = {
   save: "Article saved.",
   publish: "Article published.",

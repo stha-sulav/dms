@@ -8,6 +8,7 @@ import { RouteButton } from "@/shared/components/route-button";
 import { Button } from "@/shared/components/ui/button";
 import {
   PATIENT_PROFILE_FIELDS,
+  type PatientProfileChanges,
   type PatientProfileErrors,
   type PatientProfileField,
   patientProfileSchemas,
@@ -20,16 +21,19 @@ import type { HealthProfile } from "../server/patient-profile-repository";
 import { HealthProfileDetails } from "./health-profile-details";
 import {
   BirthField,
+  ContactNumberField,
   DiabetesFields,
   profileDraft,
 } from "./health-profile-fields";
 
 type ProfileFormProps = {
   today: string;
+  personalInAccount?: boolean;
 } & (
   | {
       mode: "onboarding";
       profile?: HealthProfile;
+      suggestedBirthDate?: string;
       fullName: string;
     }
   | { mode: "edit"; profile: HealthProfile }
@@ -38,7 +42,11 @@ type ProfileFormProps = {
 export function PatientProfileForm(props: ProfileFormProps) {
   const isOnboarding = props.mode === "onboarding";
   const [baseline, setBaseline] = useState(() =>
-    profileDraft(props.profile, isOnboarding),
+    profileDraft(
+      props.profile,
+      isOnboarding,
+      props.mode === "onboarding" ? props.suggestedBirthDate : undefined,
+    ),
   );
   const [draft, setDraft] = useState(baseline);
   const [step, setStep] = useState(1);
@@ -73,7 +81,11 @@ export function PatientProfileForm(props: ProfileFormProps) {
         state.fieldErrors &&
         Object.keys(state.fieldErrors).length
       )
-        setStep(state.fieldErrors.dateOfBirth ? 1 : 2);
+        setStep(
+          state.fieldErrors.dateOfBirth || state.fieldErrors.contactNumber
+            ? 1
+            : 2,
+        );
     }
   }, [isOnboarding, state]);
 
@@ -94,32 +106,51 @@ export function PatientProfileForm(props: ProfileFormProps) {
     setFeedback(undefined);
     const schemas = patientProfileSchemas(props.today);
 
+    const { dateOfBirth, contactNumber, ...clinicalDraft } = draft;
+    const fullValidation = props.personalInAccount
+      ? schemas.clinical.safeParse(clinicalDraft)
+      : schemas.onboarding.safeParse(draft);
     if (isOnboarding) {
+      if (props.personalInAccount && step === 1) {
+        goTo(2);
+        return;
+      }
       const validation =
         step === 1
-          ? schemas.birth.safeParse({ dateOfBirth: draft.dateOfBirth })
-          : schemas.onboarding.safeParse(draft);
+          ? schemas.personal.safeParse({ dateOfBirth, contactNumber })
+          : fullValidation;
       if (!validation.success) {
-        const fieldErrors = z.flattenError(validation.error).fieldErrors;
+        const fieldErrors = z.flattenError<PatientProfileChanges>(
+          validation.error,
+        ).fieldErrors;
         setErrors(fieldErrors);
-        if (step === 3) setStep(fieldErrors.dateOfBirth ? 1 : 2);
+        if (step === 3)
+          setStep(fieldErrors.dateOfBirth || fieldErrors.contactNumber ? 1 : 2);
         return;
       }
       if (step < 3) {
         goTo(step + 1);
         return;
       }
-      dispatch(draft);
+      dispatch(props.personalInAccount ? clinicalDraft : draft);
       return;
     }
 
-    const validation = schemas.onboarding.safeParse(draft);
+    const validation = fullValidation;
     if (!validation.success) {
       setErrors(z.flattenError(validation.error).fieldErrors);
       return;
     }
     dispatch(
-      Object.fromEntries(changedFields.map((field) => [field, draft[field]])),
+      Object.fromEntries(
+        changedFields
+          .filter(
+            (field) =>
+              !props.personalInAccount ||
+              (field !== "dateOfBirth" && field !== "contactNumber"),
+          )
+          .map((field) => [field, draft[field]]),
+      ),
     );
   }
 
@@ -135,8 +166,11 @@ export function PatientProfileForm(props: ProfileFormProps) {
   );
   const hasChanges = changedFields.length > 0;
   const review = isOnboarding && step === 3;
+  const { dateOfBirth, contactNumber, ...clinicalDraft } = draft;
   const reviewedDraft = review
-    ? patientProfileSchemas(props.today).onboarding.safeParse(draft)
+    ? props.personalInAccount
+      ? patientProfileSchemas(props.today).clinical.safeParse(clinicalDraft)
+      : patientProfileSchemas(props.today).onboarding.safeParse(draft)
     : undefined;
 
   return (
@@ -162,16 +196,38 @@ export function PatientProfileForm(props: ProfileFormProps) {
                   </dd>
                 </div>
               </dl>
-              <RouteButton href="/account">Edit name in Account</RouteButton>
+              {!props.personalInAccount && (
+                <RouteButton href="/account">Edit name in Account</RouteButton>
+              )}
             </div>
           )}
-          <BirthField {...fields} />
+          {props.personalInAccount ? (
+            <RouteButton href="/account">
+              Manage personal profile in Account
+            </RouteButton>
+          ) : (
+            <>
+              <BirthField {...fields} />
+              <ContactNumberField {...fields} />
+            </>
+          )}
         </FormSection>
       )}
       {(!isOnboarding || step === 2) && <DiabetesFields {...fields} />}
       {review && reviewedDraft?.success && (
         <FormSection title="Review your health information">
-          <HealthProfileDetails complete profile={reviewedDraft.data} />
+          <HealthProfileDetails
+            complete
+            profile={
+              props.personalInAccount
+                ? {
+                    ...reviewedDraft.data,
+                    dateOfBirth,
+                    contactNumber,
+                  }
+                : reviewedDraft.data
+            }
+          />
         </FormSection>
       )}
       {feedback === "error" && state.status === "error" && (

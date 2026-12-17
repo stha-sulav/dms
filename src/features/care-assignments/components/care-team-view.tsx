@@ -1,12 +1,11 @@
 "use client";
 
-import { UserRound } from "lucide-react";
 import { useRef, useState, useTransition } from "react";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { FormField } from "@/shared/components/form-layout";
 import { CardLoading, LoadingState } from "@/shared/components/loading-state";
-import { Avatar, AvatarFallback } from "@/shared/components/ui/avatar";
+import { ProfileAvatar } from "@/shared/components/profile-avatar";
 import { Button } from "@/shared/components/ui/button";
 import {
   Pagination,
@@ -66,11 +65,7 @@ function ProfessionalGroup({
               className="min-w-0 space-y-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-5"
             >
               <div className="flex min-w-0 items-start gap-3">
-                <Avatar size="lg" aria-hidden="true">
-                  <AvatarFallback className="bg-primary-soft text-primary-soft-foreground">
-                    <UserRound className="size-5" />
-                  </AvatarFallback>
-                </Avatar>
+                <ProfileAvatar className="size-10" />
                 <div className="min-w-0 space-y-1">
                   <h3 className="text-dms-card-heading wrap-anywhere">
                     {member.name}

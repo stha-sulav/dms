@@ -8,6 +8,7 @@ import { AssignedPatientDirectory } from "@/features/care-assignments/components
 import { listMyAssignedPatients } from "@/features/care-assignments/server/assigned-patient-service";
 import { AdherenceForm } from "@/features/medications/components/adherence-form";
 import { AdherenceHistory } from "@/features/medications/components/adherence-history";
+import { reportServerError } from "@/server/report-server-error";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { FormLoading } from "@/shared/components/loading-state";
 import { Button } from "@/shared/components/ui/button";
@@ -214,9 +215,10 @@ export async function PatientPrescriptions({
     if (timezone) query.set("today", timezone);
     return `${patientPrescriptionsPath}${query.size ? `?${query}` : ""}#adherence-history`;
   };
-  const result = await readPatientPrescriptions(page).catch(
-    () => ({ status: "unavailable" }) as const,
-  );
+  const result = await readPatientPrescriptions(page).catch((error) => {
+    reportServerError("Load assigned prescriptions failed", error);
+    return { status: "unavailable" } as const;
+  });
   if (result.status === "unauthenticated") redirect("/login");
   if (result.status === "unavailable") return <LoadFailed />;
   if (result.status !== "ready")

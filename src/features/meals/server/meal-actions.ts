@@ -7,6 +7,7 @@ import {
   AuthorizationError,
   requirePermission,
 } from "@/features/authorization/server/authorization";
+import { reportServerError } from "@/server/report-server-error";
 import { type LogMealNowInput, logMealNowSchema } from "../schemas/meal-schema";
 import { deleteMeal, recordMeal, updateMeal } from "./meal-repository";
 
@@ -68,7 +69,7 @@ async function saveMeal(
     if (error instanceof AuthorizationError) {
       return error.code === "unavailable" ? saveFailed : accessFailed;
     }
-    console.warn("Meal storage unavailable", { operation });
+    reportServerError(operation, error);
     return saveFailed;
   }
 
@@ -118,7 +119,7 @@ export async function submitMealDeletion(
     if (error instanceof AuthorizationError)
       return error.code === "unavailable" ? deleteFailed : accessFailed;
 
-    console.warn("Meal storage unavailable", { operation: "delete-meal" });
+    reportServerError("Delete meal failed", error);
     return deleteFailed;
   }
 

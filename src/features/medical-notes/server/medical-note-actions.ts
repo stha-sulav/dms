@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { hasActionOrigin } from "@/features/auth/server/auth-action-origin";
 import { AuthorizationError } from "@/features/authorization/server/authorization";
+import { reportServerError } from "@/server/report-server-error";
 import {
   doctorPatientMedicalNotesPath,
   patientMedicalFeedbackPath,
@@ -39,6 +40,7 @@ export async function saveMedicalNote(input: unknown) {
   } catch (error) {
     if (error instanceof AuthorizationError && error.code !== "unavailable")
       return accessDenied;
+    reportServerError("Save medical note failed", error);
     return {
       status: "error",
       message:

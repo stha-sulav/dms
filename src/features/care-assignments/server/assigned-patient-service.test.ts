@@ -52,6 +52,44 @@ let actorRole: ApplicationRole;
 let actorSub: string;
 let enabled: boolean;
 
+test("name projection searches retain both assigned patients with the same display name", async (t) => {
+  await signIn();
+  process.env.COGNITO_PROFILE_ENABLED = "true";
+  t.after(() => {
+    delete process.env.COGNITO_PROFILE_ENABLED;
+  });
+  const sameName = "Synthetic Shared Name";
+  const [one, two] = subjects;
+  accounts();
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    assertScope(text, params, "MEDICAL");
+    assert.match(
+      text,
+      /strpos\(lower\("users"\."full_name"\), lower\(\$\d+\)\)/,
+    );
+    assert.ok(params.includes(sameName.toLowerCase()));
+    return {
+      rows: isProjection(text)
+        ? [
+            [one.profileId, sameName, date],
+            [two.profileId, sameName, date],
+          ]
+        : [candidate(one), candidate(two)],
+    };
+  });
+  const found = await searchDoctorPatients({ search: sameName });
+  assert.equal(found.status, "ready");
+  if (found.status !== "ready") return;
+  assert.deepEqual(
+    found.rows.map((row) => row.name),
+    [sameName, sameName],
+  );
+  assert.deepEqual(
+    found.rows.map((row) => row.patientProfileId),
+    [one.profileId, two.profileId],
+  );
+});
+
 function uuid(prefix: number, index: number) {
   return `${prefix.toString().padStart(8, "0")}-907f-471b-a2db-${index.toString().padStart(12, "0")}`;
 }

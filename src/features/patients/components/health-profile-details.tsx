@@ -11,6 +11,7 @@ export function HealthProfileDetails({
   const type = profile?.diabetesType;
   const fields = [
     ["Date of birth", profile?.dateOfBirth],
+    ["Contact number", profile?.contactNumber],
     [
       "Diabetes type",
       type && (type !== "UNKNOWN" || complete)

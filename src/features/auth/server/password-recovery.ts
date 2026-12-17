@@ -1,3 +1,4 @@
+import { reportServerError } from "@/server/report-server-error";
 import "server-only";
 
 import {
@@ -57,6 +58,7 @@ export async function requestPasswordRecovery({ email }: ForgotPasswordInput) {
       return "accepted";
     }
     // Delivery infrastructure can fail only after Cognito has resolved an account.
+    reportServerError("Request password reset failed", error);
     return "provider-unavailable";
   }
 }
@@ -98,6 +100,7 @@ export async function confirmPasswordRecovery({
     ) {
       return "rate-limited";
     }
+    reportServerError("Complete password reset failed", error);
     return "unavailable";
   }
 }

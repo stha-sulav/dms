@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { reportServerError } from "@/server/report-server-error";
 import { BrowserTime } from "@/shared/components/browser-time";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { TodayFilter } from "@/shared/components/today-filter";
@@ -23,7 +24,10 @@ export async function AdherenceHistory({
 }) {
   const day = todayInTimezone(today);
   const history = await readAdherenceHistory(page, day?.range).catch(
-    () => ({ status: "unavailable" }) as const,
+    (error) => {
+      reportServerError("Load medication adherence failed", error);
+      return { status: "unavailable" } as const;
+    },
   );
   return (
     <section

@@ -1,3 +1,4 @@
+import { reportServerError } from "@/server/report-server-error";
 import "server-only";
 
 import { z } from "zod";
@@ -95,7 +96,8 @@ export async function listMyAssignedPatients(
       rows: rows.map((row) => ({ ...row, careScope })),
       next,
     };
-  } catch {
+  } catch (error) {
+    reportServerError("Load assigned patient information failed", error);
     return { status: "unavailable" };
   }
 }
@@ -149,7 +151,8 @@ export async function getMyAssignedPatientOverview(
         careScope,
       },
     };
-  } catch {
+  } catch (error) {
+    reportServerError("Load assigned patient information failed", error);
     return { status: "unavailable" };
   }
 }

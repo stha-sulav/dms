@@ -12,8 +12,7 @@ import {
 
 const initial: ProvisioningFormState = { status: "idle" };
 const feedback: Record<string, string> = {
-  accepted:
-    "Cognito accepted the invitation request. Mailbox delivery is unconfirmed.",
+  accepted: "The invitation was requested. Delivery is unconfirmed.",
   error: "Check the form and try again.",
   duplicate: "A provisioning operation already exists for this email.",
   conflict:
@@ -22,7 +21,7 @@ const feedback: Record<string, string> = {
   pending:
     "Provisioning is pending. Open the operation to check its status and recovery options.",
   unknown:
-    "Cognito may have accepted the request. Check with the recipient before resending.",
+    "The invitation may have been sent. Check with the recipient before resending.",
   review: "This operation requires owner review.",
   cooldown:
     "Wait five minutes after the previous invitation attempt before resending.",

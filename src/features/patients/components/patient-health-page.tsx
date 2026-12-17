@@ -54,7 +54,9 @@ export async function PatientHealthPage({
         <PatientProfileForm
           fullName={result.fullName}
           mode="onboarding"
+          personalInAccount={result.personalInAccount}
           profile={result.health?.profile}
+          suggestedBirthDate={result.suggestedBirthDate}
           today={result.today}
         />
       </section>
@@ -74,6 +76,7 @@ export async function PatientHealthPage({
           </output>
           <PatientProfileForm
             mode="edit"
+            personalInAccount={result.personalInAccount}
             profile={result.health.profile}
             today={result.today}
           />
