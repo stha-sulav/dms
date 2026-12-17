@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, count, desc, eq, sql } from "drizzle-orm";
 import { careAssignments } from "@/db/schema/care-assignments";
 import { patientProfiles } from "@/db/schema/patient-profiles";
 import { prescriptions } from "@/db/schema/prescriptions";
@@ -36,15 +36,35 @@ function paginated<T>(rows: T[]) {
   return { rows: rows.slice(0, PAGE_SIZE), hasNext: rows.length > PAGE_SIZE };
 }
 
+function prescriptionPeriod(today: string) {
+  return sql<0 | 1 | 2>`case
+    when ${prescriptions.status} <> 'ACTIVE' or ${prescriptions.endDate} < ${today}::date then 2
+    when ${prescriptions.startDate} > ${today}::date then 1
+    else 0 end`;
+}
+
+export async function countCurrentPatientPrescriptions(now: Date) {
+  const access = await getPermissionAccess("prescriptions:view-own-applicable");
+  if (access.status !== "allowed") return undefined;
+  const { db } = await import("@/db");
+  const period = prescriptionPeriod(
+    localPrescriptionDate(access.user.timezone, now),
+  );
+  const [row] = await db
+    .select({ total: count() })
+    .from(prescriptions)
+    .innerJoin(patientProfiles, eq(patientProfiles.id, prescriptions.patientId))
+    .where(and(eq(patientProfiles.userId, access.user.id), eq(period, 0)));
+  return row.total;
+}
+
 export async function readPatientPrescriptions(page: number) {
   const access = await getPermissionAccess("prescriptions:view-own-applicable");
   if (access.status !== "allowed") return access;
   const { db } = await import("@/db");
-  const today = localPrescriptionDate(access.user.timezone);
-  const period = sql<0 | 1 | 2>`case
-    when ${prescriptions.status} <> 'ACTIVE' or ${prescriptions.endDate} < ${today}::date then 2
-    when ${prescriptions.startDate} > ${today}::date then 1
-    else 0 end`;
+  const period = prescriptionPeriod(
+    localPrescriptionDate(access.user.timezone),
+  );
   const rows = await db
     .select({ ...fields, prescriber: users.fullName, period })
     .from(prescriptions)

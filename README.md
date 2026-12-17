@@ -34,6 +34,12 @@ Administrators can open **User Management** from the dashboard or workspace navi
 
 Professional provisioning adds Doctor and Nutritionist creation, invitation recovery, and first-login email verification. It is disabled by default. See the [release gate, migration 0005, and owner acceptance procedure](docs/professional-provisioning.md).
 
+## Educational content
+
+Administrators manage all articles at `/admin/education`, including articles created by other administrators. Use **New article** to save a draft or publish immediately. Open an article from the management list to edit, publish, or withdraw it. Withdrawn articles are archived and can be published again. The article link stays the same across title and content edits.
+
+All signed-in roles can use **Education** at `/education`. Only published articles appear in the list or at `/education/[slug]`. Article bodies are plain text and preserve paragraph breaks. Publication and update times display in the viewer’s browser time zone.
+
 ## Patient health profile
 
 The patient dashboard shows a setup reminder until the patient completes `/patient/onboarding`. Setup requires a date of birth and an explicit diabetes type, including **Not sure**. Diagnosis date, height in cm, and weight in kg are optional. Patients can finish later and continue using the dashboard or Account.
@@ -141,6 +147,30 @@ Patients open `/patient/prescriptions` to review their own prescriptions. An act
 Patients can use **Log a dose** on a current prescription. Enter the scheduled dose time and choose Taken, Missed, or Skipped. Taken also requires the actual time taken. Enter and review times in the browser's local time zone. The server checks that the instants fall within the prescription dates in the account's time zone and are at or before the current time. Each prescription and scheduled time can have one entry, so doses at different times on the same day can be recorded separately. Frequency remains the directions as written by the prescriber.
 
 Adherence history shows saved entries, including entries linked to prescriptions that have ended. It lists the scheduled dose, time taken where applicable, and when the entry was recorded. Task 1.19 uses the existing patient-only adherence permission. The local requirements leave medication-log correction and a clinician adherence screen for separate work.
+
+### Diet plans (Task 1.20)
+
+Nutritionists select a patient from their active nutrition assignments at `/nutritionist/diet-plans`. The workspace at `/nutritionist/diet-plans/[patientId]` shows plans the signed-in nutritionist authored. Save a draft or mark a plan active to share it. The author can edit a draft or active plan while the assignment remains active. An elapsed end date changes patient applicability while the stored status stays active. The local requirements leave cross-author edits unspecified, so edit access stays with the author. Completed and cancelled plans are read-only. The local requirements specify no diet plan completion, cancellation, replacement, or deletion procedure.
+
+Patients use `/patient/diet-plans` to see their published plans. An active plan applies from its start date through its end date, inclusive, in the patient's saved time zone. A plan with no end date stays applicable after it starts while active. Future active plans appear under Upcoming. Expired active plans and completed or cancelled plans appear in history. Drafts are private to their author. If published plans overlap, each applicable plan is shown as current. The schema defines no priority or automatic replacement rule.
+
+Plans can include guidance, optional daily calorie and carbohydrate targets, and meal items ordered by plan day and meal type. Items support a free-text portion, optional nutrition values and instructions. Calendar dates stay as entered, and the last-updated timestamp uses the viewer's browser time zone. Planned meals and meal logs are independent.
+
+### Medical notes and patient feedback (Task 1.21)
+
+Doctors select a patient from their active medical assignments at `/doctor/medical-notes` or open Medical Notes from the patient's My Patients overview. At `/doctor/medical-notes/[patientId]`, the form identifies the patient and defaults to a private clinical note. Choose patient-visible feedback to share guidance. The saved history shows the signed-in doctor's entries for that patient, with author, audience and creation time. Saving requires the verified author and an active medical assignment.
+
+Patients use `/patient/medical-feedback` to read entries explicitly shared with them, including existing shared entries from seed-era nutritionist authors. Both audiences use the existing `medical_notes` table. Each row is a standalone record with its own visibility, author and patient. Feedback runs from clinician to patient. The existing permission policy grants this write workflow to doctors, and patients have read-only access. Nutritionists and administrators have no Task 1.21 workspace.
+
+The local requirements do not specify cross-author access, edits, signing or a correction workflow. The doctor history is therefore author-scoped, private notes stay private, and saved entries are read-only. The title is limited to 200 characters and the message uses the database text field within the existing Server Action request limit. The database supplies timestamps and the history displays creation time in the viewer's browser time zone.
+
+### Task 1.23 in-app notifications
+
+The Notifications entry opens `/notifications` for patients, doctors, nutritionists, and administrators. The inbox shows delivered rows for the signed-in account, newest first. It displays browser-local timestamps, labels unread items, and saves the first read time in PostgreSQL. Existing synthetic seed rows have `PENDING` status and stay outside the inbox.
+
+The local requirements leave event triggers open. Task 1.23 uses one event: a nutritionist publishing an existing diet plan draft by changing it from `DRAFT` to `ACTIVE` in `/nutritionist/diet-plans/[patientId]`. The recipient is the user who owns the plan's verified patient profile. The plan, meal items, and `DIET_PLAN_UPDATE` notification commit in the same transaction. The locked status check and unique per-plan publication key prevent duplicate delivery. Other saves, including plans created directly as active, do not generate notifications in this task.
+
+The inbox displays fixed event text and carries no links to clinical records. Delivery is entirely in-app.
 
 ### Date and time conventions
 

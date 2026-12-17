@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { renderToReadableStream } from "react-dom/server";
+import DoctorDashboardPage from "@/app/(dashboard)/doctor/dashboard/page";
 import DoctorOverviewPage from "@/app/(dashboard)/doctor/patients/[id]/page";
 import DoctorPatientsPage from "@/app/(dashboard)/doctor/patients/page";
+import NutritionistDashboardPage from "@/app/(dashboard)/nutritionist/dashboard/page";
 import NutritionistOverviewPage from "@/app/(dashboard)/nutritionist/patients/[id]/page";
 import NutritionistPatientsPage from "@/app/(dashboard)/nutritionist/patients/page";
 import { startSession } from "@/features/auth/server/session";
@@ -22,7 +24,11 @@ import {
   signJwt,
 } from "@/features/auth/server/session-test-setup.mjs";
 import type { ApplicationRole } from "@/features/authorization/role-policy";
-import { withAppRouter } from "@/shared/components/route-button-test-support";
+import { readClinicianDashboard } from "@/features/dashboards/server/clinician-dashboard";
+import {
+  renderWithAppRouter,
+  withAppRouter,
+} from "@/shared/components/route-button-test-support";
 import {
   searchDoctorPatients,
   searchNutritionistPatients,
@@ -238,6 +244,86 @@ beforeEach(async () => {
 });
 
 for (const [role, scope] of roles) {
+  test(`${role} dashboard counts eligible patients and only records authored for their active assignments`, async () => {
+    await signIn(role);
+    const second = subjects[1];
+    const unassigned = subjects[2];
+    const page =
+      role === "DOCTOR" ? DoctorDashboardPage : NutritionistDashboardPage;
+    const table = role === "DOCTOR" ? "prescriptions" : "diet_plans";
+    const author = role === "DOCTOR" ? "doctor_id" : "nutritionist_id";
+    const metric =
+      role === "DOCTOR" ? "Prescriptions I issued" : "Diet plans I authored";
+    const recordRows = [
+      { patient: first, author: applicationUser.id },
+      { patient: second, author: applicationUser.id },
+      { patient: first, author: uuid(8, 2) },
+      { patient: unassigned, author: applicationUser.id },
+    ];
+    let revoked = false;
+    queryUsers.mock.mockImplementation(async ({ text }, params) => {
+      const assigned =
+        actorSub === otherActorSub ? [] : revoked ? [first] : [first, second];
+      if (text.includes(`from "${table}"`)) {
+        assert.match(text, new RegExp(`"${table}"\\."${author}" = \\$1`));
+        assert.match(text, /"care_assignments"\."revoked_at" is null/);
+        assert.ok(params.includes(scope) && params.includes("ACTIVE"));
+        assert.ok(params.includes(actorSub));
+        for (const patient of assigned) {
+          assert.ok(params.includes(patient.profileId));
+          assert.ok(params.includes(patient.userId));
+          assert.ok(params.includes(patient.subject));
+        }
+        assert.ok(!params.includes(unassigned.profileId));
+        if (revoked) assert.ok(!params.includes(second.profileId));
+        const total = recordRows.filter(
+          ({ patient, author }) =>
+            assigned.includes(patient) &&
+            params.includes(patient.profileId) &&
+            author === params[0],
+        ).length;
+        return { rows: [[String(total)]] };
+      }
+      if (actorSub !== otherActorSub) assertScope(text, params, scope);
+      return {
+        rows: isProjection(text)
+          ? assigned.filter(({ id }) => params.includes(id)).map(projection)
+          : assigned.map(candidate),
+      };
+    });
+    const directory = await listMyAssignedPatients(role, filters);
+    assert.equal(directory.status, "ready");
+    let markup = renderWithAppRouter(await page());
+    assert.match(
+      markup,
+      new RegExp(
+        `Patients assigned to me</h3></div><p[^>]*>${directory.rows.length}</p>`,
+      ),
+    );
+    assert.match(markup, new RegExp(`${metric}</h3></div><p[^>]*>2</p>`));
+    assert.ok(
+      markup.includes(`/${role.toLowerCase()}/patients/${first.profileId}`),
+    );
+    assert.ok(
+      markup.includes(
+        `/${role.toLowerCase()}/${role === "DOCTOR" ? "prescriptions" : "diet-plans"}/${first.profileId}`,
+      ),
+    );
+    assert.ok(!markup.includes(unassigned.name));
+
+    revoked = true;
+    markup = renderWithAppRouter(await page());
+    assert.match(markup, new RegExp(`${metric}</h3></div><p[^>]*>1</p>`));
+    assert.ok(!markup.includes(second.name));
+
+    cookieJar.clear();
+    await signIn(role, otherActorSub);
+    markup = renderWithAppRouter(await page());
+    assert.match(markup, new RegExp(`${metric}</h3></div><p[^>]*>0</p>`));
+    assert.match(markup, /No eligible patients assigned/);
+    assert.ok(!markup.includes(first.name));
+  });
+
   test(`${role} sees eligible ${scope} patients and a minimal overview`, async () => {
     await signIn(role);
     queryUsers.mock.mockImplementation(async ({ text }, params) => {
@@ -281,6 +367,40 @@ for (const [role, scope] of roles) {
     assert.equal(queryUsers.mock.callCount(), 4);
   });
 }
+
+test("dashboard totals advance past the first assignment page and exclude ineligible accounts", async () => {
+  await signIn();
+  accounts({ suspended: subjects[1] });
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.includes('from "prescriptions"')) {
+      const total = subjects.filter(({ profileId }) =>
+        params.includes(profileId),
+      ).length;
+      return { rows: [[String(total)]] };
+    }
+    assertScope(text, params, "MEDICAL");
+    if (isProjection(text)) {
+      return {
+        rows: subjects.filter(({ id }) => params.includes(id)).map(projection),
+      };
+    }
+    return {
+      rows: (params.includes(subjects[19].id)
+        ? subjects.slice(20)
+        : subjects
+      ).map(candidate),
+    };
+  });
+  const dashboard = await readClinicianDashboard("DOCTOR");
+  assert.equal(dashboard?.patientTotal, 20);
+  assert.equal(dashboard?.authoredTotal, 20);
+  assert.equal(dashboard?.recentPatients.length, 5);
+  assert.ok(
+    dashboard.recentPatients.every(
+      ({ patientProfileId }) => patientProfileId !== subjects[1].profileId,
+    ),
+  );
+});
 
 for (const [name, relationship] of [
   ["unassigned", null],
@@ -632,6 +752,13 @@ for (const [role, directory, details, otherDirectory, otherDetails] of [
     assert.match(list, /md:block/);
     assert.match(overview, /Return to My Patients/);
     assert.match(overview, new RegExp(first.name));
+    if (role === "DOCTOR") {
+      assert.ok(
+        overview.includes(`href="/doctor/medical-notes/${first.profileId}"`),
+      );
+    } else {
+      assert.doesNotMatch(overview, /Open medical notes/);
+    }
     assert.doesNotMatch(
       overview,
       /Create assignment|Activate assignment|Revoke assignment|Glucose|Prescription|test-patient@example/,

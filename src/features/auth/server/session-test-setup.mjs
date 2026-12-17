@@ -315,6 +315,10 @@ registerHooks({
           context.parentURL?.endsWith("/meal-actions.ts") ||
           context.parentURL?.endsWith("/exercise-actions.ts") ||
           context.parentURL?.endsWith("/prescription-actions.ts") ||
+          context.parentURL?.endsWith("/diet-plan-actions.ts") ||
+          context.parentURL?.endsWith("/education-actions.ts") ||
+          context.parentURL?.endsWith("/medical-note-actions.ts") ||
+          context.parentURL?.endsWith("/notification-actions.ts") ||
           context.parentURL?.endsWith("/adherence-actions.ts") ||
           context.parentURL?.endsWith("/admin-user-actions.ts") ||
           context.parentURL?.endsWith("/assignment-actions.ts") ||

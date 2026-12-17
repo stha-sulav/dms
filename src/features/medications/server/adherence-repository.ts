@@ -87,13 +87,12 @@ export async function recordAdherence(
       prescription.startDate <= date &&
       (prescription.endDate === null || date <= prescription.endDate);
     if (!withinDates(today)) return "unavailable";
-    if (
-      input.scheduledAt > now ||
-      (takenAt && takenAt > now) ||
-      !withinDates(calendarDateInZone(user.timezone, input.scheduledAt)) ||
-      (takenAt && !withinDates(calendarDateInZone(user.timezone, takenAt)))
-    )
-      return "outside-dose-window";
+    if (input.scheduledAt > now) return "future-scheduled-time";
+    if (takenAt && takenAt > now) return "future-taken-time";
+    if (!withinDates(calendarDateInZone(user.timezone, input.scheduledAt)))
+      return "scheduled-time-outside-dates";
+    if (takenAt && !withinDates(calendarDateInZone(user.timezone, takenAt)))
+      return "taken-time-outside-dates";
 
     const [saved] = await tx
       .insert(medicationLogs)

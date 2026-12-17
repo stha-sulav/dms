@@ -51,12 +51,14 @@ import {
   requireActiveCareAssignment,
   requirePatientOwnership,
 } from "@/features/authorization/server/patient-record-access";
+import { listAssignments } from "@/features/care-assignments/server/assignment-directory";
 import {
   activateAssignment,
   createAssignment,
   getAssignmentDetail,
   revokeAssignment,
 } from "@/features/care-assignments/server/assignment-service";
+import { readPatientDashboard } from "@/features/dashboards/server/patient-dashboard";
 import { ExerciseForm } from "@/features/exercise/components/exercise-form";
 import { ExerciseDeletePrompt } from "@/features/exercise/components/exercise-history-list";
 import {
@@ -72,6 +74,7 @@ import {
   submitGlucoseDeletion,
   submitGlucoseReading,
 } from "@/features/glucose/server/glucose-actions";
+import { readRecentGlucose } from "@/features/glucose/server/glucose-repository";
 import { MealForm } from "@/features/meals/components/meal-form";
 import { MealHistory } from "@/features/meals/components/meal-history";
 import { MealDeletePrompt } from "@/features/meals/components/meal-history-list";
@@ -2576,10 +2579,215 @@ async function renderDashboardLayout(
 
 const dashboardOverview = {
   PATIENT: "Personal health overview",
-  DOCTOR: "Patient health overview",
-  NUTRITIONIST: "Nutrition overview",
-  ADMIN: "User management overview",
+  DOCTOR: "Patient care overview",
+  NUTRITIONIST: "Nutrition care overview",
+  ADMIN: "Care assignment overview",
 } satisfies Record<ApplicationRole, string>;
+
+test("patient dashboard uses owned records, rolling boundaries and the saved prescription calendar", async (t) => {
+  const now = new Date("2026-12-17T18:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const localDate = "2026-12-18";
+  const secondUser = {
+    ...applicationUser,
+    id: otherProviderId,
+    cognitoSub: otherProfileId,
+    timezone: "Asia/Kuala_Lumpur",
+  };
+  const firstUser = { ...applicationUser, timezone: secondUser.timezone };
+  findUserByCognitoSub.mock.mockImplementation(async (subject) =>
+    [firstUser, secondUser].find(({ cognitoSub }) => cognitoSub === subject),
+  );
+  lockUserByCognitoSub.mock.mockImplementation(async (subject) =>
+    [firstUser, secondUser].find(({ cognitoSub }) => cognitoSub === subject),
+  );
+  let user = firstUser;
+  let glucose = "106.25";
+  const actions = [
+    { owner: firstUser.id, at: "2026-12-10T18:00:00.000Z", minutes: 100 },
+    { owner: firstUser.id, at: "2026-12-10T18:00:00.001Z", minutes: 20 },
+    { owner: firstUser.id, at: now.toISOString(), minutes: 15 },
+    { owner: firstUser.id, at: "2026-12-17T18:00:00.001Z", minutes: 200 },
+    { owner: secondUser.id, at: now.toISOString(), minutes: 60 },
+  ];
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    assert.ok(params.includes(user.id));
+    if (text.includes('"onboarding_completed_at"')) return { rows: [[true]] };
+    if (text.startsWith('select "id" from "patient_profiles"')) {
+      return {
+        rows: [[user === firstUser ? patientProfileId : otherProfileId]],
+      };
+    }
+    if (text.includes('from "glucose_readings"')) {
+      assert.match(text, /"user_id" = \$\d+/);
+      assert.ok(
+        params.includes(user === firstUser ? patientProfileId : otherProfileId),
+      );
+      return {
+        rows:
+          user === firstUser
+            ? [[patientProfileId, glucose, "FASTING", now.toISOString(), null]]
+            : [],
+      };
+    }
+    if (
+      text.includes('from "exercise_logs"') ||
+      text.includes('from "medication_logs"')
+    ) {
+      const field = text.includes('from "exercise_logs"')
+        ? "performed_at"
+        : "scheduled_at";
+      assert.match(text, new RegExp(`"${field}" > \\$2.*"${field}" <= \\$3`));
+      assert.deepEqual(params, [
+        user.id,
+        "2026-12-10T18:00:00.000Z",
+        now.toISOString(),
+      ]);
+      if (field === "scheduled_at")
+        return {
+          rows:
+            user === firstUser
+              ? [
+                  ["TAKEN", "2"],
+                  ["SKIPPED", "1"],
+                ]
+              : [],
+        };
+      const total = actions
+        .filter(
+          ({ owner, at }) =>
+            owner === user.id &&
+            at > String(params[1]) &&
+            at <= String(params[2]),
+        )
+        .reduce((sum, { minutes }) => sum + minutes, 0);
+      return { rows: [[String(total)]] };
+    }
+    assert.match(text, /from "prescriptions"/);
+    assert.deepEqual(params, [user.id, localDate, localDate, 0]);
+    return { rows: [[user === firstUser ? "1" : "0"]] };
+  });
+  await signIn();
+  const source = await readRecentGlucose(user.id);
+  const data = await readPatientDashboard();
+  assert.equal(data.glucose?.[0]?.glucoseMgDl, Number(source[0].glucoseMgDl));
+  assert.equal(data.exercise, 35);
+  assert.equal(data.currentPrescriptions, 1);
+  assert.deepEqual(data.doseOutcomes, { TAKEN: 2, MISSED: 0, SKIPPED: 1 });
+  assert.match(
+    renderWithAppRouter(await PatientDashboardPage()),
+    /106\.25 mg\/dL/,
+  );
+  glucose = "119.50";
+  assert.match(
+    renderWithAppRouter(await PatientDashboardPage()),
+    /119\.5 mg\/dL/,
+  );
+
+  user = secondUser;
+  cookieJar.clear();
+  getUser.mock.mockImplementation(async () => ({
+    Username: "synthetic-user",
+    UserAttributes: [{ Name: "sub", Value: secondUser.cognitoSub }],
+  }));
+  await signIn(
+    authResult({
+      AccessToken: access({ sub: user.cognitoSub }),
+      IdToken: id({ sub: user.cognitoSub }),
+      RefreshToken: refreshToken,
+    }),
+  );
+  const second = await readPatientDashboard();
+  assert.deepEqual(second, {
+    glucose: [],
+    exercise: 60,
+    currentPrescriptions: 0,
+    doseOutcomes: null,
+  });
+  const markup = renderWithAppRouter(await PatientDashboardPage());
+  assert.match(markup, /No readings yet\./);
+  assert.match(markup, /No dose outcomes recorded\./);
+  assert.doesNotMatch(markup, /119\.5 mg\/dL/);
+
+  queryUsers.mock.mockImplementation(async ({ text }) => {
+    if (text.includes('"onboarding_completed_at"')) return { rows: [[true]] };
+    throw new Error("Synthetic query failure");
+  });
+  const failed = renderWithAppRouter(await PatientDashboardPage());
+  assert.match(failed, /Could not load readings\./);
+  assert.match(failed, /Could not load exercise\./);
+  assert.match(failed, /Could not load dose outcomes\./);
+  assert.doesNotMatch(
+    failed,
+    /No readings yet|>0 mg\/dL<|Synthetic query failure/,
+  );
+});
+
+test("admin dashboard counts directory records by recorded status and reloads updates", async () => {
+  useCognitoRole("ADMIN");
+  enableChallengeAccount();
+  await signIn(authResult(), "/admin/dashboard");
+  const assignments = [
+    { id: patientProfileId, status: "ACTIVE" },
+    { id: otherProfileId, status: "PENDING" },
+    { id: otherProviderId, status: "ACTIVE" },
+  ];
+  const date = "2026-12-17T18:00:00.000000Z";
+  queryUsers.mock.mockImplementation(async ({ text }) => {
+    assert.match(text, /from "care_assignments"/);
+    assert.doesNotMatch(
+      text,
+      /prescriptions|glucose_readings|meal_logs|exercise_logs/,
+    );
+    if (text.includes("group by")) {
+      const totals = new Map<string, number>();
+      for (const { status } of assignments)
+        totals.set(status, (totals.get(status) ?? 0) + 1);
+      return {
+        rows: [...totals].map(([status, count]) => [status, String(count)]),
+      };
+    }
+    return {
+      rows: assignments.map(({ id, status }) => [
+        id,
+        "Fixture patient",
+        "Fixture provider",
+        "MEDICAL",
+        status,
+        date,
+        null,
+      ]),
+    };
+  });
+  const directory = await listAssignments({
+    patient: "",
+    provider: "",
+    status: "ALL",
+    scope: "ALL",
+  });
+  assert.equal(directory.status, "ready");
+  const active = directory.rows.filter(
+    ({ status }) => status === "ACTIVE",
+  ).length;
+  const initial = renderWithAppRouter(await AdminDashboardPage());
+  assert.match(
+    initial,
+    new RegExp(`Active assignments</h3></div><p[^>]*>${active}</p>`),
+  );
+  assert.match(initial, /Revoked assignments<\/h3><\/div><p[^>]*>0<\/p>/);
+  assignments[0].status = "REVOKED";
+  const updated = renderWithAppRouter(await AdminDashboardPage());
+  assert.match(updated, /Active assignments<\/h3><\/div><p[^>]*>1<\/p>/);
+  assert.match(updated, /Revoked assignments<\/h3><\/div><p[^>]*>1<\/p>/);
+  const calls = queryUsers.mock.callCount();
+  useCognitoRole("PATIENT");
+  await signIn();
+  assert.match(
+    renderWithAppRouter(await AdminDashboardPage()),
+    /Access denied/,
+  );
+  assert.equal(queryUsers.mock.callCount(), calls);
+});
 
 function profileForm(fullName = "  Synthetic Updated Name  ") {
   const data = new FormData();
@@ -2668,13 +2876,22 @@ for (const [role, path, workspace] of dashboardRoutes) {
                 "/patient/exercise",
                 "/patient/care-team",
                 "/patient/prescriptions",
+                "/patient/diet-plans",
+                "/patient/medical-feedback",
               ]
             : []),
           ...(role === "DOCTOR" || role === "NUTRITIONIST"
             ? [`/${role.toLowerCase()}/patients`]
             : []),
-          ...(role === "DOCTOR" ? ["/doctor/prescriptions"] : []),
-          ...(role === "ADMIN" ? ["/admin/users", "/admin/assignments"] : []),
+          ...(role === "DOCTOR"
+            ? ["/doctor/prescriptions", "/doctor/medical-notes"]
+            : []),
+          ...(role === "NUTRITIONIST" ? ["/nutritionist/diet-plans"] : []),
+          ...(role === "ADMIN"
+            ? ["/admin/users", "/admin/assignments", "/admin/education"]
+            : []),
+          "/education",
+          "/notifications",
           "/account",
           ...(role === "PATIENT" ? ["/patient/profile"] : []),
         ],
@@ -2717,7 +2934,7 @@ for (const [role, path, workspace] of dashboardRoutes) {
           assert.match(
             main,
             new RegExp(
-              `href="/${role.toLowerCase()}/prescriptions"[^>]*>Prescriptions</a>`,
+              `href="/${role.toLowerCase()}/prescriptions"[^>]*>Prescriptions(?: and dose history)?</a>`,
             ),
           );
         }
@@ -2727,7 +2944,7 @@ for (const [role, path, workspace] of dashboardRoutes) {
             main,
             /href="\/admin\/assignments"[^>]*>Care Assignments<\/a>/,
           );
-          assert.match(main, /Reporting unavailable/);
+          assert.match(main, /Active assignments/);
         } else {
           if (role === "DOCTOR" || role === "NUTRITIONIST") {
             assert.match(
@@ -3923,7 +4140,9 @@ test("patient health actions reject protected fields, missing required inputs an
 test("an initialized or missing health profile leaves the patient dashboard and Account available", async () => {
   await signIn();
   for (const rows of [[[false]], []]) {
-    queryUsers.mock.mockImplementationOnce(async () => ({ rows }));
+    queryUsers.mock.mockImplementation(async ({ text }) => ({
+      rows: text.includes('"onboarding_completed_at"') ? rows : [],
+    }));
     const dashboard = renderWithAppRouter(await PatientDashboardPage());
     assert.match(dashboard, /Complete your health profile/);
     assert.match(dashboard, /data-destination="\/patient\/onboarding"/);

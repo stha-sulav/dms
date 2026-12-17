@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
+import { doctorPatientMedicalNotesPath } from "@/features/medical-notes/medical-note-paths";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { FormLoading, TableLoading } from "@/shared/components/loading-state";
 import { PageHeader } from "@/shared/components/page-header";
@@ -118,7 +119,20 @@ async function Overview({
   return (
     <div className="space-y-5">
       <PatientOverviewSummary patient={result.patient} />
-      {back}
+      <div className="flex flex-wrap gap-3">
+        {back}
+        {role === "DOCTOR" && (
+          <Button
+            nativeButton={false}
+            render={
+              <Link href={doctorPatientMedicalNotesPath(id)} prefetch={false} />
+            }
+            size="action"
+          >
+            Open medical notes
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

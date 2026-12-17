@@ -1,5 +1,6 @@
 "use client";
 
+import { format } from "date-fns";
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
@@ -32,6 +33,7 @@ export function AdherenceForm({
 }) {
   const id = useId();
   const saving = useRef(false);
+  const [latestDoseTime, setLatestDoseTime] = useState<string>();
   const [result, setResult] = useState<
     { status: "saved" } | { status: "error"; message: string }
   >();
@@ -45,6 +47,10 @@ export function AdherenceForm({
     defaultValues: { status: "", scheduledAt: "", takenAt: "", notes: "" },
   });
   const status = useWatch({ control, name: "status" });
+
+  function refreshLatestDoseTime() {
+    setLatestDoseTime(format(new Date(), "yyyy-MM-dd'T'HH:mm"));
+  }
 
   async function submit({ takenAt, ...dose }: FormValues) {
     if (saving.current) return;
@@ -90,11 +96,19 @@ export function AdherenceForm({
   }
 
   return (
-    <details className="space-y-3 border-t pt-3">
+    <details
+      className="space-y-3 border-t pt-3"
+      onToggle={refreshLatestDoseTime}
+    >
       <summary className="min-h-11 cursor-pointer text-sm font-medium">
         Log a dose<span className="sr-only"> for {medicationName}</span>
       </summary>
-      <form onSubmit={handleSubmit(submit)} className="space-y-3">
+      <form
+        onSubmit={handleSubmit(submit)}
+        onFocus={refreshLatestDoseTime}
+        onInput={refreshLatestDoseTime}
+        className="space-y-3"
+      >
         <fieldset
           disabled={isSubmitting}
           className="grid min-w-0 gap-4 sm:grid-cols-2"
@@ -105,7 +119,7 @@ export function AdherenceForm({
             id={`${id}-timezone`}
             className="text-sm text-muted-foreground sm:col-span-2"
           >
-            Enter times as they appear on your device.
+            Enter times in your device’s time zone, up to the current time.
           </p>
           <div className="space-y-2 sm:col-span-2">
             <Label htmlFor={`${id}-status`}>Outcome</Label>
@@ -128,6 +142,7 @@ export function AdherenceForm({
             <Input
               id={`${id}-scheduled`}
               type="datetime-local"
+              max={latestDoseTime}
               required
               {...register("scheduledAt")}
             />
@@ -138,6 +153,7 @@ export function AdherenceForm({
               <Input
                 id={`${id}-taken`}
                 type="datetime-local"
+                max={latestDoseTime}
                 required
                 {...register("takenAt")}
               />

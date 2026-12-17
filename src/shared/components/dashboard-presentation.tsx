@@ -31,10 +31,14 @@ export function DashboardSection({
 export function StatisticCard({
   label,
   value,
+  detail,
+  emptyLabel = "Unavailable",
   icon: Icon,
 }: {
   label: string;
   value?: number | string;
+  detail?: ReactNode;
+  emptyLabel?: string;
   icon: LucideIcon;
 }) {
   return (
@@ -46,11 +50,14 @@ export function StatisticCard({
         <h3 className="self-center text-dms-card-heading">{label}</h3>
       </div>
       {value === undefined ? (
-        <p className="text-dms-secondary text-muted-foreground">Unavailable</p>
+        <p className="text-dms-secondary text-muted-foreground">{emptyLabel}</p>
       ) : (
         <p className="text-dms-metric tabular-nums sm:text-dms-metric-lg">
           {value}
         </p>
+      )}
+      {detail && (
+        <p className="text-dms-secondary text-muted-foreground">{detail}</p>
       )}
     </div>
   );

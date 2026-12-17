@@ -271,10 +271,13 @@ test("saves all three outcomes with their proper timestamps and refreshes histor
     }),
     { status: "saved" },
   );
-  assert.equal(revalidatePath.mock.callCount(), 3);
-  assert.deepEqual(revalidatePath.mock.calls[0].arguments, [
-    "/patient/prescriptions",
-  ]);
+  assert.deepEqual(
+    revalidatePath.mock.calls.map(({ arguments: [path] }) => path),
+    Array.from({ length: 3 }, () => [
+      "/patient/prescriptions",
+      "/patient/dashboard",
+    ]).flat(),
+  );
   const history = await readAdherenceHistory(1);
   assert.equal(history.status, "ready");
   assert.deepEqual(
@@ -387,6 +390,29 @@ test("rejects invalid outcomes, dates, taken-time combinations, and notes", asyn
   assert.equal(logs.length, 0);
 });
 
+test("identifies a future time in either dose field, including later today", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: new Date("2026-12-18T09:27:00Z"),
+  });
+  signIn(patientA);
+  const now = browserInstant("2026-12-18T15:12");
+  const laterToday = browserInstant("2026-12-18T15:13");
+  assert.deepEqual(await saveAdherence({ ...dose, scheduledAt: laterToday }), {
+    status: "error",
+    message: "Scheduled dose time must be now or earlier.",
+  });
+  assert.deepEqual(
+    await saveAdherence({ ...dose, scheduledAt: now, takenAt: laterToday }),
+    { status: "error", message: "Time taken must be now or earlier." },
+  );
+  assert.equal(logs.length, 0);
+  assert.deepEqual(
+    await saveAdherence({ ...dose, scheduledAt: now, takenAt: now }),
+    { status: "saved" },
+  );
+});
+
 test("a Kathmandu device saves exact UTC instants for a UTC account, including a prior UTC day", async (t) => {
   t.mock.timers.enable({
     apis: ["Date"],
@@ -400,9 +426,22 @@ test("a Kathmandu device saves exact UTC instants for a UTC account, including a
   const prescription = prescriptions.get(prescriptionA);
   assert.ok(prescription);
   prescription.startDate = "2026-12-17";
-  assert.equal(
-    (await saveAdherence({ ...dose, scheduledAt, takenAt })).status,
-    "error",
+  assert.deepEqual(await saveAdherence({ ...dose, scheduledAt, takenAt }), {
+    status: "error",
+    message:
+      "Scheduled dose time must fall within the prescription dates in your account’s time zone.",
+  });
+  assert.deepEqual(
+    await saveAdherence({
+      ...dose,
+      scheduledAt: takenAt,
+      takenAt: scheduledAt,
+    }),
+    {
+      status: "error",
+      message:
+        "Time taken must fall within the prescription dates in your account’s time zone.",
+    },
   );
   prescription.startDate = "2026-12-16";
   assert.equal(

@@ -4,6 +4,7 @@ import {
   getDashboardEntryData,
 } from "@/features/authorization/components/dashboard-entry";
 import { PatientOverview } from "@/features/dashboards/patient-overview";
+import { readPatientDashboard } from "@/features/dashboards/server/patient-dashboard";
 import { PatientProfileReminder } from "@/features/patients/components/patient-profile-reminder";
 import { getOwnOnboardingState } from "@/features/patients/server/patient-profile-service";
 
@@ -13,10 +14,10 @@ export const metadata: Metadata = {
 
 export default async function PatientDashboardPage() {
   const entry = await getDashboardEntryData("PATIENT");
-  const onboarding =
+  const [onboarding, data] =
     entry.access.status === "allowed"
-      ? await getOwnOnboardingState()
-      : undefined;
+      ? await Promise.all([getOwnOnboardingState(), readPatientDashboard()])
+      : [];
   return (
     <DashboardEntry entry={entry}>
       {onboarding?.status === "ready" && !onboarding.complete && (
@@ -27,7 +28,7 @@ export default async function PatientDashboardPage() {
           Health profile setup status is temporarily unavailable.
         </p>
       )}
-      <PatientOverview />
+      {data && <PatientOverview data={data} />}
     </DashboardEntry>
   );
 }

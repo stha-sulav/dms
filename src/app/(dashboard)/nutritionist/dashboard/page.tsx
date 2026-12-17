@@ -4,6 +4,7 @@ import {
   getDashboardEntryData,
 } from "@/features/authorization/components/dashboard-entry";
 import { NutritionistOverview } from "@/features/dashboards/nutritionist-overview";
+import { readClinicianDashboard } from "@/features/dashboards/server/clinician-dashboard";
 
 export const metadata: Metadata = {
   title: "Nutritionist dashboard | Diabetes Management System",
@@ -11,9 +12,15 @@ export const metadata: Metadata = {
 
 export default async function NutritionistDashboardPage() {
   const entry = await getDashboardEntryData("NUTRITIONIST");
+  const data =
+    entry.access.status === "allowed"
+      ? await readClinicianDashboard("NUTRITIONIST")
+      : undefined;
   return (
     <DashboardEntry entry={entry}>
-      <NutritionistOverview />
+      {entry.access.status === "allowed" && (
+        <NutritionistOverview data={data} />
+      )}
     </DashboardEntry>
   );
 }

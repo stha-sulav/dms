@@ -15,8 +15,12 @@ const saveFailed = {
 const messages = {
   unavailable:
     "This prescription is unavailable for dose logging. Reload to see your current prescriptions.",
-  "outside-dose-window":
-    "Enter times within the prescription dates and up to the current time.",
+  "future-scheduled-time": "Scheduled dose time must be now or earlier.",
+  "future-taken-time": "Time taken must be now or earlier.",
+  "scheduled-time-outside-dates":
+    "Scheduled dose time must fall within the prescription dates in your account’s time zone.",
+  "taken-time-outside-dates":
+    "Time taken must fall within the prescription dates in your account’s time zone.",
   duplicate:
     "An entry already exists for this prescription and scheduled time. Check your adherence history.",
 } as const;
@@ -42,5 +46,6 @@ export async function saveAdherence(input: unknown) {
   }
 
   revalidatePath(patientPrescriptionsPath);
+  revalidatePath("/patient/dashboard");
   return { status: "saved" } as const;
 }

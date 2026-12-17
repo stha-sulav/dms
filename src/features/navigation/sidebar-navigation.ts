@@ -9,7 +9,21 @@ import {
 import { assignedPatientPaths } from "@/features/care-assignments/assigned-patient-types";
 import type { ProfessionalRole } from "@/features/care-assignments/assignment-types";
 import { careTeamPath } from "@/features/care-assignments/care-team-types";
+import {
+  nutritionistDietPlansPath,
+  patientDietPlansPath,
+} from "@/features/diet-plans/diet-plan-paths";
+import {
+  educationPath,
+  manageEducationPath,
+  newArticlePath,
+} from "@/features/education/education-paths";
 import { mealsPath } from "@/features/meals/meal-fields";
+import {
+  doctorMedicalNotesPath,
+  patientMedicalFeedbackPath,
+} from "@/features/medical-notes/medical-note-paths";
+import { notificationsPath } from "@/features/notifications/notifications-path";
 import {
   doctorPrescriptionsPath,
   patientPrescriptionsPath,
@@ -80,7 +94,28 @@ function planned(id: string, label: string, icon: SidebarIcon): NavigationItem {
   return { id, label, icon, destination: null };
 }
 
-const notifications = planned("notifications", "Notifications", "bell");
+const education: NavigationItem = {
+  id: "education",
+  label: "Education",
+  icon: "book",
+  descendantLabel: "Article",
+  destination: {
+    href: educationPath,
+    match: "nested",
+    permission: "education:view-published",
+  },
+};
+
+const notifications: NavigationItem = {
+  id: "notifications",
+  label: "Notifications",
+  icon: "bell",
+  destination: {
+    href: notificationsPath,
+    match: "exact",
+    permission: "notifications:access-own",
+  },
+};
 function myPatients(role: ProfessionalRole): NavigationItem {
   return {
     id: "my-patients",
@@ -177,20 +212,33 @@ const navigation: readonly {
           permission: "prescriptions:view-own-applicable",
         },
       },
-      planned("diet-plans", "Diet Plans", "utensils"),
-      planned("medical-feedback", "Medical Feedback", "notes"),
+      {
+        id: "diet-plans",
+        label: "Diet Plans",
+        icon: "utensils",
+        destination: {
+          href: patientDietPlansPath,
+          match: "exact",
+          permission: "diet-plans:view-own-applicable",
+        },
+      },
+      {
+        id: "medical-feedback",
+        label: "Medical Feedback",
+        icon: "notes",
+        destination: {
+          href: patientMedicalFeedbackPath,
+          match: "exact",
+          permission: "medical-feedback:view-own-visible",
+        },
+      },
     ],
   },
   {
     id: "resources",
     label: "Resources",
     roles: ["PATIENT"],
-    items: [
-      planned("education", "Education", "book"),
-      notifications,
-      profile,
-      healthProfile,
-    ],
+    items: [education, notifications, profile, healthProfile],
   },
   {
     id: "patient-care",
@@ -211,7 +259,17 @@ const navigation: readonly {
         descendantLabel: "Patient Prescriptions",
       },
       planned("medication-adherence", "Medication Adherence", "pill"),
-      planned("medical-notes", "Medical Notes", "notes"),
+      {
+        id: "medical-notes",
+        label: "Medical Notes",
+        icon: "notes",
+        descendantLabel: "Patient Medical Notes",
+        destination: {
+          href: doctorMedicalNotesPath,
+          match: "nested",
+          permission: "medical-feedback:provide-assigned",
+        },
+      },
     ],
   },
   {
@@ -222,7 +280,17 @@ const navigation: readonly {
       myPatients("NUTRITIONIST"),
       planned("meal-history", "Meal History", "utensils"),
       planned("nutritional-analysis", "Nutritional Analysis", "chart"),
-      planned("diet-plans", "Diet Plans", "utensils"),
+      {
+        id: "diet-plans",
+        label: "Diet Plans",
+        icon: "utensils",
+        descendantLabel: "Patient Diet Plans",
+        destination: {
+          href: nutritionistDietPlansPath,
+          match: "nested",
+          permission: "diet-plans:manage-assigned",
+        },
+      },
       planned("dietary-recommendations", "Dietary Recommendations", "notes"),
     ],
   },
@@ -255,7 +323,18 @@ const navigation: readonly {
           permission: "care-assignments:manage",
         },
       },
-      planned("educational-content", "Educational Content", "book"),
+      {
+        id: "educational-content",
+        label: "Educational Content",
+        icon: "book",
+        descendantLabel: "Edit article",
+        destination: {
+          href: manageEducationPath,
+          match: "nested",
+          related: { href: newArticlePath, label: "New article" },
+          permission: "education:manage",
+        },
+      },
       planned("system-statistics", "System Statistics", "chart"),
     ],
   },
@@ -263,7 +342,7 @@ const navigation: readonly {
     id: "account",
     label: "Account",
     roles: ["DOCTOR", "NUTRITIONIST", "ADMIN"],
-    items: [notifications, profile],
+    items: [education, notifications, profile],
   },
 ];
 

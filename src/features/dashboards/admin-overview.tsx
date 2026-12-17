@@ -1,56 +1,51 @@
-import { BookOpen } from "lucide-react";
-import Link from "next/link";
+﻿import { Users } from "lucide-react";
 import { professionalProvisioningEnabled } from "@/features/admin-users/server/professional-provisioning";
 import {
   DashboardSection,
-  DashboardTopics,
   QuickActions,
+  StatisticCard,
 } from "@/shared/components/dashboard-presentation";
-import { EmptyState } from "@/shared/components/feedback-states";
-import { Button } from "@/shared/components/ui/button";
+import { DashboardLink } from "./dashboard-link";
+import type { readAdminDashboard } from "./server/admin-dashboard";
 
-export function AdminOverview() {
+export function AdminOverview({
+  data,
+}: {
+  data: Awaited<ReturnType<typeof readAdminDashboard>>;
+}) {
   return (
-    <>
-      <DashboardSection title="User management overview">
-        <QuickActions label="User management actions">
-          <Button
-            nativeButton={false}
-            render={<Link href="/admin/users" prefetch={false} />}
-            size="action"
-          >
-            Manage users
-          </Button>
-          <Button
-            nativeButton={false}
-            render={<Link href="/admin/assignments" prefetch={false} />}
-            size="action"
-          >
-            Care Assignments
-          </Button>
-          {professionalProvisioningEnabled() && (
-            <Button
-              nativeButton={false}
-              render={<Link href="/admin/users/new" prefetch={false} />}
-              size="action"
-            >
-              Create professional account
-            </Button>
-          )}
-        </QuickActions>
-      </DashboardSection>
-      <DashboardTopics
-        title="Administration"
-        topics={[{ title: "Educational content management", icon: BookOpen }]}
-      />
-      <DashboardSection title="Administrative statistics">
-        <EmptyState
-          description="Account and assignment summaries will be available when administrative reporting is connected."
-          heading="h3"
-          kind="unavailable"
-          title="Reporting unavailable"
+    <DashboardSection
+      title="Care assignment overview"
+      description="Each care assignment is counted once under its recorded status."
+    >
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <StatisticCard
+          icon={Users}
+          label="Active assignments"
+          value={data?.ACTIVE}
         />
-      </DashboardSection>
-    </>
+        <StatisticCard
+          icon={Users}
+          label="Pending assignments"
+          value={data?.PENDING}
+        />
+        <StatisticCard
+          icon={Users}
+          label="Revoked assignments"
+          value={data?.REVOKED}
+        />
+      </div>
+      <QuickActions label="Administration shortcuts">
+        <DashboardLink href="/admin/assignments">
+          Care Assignments
+        </DashboardLink>
+        <DashboardLink href="/admin/users">Manage users</DashboardLink>
+        {professionalProvisioningEnabled() && (
+          <DashboardLink href="/admin/users/new">
+            Create professional account
+          </DashboardLink>
+        )}
+      </QuickActions>
+    </DashboardSection>
   );
 }

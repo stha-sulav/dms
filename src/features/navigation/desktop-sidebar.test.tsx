@@ -72,6 +72,13 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
               icon: "users",
               match: "nested",
             },
+            {
+              id: "educational-content",
+              label: "Educational Content",
+              href: "/admin/education",
+              icon: "book",
+              match: "nested",
+            },
           ]
         : [];
     const patientCareItems =
@@ -89,6 +96,20 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
               label: "Prescriptions",
               href: "/patient/prescriptions",
               icon: "pill",
+              match: "exact",
+            },
+            {
+              id: "diet-plans",
+              label: "Diet Plans",
+              href: "/patient/diet-plans",
+              icon: "utensils",
+              match: "exact",
+            },
+            {
+              id: "medical-feedback",
+              label: "Medical Feedback",
+              href: "/patient/medical-feedback",
+              icon: "notes",
               match: "exact",
             },
           ]
@@ -112,8 +133,23 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
                     icon: "pill",
                     match: "nested",
                   },
+                  {
+                    id: "medical-notes",
+                    label: "Medical Notes",
+                    href: "/doctor/medical-notes",
+                    icon: "notes",
+                    match: "nested",
+                  },
                 ]
-              : []),
+              : [
+                  {
+                    id: "diet-plans",
+                    label: "Diet Plans",
+                    href: "/nutritionist/diet-plans",
+                    icon: "utensils",
+                    match: "nested",
+                  },
+                ]),
           ]
         : [];
     assert.deepEqual(
@@ -150,6 +186,20 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
           secondGroup,
           [
             {
+              id: "education",
+              label: "Education",
+              href: "/education",
+              icon: "book",
+              match: "nested",
+            },
+            {
+              id: "notifications",
+              label: "Notifications",
+              href: "/notifications",
+              icon: "bell",
+              match: "exact",
+            },
+            {
               id: "profile",
               label: "Profile",
               href: "/account",
@@ -180,6 +230,8 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
         ...patientCareItems.map(({ href }) => href),
         ...professionalItems.map(({ href }) => href),
         ...adminItems.map(({ href }) => href),
+        "/education",
+        "/notifications",
         "/account",
         ...(role === "PATIENT" ? ["/patient/profile"] : []),
       ],

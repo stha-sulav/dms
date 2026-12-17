@@ -51,5 +51,7 @@ export async function savePrescription(input: unknown) {
 
   revalidatePath(doctorPatientPrescriptionsPath(parsed.data.patientId));
   revalidatePath(patientPrescriptionsPath);
+  revalidatePath("/doctor/dashboard");
+  revalidatePath("/patient/dashboard");
   return { status: "saved" } as const;
 }
