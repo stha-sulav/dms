@@ -11,6 +11,14 @@ import {
 import { saveDietPlanSchema } from "../diet-plan-schema";
 import { writeDietPlan } from "./diet-plan-repository";
 
+type SaveDietPlanResult =
+  | { status: "saved" }
+  | {
+      status: "error";
+      message: string;
+      fieldErrors?: Partial<Record<string, string>>;
+    };
+
 const denied = {
   status: "error",
   message: "You do not have access to change this diet plan.",
@@ -21,19 +29,26 @@ const uncertain = {
     "We could not confirm the save. Reload and check the plan before trying again.",
 } as const;
 
-export async function saveDietPlan(input: unknown) {
+export async function saveDietPlan(
+  input: unknown,
+): Promise<SaveDietPlanResult> {
   if (!(await hasActionOrigin())) return denied;
   const parsed = saveDietPlanSchema.safeParse(input);
   if (!parsed.success) {
-    const issue = parsed.error.issues[0];
+    const issues = parsed.error.issues;
+    const issue = issues[0];
     const path = issue?.path;
+    const fieldErrors: Partial<Record<string, string>> = {};
+    for (const { path, message } of issues) {
+      fieldErrors[path.join(".")] ??= message;
+    }
     let message = "Check the diet plan fields and try again.";
     if (path?.[0] === "details" || path?.[0] === "items") {
       message = issue.message;
       if (path[0] === "items" && typeof path[1] === "number")
         message = `Meal item ${path[1] + 1}. ${message}`;
     }
-    return { status: "error", message } as const;
+    return { status: "error", message, fieldErrors };
   }
 
   try {

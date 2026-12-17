@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ApplicationHeader } from "./application-header";
 import {
   getPatientMobileLinks,
   PatientBottomNavigation,
@@ -130,6 +131,78 @@ for (const role of ["DOCTOR", "NUTRITIONIST"] as const) {
       if (label === "Patient Overview")
         assert.ok(markup.includes(`href="${directory}"`));
     }
+  });
+}
+
+for (const [role, parentPath, parentLabel, detailLabel] of [
+  ["DOCTOR", "/doctor/medical-notes", "Medical Notes", "Patient Medical Notes"],
+  [
+    "NUTRITIONIST",
+    "/nutritionist/diet-plans",
+    "Diet Plans",
+    "Patient Diet Plans",
+  ],
+] as const) {
+  test(`${detailLabel} keeps its parent link visible beside the narrow header controls`, () => {
+    const navigation = getSidebarNavigation(role);
+    const dashboardPath = `/${role.toLowerCase()}/dashboard`;
+    const markup = renderToStaticMarkup(
+      <PathnameContext.Provider value={`${parentPath}/synthetic-profile/`}>
+        <ApplicationHeader
+          breadcrumbs={<NavigationBreadcrumbs navigation={navigation} />}
+          hasDesktopSidebar
+          navigation={<WorkspaceMobileNavigation navigation={navigation} />}
+          profile={{
+            email: "clinician@example.test",
+            fullName: "Synthetic Clinician",
+            role,
+          }}
+        />
+      </PathnameContext.Provider>,
+    );
+    assert.match(markup, /aria-label="Open workspace navigation"/);
+    assert.match(markup, /aria-label="Account menu for Synthetic Clinician"/);
+    const trail = markup.match(
+      /<nav[^>]*aria-label="Breadcrumb"[^>]*>[\s\S]*?<\/nav>/,
+    )?.[0];
+    assert.ok(trail);
+    assert.deepEqual(
+      [...trail.matchAll(/href="([^"]+)"/g)].map((match) => match[1]),
+      [dashboardPath, parentPath],
+    );
+    const parentItem = trail.match(
+      new RegExp(
+        `<li[^>]*>(<a[^>]*href="${parentPath}"[^>]*>${parentLabel}</a>)</li>`,
+      ),
+    )?.[0];
+    assert.ok(parentItem);
+    assert.match(parentItem, /wrap-anywhere/);
+    assert.match(parentItem, /focus-visible:outline-ring/);
+    assert.doesNotMatch(parentItem, /\bhidden\b|tabindex="-1"/i);
+    assert.match(
+      trail,
+      new RegExp(
+        `<li[^>]*hidden lg:inline-flex[^>]*><a[^>]*href="${dashboardPath}"`,
+      ),
+    );
+    assert.match(
+      trail,
+      new RegExp(
+        `<li[^>]*hidden lg:inline-flex[^>]*><span[^>]*aria-current="page"[^>]*>${detailLabel}</span>`,
+      ),
+    );
+    assert.equal(trail.match(/hidden lg:block/g)?.length, 2);
+
+    const directory = renderToStaticMarkup(
+      <PathnameContext.Provider value={parentPath}>
+        <NavigationBreadcrumbs navigation={navigation} />
+      </PathnameContext.Provider>,
+    );
+    assert.match(
+      directory,
+      new RegExp(`aria-current="page"[^>]*>${parentLabel}</span>`),
+    );
+    assert.doesNotMatch(directory, /hidden lg:/);
   });
 }
 

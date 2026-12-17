@@ -1,6 +1,13 @@
 "use client";
 
-import { type ReactNode, useActionState, useEffect, useState } from "react";
+import {
+  type ReactNode,
+  useActionState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { FormField, FormSection } from "@/shared/components/form-layout";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
@@ -13,7 +20,11 @@ import {
 } from "@/shared/components/ui/select";
 import { Textarea } from "@/shared/components/ui/textarea";
 import { mealTypeLabels } from "../meal-fields";
-import { submitMeal, submitMealCorrection } from "../server/meal-actions";
+import {
+  type MealActionState,
+  submitMeal,
+  submitMealCorrection,
+} from "../server/meal-actions";
 
 const INITIAL_DRAFT = {
   foodName: "",
@@ -37,12 +48,43 @@ type MealEdit = {
 
 export function MealForm({ edit }: { edit?: MealEdit }) {
   const [draft, setDraft] = useState(edit?.initialDraft ?? INITIAL_DRAFT);
-  const [state, submit, pending] = useActionState(
-    edit ? submitMealCorrection.bind(null, edit.id) : submitMeal,
+  const [state, submit, pending] = useActionState<
+    MealActionState,
+    typeof INITIAL_DRAFT
+  >(
+    async (previous, input) => {
+      if (!edit) return submitMeal(previous, input);
+      try {
+        return await submitMealCorrection(edit.id, previous, input);
+      } catch {
+        return {
+          status: "error",
+          message: "We couldn't confirm the save. Try again.",
+        };
+      }
+    },
     { status: "idle" },
   );
+  const isEditing = Boolean(edit);
+  const form = useRef<HTMLFormElement>(null);
+  const firstField = useRef<HTMLInputElement>(null);
+  const handledFocusState = useRef<MealActionState | null>(null);
   const errors = state.status === "error" ? state.fieldErrors : undefined;
   const onSaved = edit?.onSaved;
+
+  useLayoutEffect(() => {
+    if (!isEditing || pending || handledFocusState.current === state) return;
+    handledFocusState.current = state;
+    const element = form.current;
+    if (
+      state.status === "idle" ||
+      (state.status === "error" &&
+        element &&
+        !element.contains(element.ownerDocument.activeElement))
+    ) {
+      firstField.current?.focus();
+    }
+  }, [isEditing, pending, state]);
 
   useEffect(() => {
     if (state.status !== "saved") return;
@@ -56,6 +98,7 @@ export function MealForm({ edit }: { edit?: MealEdit }) {
         if (!pending) submit(draft);
       }}
       noValidate
+      ref={form}
     >
       <FormSection
         title={edit ? "Edit meal" : "Log a meal"}
@@ -85,6 +128,7 @@ export function MealForm({ edit }: { edit?: MealEdit }) {
                 setDraft({ ...draft, foodName: event.currentTarget.value })
               }
               readOnly={pending}
+              ref={firstField}
               required
               value={draft.foodName}
             />

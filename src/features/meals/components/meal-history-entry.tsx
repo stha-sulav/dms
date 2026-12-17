@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useBrowserTimeLabel } from "@/shared/components/browser-time";
 import { Button } from "@/shared/components/ui/button";
 import { mealTypeLabels, nutrients } from "../meal-fields";
@@ -24,6 +24,9 @@ export function MealHistoryEntry({
   ...nutrition
 }: MealHistoryItem & { onDelete: (trigger: HTMLButtonElement) => void }) {
   const [view, setView] = useState<"history" | "edit" | "saved">("history");
+  const isEditing = view === "edit";
+  const editButton = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
   const consumedLabel = useBrowserTimeLabel(consumedAt);
   const consumptionTime = (
     <time dateTime={consumedAt}>{consumedLabel ?? "\u2026"}</time>
@@ -32,9 +35,14 @@ export function MealHistoryEntry({
     ({ key }) => nutrition[key] !== null,
   );
 
+  useLayoutEffect(() => {
+    if (wasEditing.current && !isEditing) editButton.current?.focus();
+    wasEditing.current = isEditing;
+  }, [isEditing]);
+
   return (
     <li className="space-y-2 py-3">
-      {view === "edit" ? (
+      {isEditing ? (
         <MealForm
           edit={{
             id,
@@ -57,6 +65,7 @@ export function MealHistoryEntry({
               <Button
                 aria-label={`Edit ${foodName}, ${mealTypeLabels[mealType]}${consumedLabel ? `, ${consumedLabel}` : ""}`}
                 onClick={() => setView("edit")}
+                ref={editButton}
                 type="button"
                 variant="outline"
               >

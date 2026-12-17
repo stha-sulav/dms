@@ -65,6 +65,7 @@ export function NavigationBreadcrumbs({
     <Breadcrumbs
       ancestors={ancestors}
       current={page ? label : (currentDetail?.label ?? label)}
+      parentOnlyOnNarrow={!page && parent?.collapseDescendantBreadcrumb}
     />
   );
 }

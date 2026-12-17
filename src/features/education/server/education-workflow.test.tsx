@@ -19,6 +19,7 @@ import {
 import type { ApplicationRole } from "@/features/authorization/role-policy";
 import { getSidebarNavigation } from "@/features/navigation/sidebar-navigation";
 import { renderWithAppRouter } from "@/shared/components/route-button-test-support";
+import { submitConfirmedArticleWithdrawal } from "../components/education-article-form";
 import {
   EducationArticle,
   EducationDirectory,
@@ -362,6 +363,63 @@ test("saving edits keeps a draft private and prefills the saved fields when reop
   await assert.rejects(directLink(), {
     digest: "NEXT_HTTP_ERROR_FALLBACK;404",
   });
+});
+
+test("only a confirmed withdrawal submits, blocks a concurrent repeat, and can retry a failed request", async () => {
+  await signIn("ADMIN");
+  await saved({ ...fields, intent: "publish" });
+  const editor = renderWithAppRouter(
+    await EducationEditor({ params: editorParams }),
+  );
+  assert.match(
+    editor,
+    /<\/form>[\s\S]*<button[^>]*type="button"[^>]*>Withdraw article<\/button>/,
+  );
+  assert.doesNotMatch(editor, /name="intent"[^>]*value="archive"/);
+  assert.match(editor, />Save changes<\/button>/);
+
+  const confirmation = { id, revision: firstRevision };
+  const inFlight = { current: false };
+  const writesBefore = queryUsers.mock.callCount();
+  assert.equal(
+    await submitConfirmedArticleWithdrawal(null, inFlight),
+    undefined,
+  );
+  assert.equal(queryUsers.mock.callCount(), writesBefore);
+
+  const finish = Promise.withResolvers<void>();
+  queryUsers.mock.mockImplementationOnce(async ({ text }, values) => {
+    assert.match(text, /^update "educational_articles"/);
+    assert.match(text, /set "status" =/);
+    assert.ok(values.includes("ARCHIVED"));
+    assert.ok(values.includes(firstRevision));
+    await finish.promise;
+    return { rows: [] };
+  });
+
+  const first = submitConfirmedArticleWithdrawal(confirmation, inFlight);
+  assert.equal(inFlight.current, true);
+  assert.equal(
+    await submitConfirmedArticleWithdrawal(confirmation, inFlight),
+    undefined,
+  );
+  finish.resolve();
+  assert.equal(
+    await first,
+    "This article has changed. Reload it before saving.",
+  );
+  assert.equal(queryUsers.mock.callCount(), writesBefore + 1);
+  assert.equal(inFlight.current, false);
+  assert.equal(article?.status, "PUBLISHED");
+  assert.equal(article?.content, fields.content);
+
+  await assert.rejects(
+    submitConfirmedArticleWithdrawal(confirmation, inFlight),
+    expectRedirect("/admin/education?saved=archive"),
+  );
+  assert.equal(queryUsers.mock.callCount(), writesBefore + 2);
+  assert.equal(article?.status, "ARCHIVED");
+  assert.equal(article?.content, fields.content);
 });
 
 test("reader actions, missing origins, and invalid fields reach no article query", async () => {

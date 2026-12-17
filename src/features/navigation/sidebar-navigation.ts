@@ -37,6 +37,7 @@ type ItemDetails = {
   icon: SidebarIcon;
   breadcrumbLabel?: string;
   descendantLabel?: string;
+  collapseDescendantBreadcrumb?: boolean;
 };
 
 type NavigationItem = ItemDetails & {
@@ -264,6 +265,7 @@ const navigation: readonly {
         label: "Medical Notes",
         icon: "notes",
         descendantLabel: "Patient Medical Notes",
+        collapseDescendantBreadcrumb: true,
         destination: {
           href: doctorMedicalNotesPath,
           match: "nested",
@@ -285,6 +287,7 @@ const navigation: readonly {
         label: "Diet Plans",
         icon: "utensils",
         descendantLabel: "Patient Diet Plans",
+        collapseDescendantBreadcrumb: true,
         destination: {
           href: nutritionistDietPlansPath,
           match: "nested",

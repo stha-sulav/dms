@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
 import { mealTypeLabels, nutrients } from "@/features/meals/meal-fields";
 import { FormActions } from "@/shared/components/form-actions";
@@ -79,6 +79,14 @@ export function DietPlanForm({
   const [result, setResult] =
     useState<Awaited<ReturnType<typeof saveDietPlan>>>();
   const saving = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
+  const fieldErrors =
+    result?.status === "error" ? result.fieldErrors : undefined;
+
+  useEffect(() => {
+    if (!fieldErrors || isSubmitting) return;
+    form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [fieldErrors, isSubmitting]);
 
   async function submit(input: DietPlanFormValues) {
     if (saving.current) return;
@@ -109,10 +117,14 @@ export function DietPlanForm({
   }
 
   return (
-    <form className="space-y-4" onSubmit={handleSubmit(submit)}>
+    <form className="space-y-4" onSubmit={handleSubmit(submit)} ref={form}>
       <fieldset disabled={isSubmitting} className="min-w-0 space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <FormField label="Plan title" required>
+          <FormField
+            error={fieldErrors?.["details.title"]}
+            label="Plan title"
+            required
+          >
             {({ labelId: _, ...field }) => (
               <Input
                 {...field}
@@ -124,6 +136,7 @@ export function DietPlanForm({
             )}
           </FormField>
           <FormField
+            error={fieldErrors?.status}
             label="Visibility"
             description="Patients can see active plans."
           >
@@ -141,7 +154,11 @@ export function DietPlanForm({
               </select>
             )}
           </FormField>
-          <FormField label="Start date" required>
+          <FormField
+            error={fieldErrors?.["details.startDate"]}
+            label="Start date"
+            required
+          >
             {({ labelId: _, ...field }) => (
               <Input
                 {...field}
@@ -152,7 +169,10 @@ export function DietPlanForm({
               />
             )}
           </FormField>
-          <FormField label="End date (optional)">
+          <FormField
+            error={fieldErrors?.["details.endDate"]}
+            label="End date (optional)"
+          >
             {({ labelId: _, ...field }) => (
               <Input
                 {...field}
@@ -162,7 +182,10 @@ export function DietPlanForm({
               />
             )}
           </FormField>
-          <FormField label="Daily calorie target (kcal, optional)">
+          <FormField
+            error={fieldErrors?.["details.dailyCalorieTarget"]}
+            label="Daily calorie target (kcal, optional)"
+          >
             {({ labelId: _, ...field }) => (
               <Input
                 {...field}
@@ -173,7 +196,10 @@ export function DietPlanForm({
               />
             )}
           </FormField>
-          <FormField label="Daily carbohydrate target (g, optional)">
+          <FormField
+            error={fieldErrors?.["details.dailyCarbTargetG"]}
+            label="Daily carbohydrate target (g, optional)"
+          >
             {({ labelId: _, ...field }) => (
               <Input
                 {...field}
@@ -184,7 +210,10 @@ export function DietPlanForm({
             )}
           </FormField>
         </div>
-        <FormField label="Plan guidance (optional)">
+        <FormField
+          error={fieldErrors?.["details.description"]}
+          label="Plan guidance (optional)"
+        >
           {({ labelId: _, ...field }) => (
             <Textarea
               {...field}
@@ -204,6 +233,7 @@ export function DietPlanForm({
             )}
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
+                error={fieldErrors?.[`items.${index}.dayNumber`]}
                 label="Plan day"
                 description="Day 1 is the plan's start date."
                 required
@@ -220,7 +250,11 @@ export function DietPlanForm({
                   />
                 )}
               </FormField>
-              <FormField label="Meal type" required>
+              <FormField
+                error={fieldErrors?.[`items.${index}.mealType`]}
+                label="Meal type"
+                required
+              >
                 {({ labelId: _, ...field }) => (
                   <select
                     {...field}
@@ -237,7 +271,11 @@ export function DietPlanForm({
                   </select>
                 )}
               </FormField>
-              <FormField label="Food name" required>
+              <FormField
+                error={fieldErrors?.[`items.${index}.foodName`]}
+                label="Food name"
+                required
+              >
                 {({ labelId: _, ...field }) => (
                   <Input
                     {...field}
@@ -249,6 +287,7 @@ export function DietPlanForm({
                 )}
               </FormField>
               <FormField
+                error={fieldErrors?.[`items.${index}.portion`]}
                 label="Portion (optional)"
                 description="Include the quantity and unit when applicable."
               >
@@ -262,7 +301,11 @@ export function DietPlanForm({
                 )}
               </FormField>
               {nutrients.map(({ key, label, unit }) => (
-                <FormField key={key} label={`${label} (${unit}, optional)`}>
+                <FormField
+                  error={fieldErrors?.[`items.${index}.${key}`]}
+                  key={key}
+                  label={`${label} (${unit}, optional)`}
+                >
                   {({ labelId: _, ...field }) => (
                     <Input
                       {...field}
@@ -274,7 +317,10 @@ export function DietPlanForm({
                 </FormField>
               ))}
             </div>
-            <FormField label="Meal instructions (optional)">
+            <FormField
+              error={fieldErrors?.[`items.${index}.instructions`]}
+              label="Meal instructions (optional)"
+            >
               {({ labelId: _, ...field }) => (
                 <Textarea
                   {...field}

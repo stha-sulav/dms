@@ -641,6 +641,89 @@ test("rejects invalid dates, nutrition amounts, unsupported transitions, and mis
   assert.equal(queryUsers.mock.callCount(), 0);
 });
 
+test("reports date-range errors by field and accepts corrected new and existing drafts with meal items", async () => {
+  await signIn(author);
+  const lunch = {
+    ...dinner,
+    foodName: "Synthetic lunch",
+    mealType: "LUNCH",
+  };
+  const draft = { ...create, items: [breakfast, lunch, dinner] };
+  const rangeError = "The end date must be on or after the start date.";
+  const dateError = {
+    status: "error",
+    message: rangeError,
+    fieldErrors: { "details.endDate": rangeError },
+  };
+  const invalidDetails = { ...details, endDate: "2019-12-31" };
+  assert.deepEqual(
+    await saveDietPlan({ ...draft, details: invalidDetails }),
+    dateError,
+  );
+  assert.deepEqual(
+    await saveDietPlan({
+      ...draft,
+      details: { ...invalidDetails, title: " " },
+      items: [breakfast, { ...lunch, foodName: " " }, dinner],
+    }),
+    {
+      status: "error",
+      message: "Enter the plan title.",
+      fieldErrors: {
+        "details.title": "Enter the plan title.",
+        "details.endDate": rangeError,
+        "items.1.foodName": "Enter the food name.",
+      },
+    },
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.deepEqual(
+    await saveDietPlan({
+      ...draft,
+      details: { ...details, endDate: details.startDate },
+    }),
+    { status: "saved" },
+  );
+
+  const before = structuredClone(storage);
+  const revision = {
+    ...edit(
+      storage.plans[0],
+      draft.items.map((item, index) => ({
+        ...item,
+        itemId: storage.items[index].id,
+        instructions: "Updated synthetic instructions",
+      })),
+    ),
+    status: "DRAFT",
+  };
+  assert.deepEqual(
+    await saveDietPlan({ ...revision, details: invalidDetails }),
+    dateError,
+  );
+  assert.deepEqual(storage, before);
+  assert.deepEqual(
+    await saveDietPlan({
+      ...revision,
+      details: { ...details, endDate: "2020-01-02" },
+    }),
+    { status: "saved" },
+  );
+  const result = await readAssignedPatientDietPlans(profileA, 1);
+  assert.equal(result.status, "ready");
+  assert.equal(result.rows[0].endDate, "2020-01-02");
+  assert.deepEqual(
+    result.rows[0].items.map(({ foodName, instructions }) => [
+      foodName,
+      instructions,
+    ]),
+    [breakfast, lunch, dinner].map(({ foodName }) => [
+      foodName,
+      "Updated synthetic instructions",
+    ]),
+  );
+});
+
 test("rolls back on failed item inserts, item updates, and a foreign-plan item ID", async () => {
   await signIn(author);
   failItem = true;

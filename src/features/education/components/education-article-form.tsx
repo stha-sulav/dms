@@ -1,6 +1,23 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import {
+  type RefObject,
+  useActionState,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/shared/components/ui/alert-dialog";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
 import { Label } from "@/shared/components/ui/label";
@@ -23,13 +40,41 @@ type EditableArticle = {
   status: keyof typeof articleStatuses;
 };
 
+export async function submitConfirmedArticleWithdrawal(
+  confirmation: Pick<EditableArticle, "id" | "revision"> | null,
+  inFlight: RefObject<boolean>,
+) {
+  if (!confirmation || inFlight.current) return;
+
+  const data = new FormData();
+  data.set("operation", "update");
+  data.set("id", confirmation.id);
+  data.set("revision", confirmation.revision);
+  data.set("intent", "archive");
+
+  inFlight.current = true;
+  try {
+    return await saveArticle(null, data);
+  } finally {
+    inFlight.current = false;
+  }
+}
+
 export function EducationArticleForm({
   article,
 }: {
   article?: EditableArticle;
 }) {
   const status = article?.status ?? "DRAFT";
-  const [message, submit, isPending] = useActionState(saveArticle, null);
+  const [message, submit, isSaving] = useActionState(saveArticle, null);
+  const [confirmation, setConfirmation] = useState<EditableArticle | null>(
+    null,
+  );
+  const [withdrawalError, setWithdrawalError] = useState<string | null>(null);
+  const [isWithdrawing, startWithdrawal] = useTransition();
+  const withdrawalInFlight = useRef(false);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const withdrawButton = useRef<HTMLButtonElement>(null);
   const [fields, setFields] = useState({
     title: article?.title ?? "",
     slug: article?.slug ?? "",
@@ -53,6 +98,24 @@ export function EducationArticleForm({
     };
   }
 
+  function confirmWithdrawal() {
+    if (
+      !confirmation ||
+      isSaving ||
+      isWithdrawing ||
+      withdrawalInFlight.current
+    )
+      return;
+    setWithdrawalError(null);
+    startWithdrawal(async () => {
+      const error = await submitConfirmedArticleWithdrawal(
+        confirmation,
+        withdrawalInFlight,
+      );
+      if (error) setWithdrawalError(error);
+    });
+  }
+
   return (
     <div className="max-w-3xl rounded-xl border bg-card p-4 sm:p-6">
       <form action={submit}>
@@ -67,7 +130,7 @@ export function EducationArticleForm({
             <input name="revision" type="hidden" value={article.revision} />
           </>
         )}
-        <fieldset className="space-y-4" disabled={isPending}>
+        <fieldset className="space-y-4" disabled={isSaving || isWithdrawing}>
           <div className="space-y-1 text-sm">
             <p>
               <strong>Current status</strong> {articleStatuses[status]}
@@ -125,21 +188,76 @@ export function EducationArticleForm({
         </fieldset>
       </form>
       {article?.status === "PUBLISHED" && (
-        <form action={submit} className="mt-6 space-y-2 border-t pt-4">
-          <input name="operation" type="hidden" value="update" />
-          <input name="id" type="hidden" value={article.id} />
-          <input name="revision" type="hidden" value={article.revision} />
-          <input name="intent" type="hidden" value="archive" />
-          <p className="text-sm text-muted-foreground">
-            Withdrawal removes the article from Education, including its reader
-            link. Save any edits before withdrawing.
-          </p>
-          <Button disabled={isPending} type="submit" variant="destructive">
-            Withdraw article
-          </Button>
-        </form>
+        <div className="mt-6 border-t pt-4">
+          <AlertDialog
+            onOpenChange={(open, event) => {
+              if (isWithdrawing || withdrawalInFlight.current) {
+                event.cancel();
+                return;
+              }
+              if (open) setWithdrawalError(null);
+              setConfirmation(open ? article : null);
+            }}
+            open={confirmation !== null}
+          >
+            <AlertDialogTrigger
+              render={
+                <Button
+                  disabled={isSaving || isWithdrawing}
+                  type="button"
+                  variant="destructive"
+                />
+              }
+              ref={withdrawButton}
+            >
+              Withdraw article
+            </AlertDialogTrigger>
+            <AlertDialogContent
+              finalFocus={withdrawButton}
+              initialFocus={cancelButton}
+            >
+              <AlertDialogHeader>
+                <AlertDialogTitle>Withdraw this article?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Withdrawing “{article.title}” removes it from Education and
+                  makes its reader link unavailable. Save any edits before
+                  withdrawing.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              {isWithdrawing && (
+                <output className="text-sm">Withdrawing article…</output>
+              )}
+              {withdrawalError && (
+                <p
+                  className="wrap-anywhere text-sm text-destructive"
+                  role="alert"
+                >
+                  {withdrawalError}
+                </p>
+              )}
+              <AlertDialogFooter>
+                <AlertDialogCancel
+                  disabled={isWithdrawing}
+                  ref={cancelButton}
+                  type="button"
+                >
+                  Cancel
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  disabled={isWithdrawing}
+                  focusableWhenDisabled
+                  onClick={confirmWithdrawal}
+                  type="button"
+                  variant="destructive"
+                >
+                  Withdraw article
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
       )}
-      {isPending && (
+      {isSaving && (
         <output className="mt-3 block text-sm">Saving article…</output>
       )}
       {message && (
