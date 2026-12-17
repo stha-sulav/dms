@@ -34,12 +34,12 @@ export async function findUserByCognitoSub(
 
 export async function updateUserProfile(
   identity: { id: string; sub: string },
-  { fullName, timezone }: Pick<ApplicationUser, "fullName" | "timezone">,
+  { fullName }: Pick<ApplicationUser, "fullName">,
 ): Promise<boolean> {
   const { db } = await import("@/db");
   const [updated] = await db
     .update(users)
-    .set({ fullName, timezone })
+    .set({ fullName })
     .where(and(eq(users.id, identity.id), eq(users.cognitoSub, identity.sub)))
     .returning({ id: users.id });
   return updated !== undefined;
@@ -50,6 +50,7 @@ export interface UserSynchronizationQueries {
   createProfile(identity: {
     cognitoSub: string;
     fullName: string;
+    timezone?: string;
   }): Promise<ApplicationUser | undefined>;
   ensurePatientProfile(userId: string): Promise<void>;
 }

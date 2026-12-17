@@ -9,6 +9,7 @@ import {
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
 import { Label } from "@/shared/components/ui/label";
+import { BrowserTimezoneField } from "./browser-timezone-field";
 
 const initialState: LoginState = { status: "idle" };
 
@@ -22,6 +23,7 @@ export function LoginForm() {
 
   return (
     <form action={action} className="mt-6">
+      <BrowserTimezoneField />
       <fieldset className="min-w-0 space-y-5" disabled={isPending}>
         <div className="space-y-2">
           <Label htmlFor="login-email">Email address</Label>

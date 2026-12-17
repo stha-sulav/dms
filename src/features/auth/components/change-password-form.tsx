@@ -6,6 +6,7 @@ import { Input } from "@/shared/components/ui/input";
 import { Label } from "@/shared/components/ui/label";
 import { challengePasswordRequirements } from "../schemas/password-challenge-schema";
 import type { PasswordChallengeFormState } from "../server/password-challenge-actions";
+import { BrowserTimezoneField } from "./browser-timezone-field";
 import { FieldError, PasswordField } from "./new-password-field";
 
 export function ChangePasswordForm({
@@ -28,6 +29,7 @@ export function ChangePasswordForm({
   return (
     <>
       <form action={action} className="mt-6 space-y-4">
+        <BrowserTimezoneField />
         {email && (
           <div className="space-y-2">
             <Label htmlFor="change-password-email">Email address</Label>

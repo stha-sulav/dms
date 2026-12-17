@@ -86,7 +86,7 @@ function ProfessionalGroup({
                   <dd>{scopeLabel(member.careScope)}</dd>
                 </div>
                 <div>
-                  <dt className="text-dms-label">Assigned (UTC)</dt>
+                  <dt className="text-dms-label">Assigned</dt>
                   <dd>
                     <AssignmentDate value={member.assignedAt} />
                   </dd>

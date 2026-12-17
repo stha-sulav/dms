@@ -104,22 +104,22 @@ async function inspectSession(
 async function authorizeSession(
   verified: VerifiedTokens,
   accessToken: string,
-  synchronize = false,
+  newProfile?: { timezone?: string },
 ) {
   const access = await checkCognitoAccess(verified, accessToken);
   if (access.status === "unavailable") {
-    if (synchronize)
+    if (newProfile)
       reportSignInFailure(access.operation, access.status, access.code);
     return { status: access.status } as const;
   }
   if (access.status !== "allowed") return access;
   const { identity } = verified;
-  const account = synchronize
-    ? await synchronizeUser(identity, access.role)
+  const account = newProfile
+    ? await synchronizeUser(identity, access.role, newProfile.timezone)
     : await getApplicationProfile(identity);
   if (account.status !== "found") {
     if (
-      synchronize &&
+      newProfile &&
       (account.status === "database-unavailable" ||
         account.status === "database-error")
     )
@@ -152,7 +152,7 @@ export async function getFreshEnabledSession(
   return { status: session.status };
 }
 
-export async function startSession(credentials: LoginInput) {
+export async function startSession(credentials: LoginInput, timezone?: string) {
   const key = readSessionKey();
   if (!key) {
     reportSignInFailure("Session signing configuration");
@@ -172,13 +172,16 @@ export async function startSession(credentials: LoginInput) {
   if (outcome.status === "unavailable") reportSignInFailure("InitiateAuth");
   if (outcome.status !== "authenticated") return { status: outcome.status };
 
-  return completeSignIn(outcome.tokens, store, key, refreshExpiresAt);
+  return completeSignIn(outcome.tokens, store, key, refreshExpiresAt, {
+    timezone,
+  });
 }
 
 export async function completePasswordChallenge(
   challenge: PasswordChallenge,
   input: PasswordChallengeInput,
   store: Awaited<ReturnType<typeof cookies>>,
+  timezone?: string,
 ) {
   const key = readSessionKey();
   if (!key) return { status: "unavailable" } as const;
@@ -186,13 +189,10 @@ export async function completePasswordChallenge(
   const outcome = await respondToPasswordChallenge(challenge, input);
   if (outcome.status !== "authenticated") return { status: outcome.status };
 
-  return completeSignIn(
-    outcome.tokens,
-    store,
-    key,
-    refreshExpiresAt,
-    challenge.username,
-  );
+  return completeSignIn(outcome.tokens, store, key, refreshExpiresAt, {
+    expectedUsername: challenge.username,
+    timezone,
+  });
 }
 
 async function completeSignIn(
@@ -200,7 +200,10 @@ async function completeSignIn(
   store: Awaited<ReturnType<typeof cookies>>,
   key: Buffer,
   refreshExpiresAt: number,
-  expectedUsername?: string,
+  {
+    expectedUsername,
+    timezone,
+  }: { expectedUsername?: string; timezone?: string },
 ) {
   const verified = await verifyCognitoTokens(
     tokens.accessToken,
@@ -239,7 +242,9 @@ async function completeSignIn(
     }
   }
 
-  const account = await authorizeSession(verified, tokens.accessToken, true);
+  const account = await authorizeSession(verified, tokens.accessToken, {
+    timezone,
+  });
   if (account.status !== "authenticated") {
     await revokeCognitoToken(tokens.refreshToken);
     if (account.status === "denied" && account.reason === "conflicting-roles")

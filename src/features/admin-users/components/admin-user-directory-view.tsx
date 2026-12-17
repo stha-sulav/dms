@@ -4,6 +4,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { useActionState, useState } from "react";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
+import { BrowserTime } from "@/shared/components/browser-time";
 import { DataTable } from "@/shared/components/data-table";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { FormField, FormSection } from "@/shared/components/form-layout";
@@ -34,11 +35,6 @@ type ViewState = Awaited<ReturnType<typeof submitDirectorySearch>>;
 const formId = "user-directory-filters";
 const selectStyle =
   "h-8 w-full rounded-lg border border-input bg-background px-2 text-sm focus-visible:ring-3 focus-visible:ring-ring/50";
-const dateFormat = new Intl.DateTimeFormat("en", {
-  dateStyle: "medium",
-  timeZone: "UTC",
-});
-
 const columns = [
   {
     id: "name",
@@ -93,15 +89,9 @@ const columns = [
   },
   {
     id: "created",
-    heading: "Created (UTC)",
+    heading: "Created",
     cell: (row: DirectoryAccount) =>
-      row.createdAt ? (
-        <time dateTime={row.createdAt}>
-          {dateFormat.format(new Date(row.createdAt))}
-        </time>
-      ) : (
-        "Unavailable"
-      ),
+      row.createdAt ? <BrowserTime instant={row.createdAt} /> : "Unavailable",
   },
   {
     id: "detail",

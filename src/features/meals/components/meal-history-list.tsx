@@ -1,6 +1,7 @@
 "use client";
 
 import { type RefObject, useRef, useState, useTransition } from "react";
+import { BrowserTime } from "@/shared/components/browser-time";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -34,8 +35,7 @@ export function MealDeletePrompt({
         <AlertDialogTitle>Delete this meal?</AlertDialogTitle>
         <AlertDialogDescription className="wrap-anywhere">
           {meal.foodName} · {mealTypeLabels[meal.mealType]} ·{" "}
-          <time dateTime={meal.consumedAt}>{meal.consumedLabel}</time>. Deletion
-          is permanent.
+          <BrowserTime instant={meal.consumedAt} />. Deletion is permanent.
         </AlertDialogDescription>
       </AlertDialogHeader>
       {error && (

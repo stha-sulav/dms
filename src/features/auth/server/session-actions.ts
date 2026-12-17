@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { z } from "zod";
 import { type LoginInput, loginSchema } from "../schemas/login-schema";
 import { hasActionOrigin } from "./auth-action-origin";
 import { endSession, refreshSession, startSession } from "./session";
@@ -24,10 +25,14 @@ export async function submitLogin(
       message: "Reload the sign-in page and try again.",
     };
 
-  const parsed = validateAuthForm(loginSchema, formData);
+  const parsed = validateAuthForm(
+    loginSchema.extend({ browserTimezone: z.string().optional() }),
+    formData,
+  );
   if (!parsed.success) return parsed.error;
 
-  const outcome = await startSession(parsed.data);
+  const { browserTimezone, ...credentials } = parsed.data;
+  const outcome = await startSession(credentials, browserTimezone);
   switch (outcome.status) {
     case "authenticated":
       return redirect(outcome.dashboardPath);

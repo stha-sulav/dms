@@ -30,7 +30,7 @@ export default async function PatientMealsPage() {
     <section className="mx-auto max-w-2xl space-y-6">
       <PageHeader title="Meal Tracking" />
       <MealForm />
-      <MealHistory userId={access.user.id} timezone={access.user.timezone} />
+      <MealHistory userId={access.user.id} />
     </section>
   );
 }

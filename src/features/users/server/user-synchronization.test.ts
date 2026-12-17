@@ -103,7 +103,11 @@ test("Cognito email and name changes preserve the user's ID and application pref
   lockUserByCognitoSub.mock.mockImplementation(async () => existing);
   for (const email of [identity.email, "changed@example.test"]) {
     assert.deepEqual(
-      await synchronizeUser({ ...identity, email, name: undefined }, "PATIENT"),
+      await synchronizeUser(
+        { ...identity, email, name: undefined },
+        "PATIENT",
+        "America/New_York",
+      ),
       {
         status: "found",
         user: existing,
@@ -115,6 +119,36 @@ test("Cognito email and name changes preserve the user's ID and application pref
     ensurePatientProfile.mock.calls.map(({ arguments: args }) => args),
     [[existing.id], [existing.id]],
   );
+});
+
+test("first login uses a named browser zone for new accounts only", async () => {
+  for (const timezone of ["Asia/Kathmandu", "+05:45", "Invalid/Zone"]) {
+    lockUserByCognitoSub.mock.mockImplementationOnce(async () => undefined);
+    assert.equal(
+      (await synchronizeUser(identity, "DOCTOR", timezone)).status,
+      "found",
+    );
+  }
+  assert.deepEqual(
+    createProfile.mock.calls.map(({ arguments: [profile] }) => profile),
+    [
+      {
+        cognitoSub: identity.sub,
+        fullName: identity.name,
+        timezone: "Asia/Kathmandu",
+      },
+      { cognitoSub: identity.sub, fullName: identity.name },
+      { cognitoSub: identity.sub, fullName: identity.name },
+    ],
+  );
+  assert.deepEqual(
+    await synchronizeUser(identity, "PATIENT", "Asia/Kathmandu"),
+    {
+      status: "found",
+      user: applicationUser,
+    },
+  );
+  assert.equal(createProfile.mock.callCount(), 3);
 });
 
 test("a different subject with the same email provisions a distinct user", async () => {

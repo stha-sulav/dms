@@ -88,13 +88,13 @@ const columns = [
   },
   {
     id: "assigned",
-    heading: "Created (UTC)",
+    heading: "Created",
     sort: "descending" as const,
     cell: (row: AssignmentSummary) => <AssignmentDate value={row.assignedAt} />,
   },
   {
     id: "revoked",
-    heading: "Revoked (UTC)",
+    heading: "Revoked",
     cell: (row: AssignmentSummary) => <AssignmentDate value={row.revokedAt} />,
   },
   {
@@ -156,14 +156,14 @@ export function AssignmentDirectoryResults({
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">Created (UTC)</dt>
+                    <dt className="text-muted-foreground">Created</dt>
                     <dd>
                       <AssignmentDate value={row.assignedAt} />
                     </dd>
                   </div>
                   {row.revokedAt && (
                     <div>
-                      <dt className="text-muted-foreground">Revoked (UTC)</dt>
+                      <dt className="text-muted-foreground">Revoked</dt>
                       <dd>
                         <AssignmentDate value={row.revokedAt} />
                       </dd>

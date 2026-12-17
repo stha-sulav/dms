@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useBrowserTimeLabel } from "@/shared/components/browser-time";
 import { Button } from "@/shared/components/ui/button";
 import { glucoseContextLabels } from "../glucose-context-labels";
 import { GlucoseForm } from "./glucose-form";
@@ -11,7 +12,6 @@ export type GlucoseHistoryReading = {
   context: keyof typeof glucoseContextLabels;
   notes: string | null;
   measuredAt: string;
-  measuredLabel: string;
 };
 
 export function GlucoseHistoryEntry({
@@ -20,13 +20,15 @@ export function GlucoseHistoryEntry({
   context,
   notes,
   measuredAt,
-  measuredLabel,
   onDelete,
 }: GlucoseHistoryReading & {
   onDelete: (trigger: HTMLElement) => void;
 }) {
   const [view, setView] = useState<"history" | "edit" | "saved">("history");
-  const measurementTime = <time dateTime={measuredAt}>{measuredLabel}</time>;
+  const measuredLabel = useBrowserTimeLabel(measuredAt);
+  const measurementTime = (
+    <time dateTime={measuredAt}>{measuredLabel ?? "\u2026"}</time>
+  );
 
   return (
     <li className="space-y-2 py-3">
@@ -51,7 +53,7 @@ export function GlucoseHistoryEntry({
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
-                aria-label={`Edit reading measured ${measuredLabel}`}
+                aria-label={`Edit reading measured ${measuredLabel ?? "at the listed time"}`}
                 onClick={() => setView("edit")}
                 type="button"
                 variant="outline"
@@ -60,7 +62,7 @@ export function GlucoseHistoryEntry({
               </Button>
               <Button
                 aria-haspopup="dialog"
-                aria-label={`Delete reading measured ${measuredLabel}`}
+                aria-label={`Delete reading measured ${measuredLabel ?? "at the listed time"}`}
                 onClick={(event) => onDelete(event.currentTarget)}
                 type="button"
                 variant="outline"

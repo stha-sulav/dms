@@ -7,7 +7,7 @@ Tasks 1.12.6 through 1.12.8 add patient self-service setup and editing to the ex
 | `/patient/dashboard` | Shows a setup reminder when completion is absent. The dashboard and Account link remain available. If readiness cannot be checked, it shows a short status message and preserves the rest of the dashboard. |
 | `/patient/onboarding` | Personal information, diabetes and health information, then review and submit. **Complete later** returns to the dashboard. A completed patient is sent to their health profile. |
 | `/patient/profile` | Shows the current health information and completion status. Patients finish initial setup before editing. Completed patients can save or reset edits. |
-| `/account` | Manages the application name and time zone for all roles. |
+| `/account` | Edits the application name and displays the stored account time zone for all roles. |
 
 **Health profile** appears in the patient desktop sidebar and mobile **More** menu. The existing breadcrumbs identify both profile and onboarding routes. These routes and links are restricted to patients.
 
@@ -62,7 +62,7 @@ FROM public.patient_profiles;
 ## Owner live verification
 
 1. Use two synthetic patient accounts and one synthetic account for each professional role in the owner-managed test deployment. Sign in as a new patient and verify the dashboard reminder, dashboard access, Account access, and sign-out. Open the health profile before setup and confirm the initial type is displayed as **Not provided**.
-2. Start onboarding from the dashboard. Check that name and time zone match Account and that diabetes type starts unselected. Try leaving birth or type blank, a future date, a diagnosis before birth, and out-of-range measurement precision. Confirm that the appropriate field describes the problem. Enter valid values, move between steps with Continue and Back, then choose **Complete later**. Confirm that the reminder remains and that the unsubmitted values were not saved.
+2. Start onboarding from the dashboard. Check that the name matches Account and that diabetes type starts unselected. Try leaving birth or type blank, a future date, a diagnosis before birth, and out-of-range measurement precision. Confirm that the appropriate field describes the problem. Enter valid values, move between steps with Continue and Back, then choose **Complete later**. Confirm that the reminder remains and that the unsubmitted values were not saved.
 3. Repeat with synthetic date of birth `2000-02-29`, choose **Not sure**, and leave the optional fields blank. Review and submit using the keyboard, verify the pending and completion feedback, and confirm that the profile shows **Not sure** and the dashboard reminder disappears. Reopen the onboarding URL, sign out, and sign back in. Verify that completion persists and the route returns to the profile.
 4. Edit height, weight and diagnosis date. Clear each optional field and save. Reset a draft edit and confirm it is discarded. In an owner database read, compare the same synthetic patient's profile ID, user ID, glucose targets and completion timestamp before and after the edits.
 5. In two tabs for the second patient, reach the review step with different valid data and submit both. Confirm that one completion timestamp and one set of submitted values persist. After completion, edit different optional fields from two tabs and verify both changes survive. Compare the two patients' profiles and verify that signing in as either account only shows its own information.

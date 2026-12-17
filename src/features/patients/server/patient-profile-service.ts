@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
+import { calendarDateInZone } from "@/shared/lib/patient-date-time";
 import { patientProfileSchemas } from "../schemas/patient-profile-schema";
 import {
   hasCompletedPatientOnboarding,
@@ -19,23 +20,6 @@ async function getPatientAccess() {
   return access;
 }
 
-function todayIn(timezone: string) {
-  const date = new Date();
-  try {
-    const parts = new Intl.DateTimeFormat("en", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(date);
-    const part = (type: "year" | "month" | "day") =>
-      parts.find((piece) => piece.type === type)?.value;
-    return `${part("year")}-${part("month")}-${part("day")}`;
-  } catch {
-    return date.toISOString().slice(0, 10);
-  }
-}
-
 export async function getOwnPatientProfile() {
   const access = await getPatientAccess();
   if (access.status !== "allowed") return { status: "denied", access } as const;
@@ -45,9 +29,8 @@ export async function getOwnPatientProfile() {
     return {
       status: "ready",
       health,
-      today: todayIn(access.user.timezone),
+      today: calendarDateInZone(access.user.timezone),
       fullName: access.user.fullName,
-      timezone: access.user.timezone,
     } as const;
   } catch {
     console.warn("Patient health profile storage unavailable", {
@@ -76,7 +59,9 @@ async function saveOwnProfile(input: unknown, isOnboarding: boolean) {
   const access = await getPatientAccess();
   if (access.status !== "allowed") return { status: "denied", access } as const;
 
-  const schemas = patientProfileSchemas(todayIn(access.user.timezone));
+  const schemas = patientProfileSchemas(
+    calendarDateInZone(access.user.timezone),
+  );
   const parsed = (
     isOnboarding ? schemas.onboarding : schemas.changes
   ).safeParse(input);

@@ -2,6 +2,10 @@
 
 import { type RefObject, useRef, useState, useTransition } from "react";
 import {
+  BrowserTime,
+  useBrowserTimeLabel,
+} from "@/shared/components/browser-time";
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -22,7 +26,6 @@ type ExerciseHistoryItem = {
   durationMinutes: number;
   intensity: keyof typeof exerciseIntensityLabels;
   performedAt: string;
-  performedLabel: string;
   notes: string | null;
 };
 
@@ -34,17 +37,13 @@ function ExerciseHistoryEntry({
   onDelete: (trigger: HTMLButtonElement) => void;
 }) {
   const [view, setView] = useState<"history" | "edit" | "saved">("history");
-  const {
-    id,
-    activityName,
-    durationMinutes,
-    intensity,
-    performedAt,
-    performedLabel,
-    notes,
-  } = entry;
-  const performedTime = <time dateTime={performedAt}>{performedLabel}</time>;
-  const actionLabel = `${activityName}, ${performedLabel}`;
+  const { id, activityName, durationMinutes, intensity, performedAt, notes } =
+    entry;
+  const performedLabel = useBrowserTimeLabel(performedAt);
+  const performedTime = (
+    <time dateTime={performedAt}>{performedLabel ?? "\u2026"}</time>
+  );
+  const actionLabel = `${activityName}${performedLabel ? `, ${performedLabel}` : ""}`;
 
   return (
     <li className="space-y-2 py-3">
@@ -126,8 +125,7 @@ export function ExerciseDeletePrompt({
         <AlertDialogTitle>Delete this activity?</AlertDialogTitle>
         <AlertDialogDescription className="wrap-anywhere">
           {entry.activityName} · {entry.durationMinutes} min ·{" "}
-          <time dateTime={entry.performedAt}>{entry.performedLabel}</time>.
-          Deletion is permanent.
+          <BrowserTime instant={entry.performedAt} />. Deletion is permanent.
         </AlertDialogDescription>
       </AlertDialogHeader>
       {error && (

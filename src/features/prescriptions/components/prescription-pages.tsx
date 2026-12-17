@@ -1,11 +1,15 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
 import { AuthorizationError } from "@/features/authorization/server/authorization";
 import { getProviderRecordAccess } from "@/features/authorization/server/patient-record-access";
 import { AssignedPatientDirectory } from "@/features/care-assignments/components/assigned-patient-directory";
 import { listMyAssignedPatients } from "@/features/care-assignments/server/assigned-patient-service";
+import { AdherenceForm } from "@/features/medications/components/adherence-form";
+import { AdherenceHistory } from "@/features/medications/components/adherence-history";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
+import { FormLoading } from "@/shared/components/loading-state";
 import { Button } from "@/shared/components/ui/button";
 import {
   doctorPatientPrescriptionsPath,
@@ -19,10 +23,12 @@ import {
 import { PrescriptionSummary } from "./prescription-details";
 import { PrescriptionForm } from "./prescription-form";
 
-type Search = Promise<{ page?: string | string[] }>;
+type Search = Promise<{
+  page?: string | string[];
+  adherencePage?: string | string[];
+}>;
 
-async function getPage(searchParams: Search) {
-  const { page } = await searchParams;
+function pageNumber(page?: string | string[]) {
   return typeof page === "string" && /^[1-9]\d{0,5}$/.test(page)
     ? Number(page)
     : 1;
@@ -105,7 +111,7 @@ export async function DoctorPatientPrescriptions({
   searchParams: Search;
 }) {
   const { patientId } = await params;
-  const page = await getPage(searchParams);
+  const page = pageNumber((await searchParams).page);
   const result = await readDoctorPrescriptions(patientId, page).catch(
     (error: unknown) =>
       ({
@@ -197,7 +203,15 @@ export async function PatientPrescriptions({
 }: {
   searchParams: Search;
 }) {
-  const page = await getPage(searchParams);
+  const search = await searchParams;
+  const page = pageNumber(search.page);
+  const adherencePage = pageNumber(search.adherencePage);
+  const historyHref = (historyPage: number) => {
+    const query = new URLSearchParams();
+    if (page > 1) query.set("page", String(page));
+    if (historyPage > 1) query.set("adherencePage", String(historyPage));
+    return `${patientPrescriptionsPath}${query.size ? `?${query}` : ""}#adherence-history`;
+  };
   const result = await readPatientPrescriptions(page).catch(
     () => ({ status: "unavailable" }) as const,
   );
@@ -207,6 +221,13 @@ export async function PatientPrescriptions({
     return <ProtectedAccessMessage access={result} />;
   return (
     <div className="space-y-6">
+      <Button
+        render={<Link href={historyHref(1)} prefetch={false} />}
+        nativeButton={false}
+        variant="outline"
+      >
+        View adherence history
+      </Button>
       {!result.rows.length && (
         <EmptyState
           title={
@@ -232,6 +253,13 @@ export async function PatientPrescriptions({
                   prescription={prescription}
                   prescriber={prescription.prescriber}
                 />
+                {period === 0 && (
+                  <AdherenceForm
+                    prescriptionId={prescription.id}
+                    medicationName={prescription.medicationName}
+                    historyHref={historyHref(1)}
+                  />
+                )}
               </article>
             ))}
           </section>
@@ -242,6 +270,9 @@ export async function PatientPrescriptions({
         page={page}
         hasNext={result.hasNext}
       />
+      <Suspense fallback={<FormLoading label="Loading adherence history…" />}>
+        <AdherenceHistory page={adherencePage} href={historyHref} />
+      </Suspense>
     </div>
   );
 }

@@ -30,7 +30,7 @@ export default async function PatientGlucosePage() {
     <section className="mx-auto max-w-2xl space-y-6">
       <PageHeader title="Blood Glucose" />
       <GlucoseForm />
-      <GlucoseHistory userId={access.user.id} timezone={access.user.timezone} />
+      <GlucoseHistory userId={access.user.id} />
     </section>
   );
 }

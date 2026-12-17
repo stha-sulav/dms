@@ -9,7 +9,7 @@ import type { ProfileInput } from "../schemas/profile-schema";
 import type { ProfileState } from "../server/profile-actions";
 
 type ProfileFormProps = {
-  profile: ProfileInput;
+  profile: ProfileInput & { timezone: string };
   saveAction: (
     state: ProfileState,
     formData: FormData,
@@ -48,7 +48,7 @@ export function ProfileForm({ profile, saveAction }: ProfileFormProps) {
             <dd className="wrap-anywhere">{profile.fullName}</dd>
           </div>
           <div>
-            <dt className="font-medium">Time zone</dt>
+            <dt className="font-medium">Account time zone</dt>
             <dd className="wrap-anywhere">{profile.timezone}</dd>
           </div>
         </dl>
@@ -105,30 +105,6 @@ function ProfileEditor({
             ref={fullNameInput}
             required
             value={changes.fullName ?? profile.fullName}
-          />
-        )}
-      </FormField>
-      <FormField
-        description="Enter a named time zone, such as UTC or Asia/Kathmandu."
-        error={errors?.timezone?.[0]}
-        label="Time zone"
-        required
-      >
-        {({ labelId: _labelId, ...field }) => (
-          <Input
-            {...field}
-            autoCapitalize="none"
-            autoComplete="off"
-            className="h-11"
-            maxLength={100}
-            name="timezone"
-            onChange={(event) =>
-              setChanges({ ...changes, timezone: event.currentTarget.value })
-            }
-            readOnly={isPending}
-            required
-            spellCheck={false}
-            value={changes.timezone ?? profile.timezone}
           />
         )}
       </FormField>

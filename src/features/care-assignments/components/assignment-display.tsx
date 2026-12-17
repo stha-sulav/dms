@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { BrowserTime } from "@/shared/components/browser-time";
 import { Badge } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
 import type {
@@ -33,18 +34,8 @@ export function RelationshipStatus({ status }: { status: AssignmentStatus }) {
   );
 }
 
-const dateFormat = new Intl.DateTimeFormat("en", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "UTC",
-});
-
 export function AssignmentDate({ value }: { value: string | null }) {
-  return value ? (
-    <time dateTime={value}>{dateFormat.format(new Date(value))}</time>
-  ) : (
-    <span>None</span>
-  );
+  return value ? <BrowserTime instant={value} /> : <span>None</span>;
 }
 
 export function AssignmentLink({

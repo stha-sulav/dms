@@ -1,6 +1,7 @@
 "use client";
 
 import { type RefObject, useRef, useState, useTransition } from "react";
+import { BrowserTime } from "@/shared/components/browser-time";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -37,8 +38,7 @@ export function GlucoseDeletePrompt({
         <AlertDialogTitle>Delete this glucose reading?</AlertDialogTitle>
         <AlertDialogDescription>
           {reading.glucoseMgDl} mg/dL · {glucoseContextLabels[reading.context]}{" "}
-          · <time dateTime={reading.measuredAt}>{reading.measuredLabel}</time>.{" "}
-          Deletion is permanent.
+          · <BrowserTime instant={reading.measuredAt} />. Deletion is permanent.
         </AlertDialogDescription>
       </AlertDialogHeader>
       {error && (

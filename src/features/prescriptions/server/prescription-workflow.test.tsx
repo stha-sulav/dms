@@ -413,6 +413,8 @@ test("doctor saves separate prescriptions, patient sees their directions, and a 
     /Fixture dose B.*Fixture frequency B.*No additional instructions/,
   );
   assert.match(markup, /Synthetic account 1/);
+  assert.match(markup, /Fixture frequency A.*Log a dose.*Scheduled dose time/);
+  assert.equal(markup.match(/Log a dose/g)?.length, 1);
   assert.doesNotMatch(markup, /Save changes|Edit prescription/);
   assert.equal((await savePrescription(edit(rows[0]))).status, "error");
 
@@ -446,6 +448,7 @@ test("doctor saves separate prescriptions, patient sees their directions, and a 
     /Prescription history.*Completed.*Updated fixture directions/,
   );
   assert.match(updated, /Cancelled.*Fixture dose B/);
+  assert.doesNotMatch(updated, /Scheduled dose time/);
 });
 
 test("binds patient and author for reads and writes, even when the doctor has access to both profiles", async () => {

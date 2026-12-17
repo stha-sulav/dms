@@ -2581,18 +2581,14 @@ const dashboardOverview = {
   ADMIN: "User management overview",
 } satisfies Record<ApplicationRole, string>;
 
-function profileForm(
-  fullName = "  Synthetic Updated Name  ",
-  timezone = "Asia/Kathmandu",
-) {
+function profileForm(fullName = "  Synthetic Updated Name  ") {
   const data = new FormData();
   data.set("fullName", fullName);
-  data.set("timezone", timezone);
   return data;
 }
 
 for (const [role, path, workspace] of dashboardRoutes) {
-  test(`${role} can update only their own display name and time zone`, async () => {
+  test(`${role} can update only their own display name while keeping their account time zone`, async () => {
     useCognitoRole(role);
     await signIn(authResult(), path);
     queryUsers.mock.mockImplementationOnce(async () => ({
@@ -2600,7 +2596,6 @@ for (const [role, path, workspace] of dashboardRoutes) {
     }));
     const profile = {
       fullName: "Synthetic Updated Name",
-      timezone: "Asia/Kathmandu",
     };
 
     assert.deepEqual(await submitProfile(sub, idle, profileForm()), {
@@ -2615,14 +2610,9 @@ for (const [role, path, workspace] of dashboardRoutes) {
     assert.equal(queryUsers.mock.callCount(), 1);
     assert.equal(
       query.text,
-      'update "users" set "full_name" = $1, "timezone" = $2 where ("users"."id" = $3 and "users"."cognito_sub" = $4) returning "id"',
+      'update "users" set "full_name" = $1 where ("users"."id" = $2 and "users"."cognito_sub" = $3) returning "id"',
     );
-    assert.deepEqual(params, [
-      profile.fullName,
-      profile.timezone,
-      applicationUser.id,
-      sub,
-    ]);
+    assert.deepEqual(params, [profile.fullName, applicationUser.id, sub]);
     assert.equal(refresh.mock.callCount(), 1);
 
     findUserByCognitoSub.mock.mockImplementation(async () => ({
@@ -2634,7 +2624,7 @@ for (const [role, path, workspace] of dashboardRoutes) {
       "/account",
     );
     assert.match(markup, /Account menu for Synthetic Updated Name/);
-    assert.match(markup, /<dd[^>]*>Asia\/Kathmandu<\/dd>/);
+    assert.match(markup, /<dd[^>]*>UTC<\/dd>/);
     assert.match(markup, /Edit profile/);
     assert.doesNotMatch(markup, /name="(?:fullName|timezone)"/);
   });
@@ -2774,17 +2764,10 @@ for (const [role, path, workspace] of dashboardRoutes) {
 
 test("profile updates reject invalid fields, duplicates and protected fields", async () => {
   await signIn();
-  const invalid = await submitProfile(
-    sub,
-    idle,
-    profileForm(" \u200d ", "+05:45"),
-  );
+  const invalid = await submitProfile(sub, idle, profileForm(" \u200d "));
   assert.equal(invalid.status, "error");
   assert.ok(
     invalid.status === "error" && invalid.fieldErrors?.fullName?.length,
-  );
-  assert.ok(
-    invalid.status === "error" && invalid.fieldErrors?.timezone?.length,
   );
   const oversizedName = await submitProfile(
     sub,
@@ -2798,7 +2781,14 @@ test("profile updates reject invalid fields, duplicates and protected fields", a
   const duplicate = profileForm();
   duplicate.append("fullName", "Another name");
   assert.equal((await submitProfile(sub, idle, duplicate)).status, "error");
-  for (const field of ["id", "cognitoSub", "role", "email", "createdAt"]) {
+  for (const field of [
+    "id",
+    "cognitoSub",
+    "role",
+    "email",
+    "createdAt",
+    "timezone",
+  ]) {
     const data = profileForm();
     data.set(field, "synthetic");
     assert.equal((await submitProfile(sub, idle, data)).status, "error");
@@ -4318,7 +4308,8 @@ test("two patients save and reload only their own meals", async () => {
     const markup = await renderMeals();
     const history = markup.slice(markup.indexOf("Recent meals"));
     assert.match(history, /Soup[\s\S]*Oats/);
-    assert.match(history, /1:45:00 PM/);
+    assert.match(history, /dateTime="2026-12-16T08:00:00\.000Z"/);
+    assert.doesNotMatch(history, /1:45:00 PM/);
   }
 
   getUser.mock.mockImplementation(async () => ({
@@ -4473,7 +4464,8 @@ test("recent glucose history applies ownership, order and limit on each page loa
     assert.match(markup, /Record now/);
     assert.match(markup, /123\.45 mg\/dL/);
     assert.match(markup, /After a meal/);
-    assert.match(markup, /1:45:00 PM/);
+    assert.match(markup, /dateTime="2026-12-16T08:00:00\.000Z"/);
+    assert.doesNotMatch(markup, /1:45:00 PM/);
     assert.match(markup, /Synthetic note/);
   }
   assert.equal(queryUsers.mock.callCount(), 4);
@@ -4481,7 +4473,7 @@ test("recent glucose history applies ownership, order and limit on each page loa
 
 test("glucose history distinguishes empty and failed reads", async () => {
   await signIn();
-  const props = { userId: applicationUser.id, timezone: "UTC" };
+  const props = { userId: applicationUser.id };
   queryUsers.mock.mockImplementationOnce(async () => ({ rows: [] }));
   assert.match(
     renderWithAppRouter(await GlucoseHistory(props)),
@@ -4693,7 +4685,6 @@ test("the glucose delete confirmation describes the selected reading and Cancel 
     context: "AFTER_MEAL",
     notes: "Private synthetic note",
     measuredAt: "2026-12-16T08:00:00.000Z",
-    measuredLabel: "Dec 16, 2026, 1:45:00 PM GMT+5:45",
   } as const;
   const onConfirm = mock.fn();
   for (const pending of [false, true]) {
@@ -4712,10 +4703,7 @@ test("the glucose delete confirmation describes the selected reading and Cancel 
     );
     assert.match(markup, /Delete this glucose reading\?/);
     assert.match(markup, /123\.45 mg\/dL.*After a meal/);
-    assert.match(
-      markup,
-      /<time[^>]*>Dec 16, 2026, 1:45:00 PM GMT\+5:45<\/time>/,
-    );
+    assert.match(markup, /dateTime="2026-12-16T08:00:00\.000Z"/);
     assert.match(markup, /Deletion is permanent/);
     assert.doesNotMatch(markup, /<form\b|Private synthetic note/);
     const cancel = markup.match(/<button[^>]*>Cancel<\/button>/)?.[0];
@@ -4793,9 +4781,7 @@ test("glucose deletion targets one owned reading, rejects retries and unowned ID
   });
 
   const renderHistory = async () =>
-    renderWithAppRouter(
-      await GlucoseHistory({ userId: applicationUser.id, timezone: "UTC" }),
-    );
+    renderWithAppRouter(await GlucoseHistory({ userId: applicationUser.id }));
   const initialHistory = await renderHistory();
   assert.match(initialHistory, /123\.45 mg\/dL/);
   assert.equal(initialHistory.match(/>Delete<\/button>/g)?.length, 2);
@@ -5018,10 +5004,7 @@ test("log meal now uses the owned profile, server time and null nutrition and sh
   );
   assert.ok(committed);
   assert.equal(refresh.mock.callCount(), 1);
-  for (const [timezone, localTime] of [
-    ["Asia/Kathmandu", /1:45:00 PM/],
-    ["Invalid/Timezone", /8:00:00 AM UTC/],
-  ] as const) {
+  for (const timezone of ["Asia/Kathmandu", "Invalid/Timezone"]) {
     findUserByCognitoSub.mock.mockImplementation(async () => ({
       ...applicationUser,
       timezone,
@@ -5037,7 +5020,8 @@ test("log meal now uses the owned profile, server time and null nutrition and sh
       markup,
       /Rice, lentils, and cucumber salad[\s\S]*Lunch[\s\S]*Oats with fruit/,
     );
-    assert.match(markup, localTime);
+    assert.match(markup, /dateTime="2026-12-16T08:00:00\.000Z"/);
+    assert.doesNotMatch(markup, /1:45:00 PM|8:00:00 AM UTC/);
     assert.match(markup, /One bowl/);
     assert.doesNotMatch(markup, /name="(?:calories|consumedAt|patientId)"/);
   }
@@ -5083,7 +5067,7 @@ test("meal edit and delete render the saved details, local time and non-submitti
     new Date(legacyMeal.consumedAt),
   );
   assert.match(localTime, /12:45:00 PM GMT\+5:45/);
-  const meal = { ...legacyMeal, consumedLabel: localTime };
+  const meal = legacyMeal;
   const markup = renderWithAppRouter(
     createElement(MealForm, {
       edit: {
@@ -5129,7 +5113,10 @@ test("meal edit and delete render the saved details, local time and non-submitti
       ),
     );
     assert.match(dialog, /Delete this meal\?/);
-    assert.match(dialog, /Oats with fruit[\s\S]*Breakfast[\s\S]*12:45:00 PM/);
+    assert.match(
+      dialog,
+      /Oats with fruit[\s\S]*Breakfast[\s\S]*dateTime="2026-12-16T07:00:00\.000Z"/,
+    );
     assert.match(dialog, /Deletion is permanent/);
     assert.doesNotMatch(dialog, /<form\b|One bowl/);
     const cancel = dialog.match(/<button[^>]*>Cancel<\/button>/)?.[0];
@@ -5336,13 +5323,11 @@ test("owned meal correction preserves nutrition, time and list position, and del
     },
   ]);
   const renderHistory = async () =>
-    renderWithAppRouter(
-      await MealHistory({ userId: applicationUser.id, timezone: mealTimezone }),
-    );
+    renderWithAppRouter(await MealHistory({ userId: applicationUser.id }));
   const corrected = await renderHistory();
   assert.match(
     corrected,
-    /Vegetable sandwich[\s\S]*Oats with banana[\s\S]*Snack[\s\S]*12:45:00 PM/,
+    /Vegetable sandwich[\s\S]*Oats with banana[\s\S]*Snack[\s\S]*dateTime="2026-12-16T07:00:00\.000Z"/,
   );
   assert.equal(corrected.match(/>Edit<\/button>/g)?.length, 2);
   assert.equal(corrected.match(/>Delete<\/button>/g)?.length, 2);
@@ -5575,7 +5560,7 @@ test("two patients can only save and list their own exercise, ordered by time an
   assert.match(firstMarkup, /Saving records the current time/);
   assert.match(
     firstMarkup,
-    /Evening walk[\s\S]*35 min[\s\S]*Moderate intensity[\s\S]*1:45:00 PM/,
+    /Evening walk[\s\S]*35 min[\s\S]*Moderate intensity[\s\S]*dateTime="2026-12-16T08:00:00\.000Z"/,
   );
   const history = firstMarkup.slice(firstMarkup.indexOf("Recent activity"));
   assert.deepEqual(
@@ -5665,7 +5650,7 @@ test("exercise edit and deletion confirmation show the saved activity and origin
     new Date(legacyExercise.performedAt),
   );
   assert.match(performedLabel, /12:45:00 PM/);
-  const activity = { ...legacyExercise, performedLabel };
+  const activity = legacyExercise;
   const markup = renderWithAppRouter(
     createElement(ExerciseForm, {
       edit: {
@@ -5717,7 +5702,10 @@ test("exercise edit and deletion confirmation show the saved activity and origin
       ),
     );
     assert.match(dialog, /Delete this activity\?/);
-    assert.match(dialog, /Park walk[\s\S]*30 min[\s\S]*12:45:00 PM/);
+    assert.match(
+      dialog,
+      /Park walk[\s\S]*30 min[\s\S]*dateTime="2026-12-16T07:00:00\.000Z"/,
+    );
     const cancel = dialog.match(/<button[^>]*>Cancel<\/button>/)?.[0];
     const confirm = dialog.match(
       /<button[^>]*>(?:Delete activity|Deleting[^<]*)<\/button>/,
@@ -5916,8 +5904,8 @@ test("exercise changes affect only owned entries, preserve legacy fields, and re
     notes: "  \t  ",
   };
   const before = await renderExercise();
-  assert.match(before, /aria-label="Edit Park walk,/);
-  assert.match(before, /aria-label="Delete Park walk,/);
+  assert.match(before, /aria-label="Edit Park walk"/);
+  assert.match(before, /aria-label="Delete Park walk"/);
   assert.doesNotMatch(before, /Earlier ride 01/);
 
   for (const id of [unownedId, unknownId]) {

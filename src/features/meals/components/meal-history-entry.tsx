@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useBrowserTimeLabel } from "@/shared/components/browser-time";
 import { Button } from "@/shared/components/ui/button";
 import { mealTypeLabels, nutrients } from "../meal-fields";
 import { MealForm } from "./meal-form";
@@ -10,7 +11,6 @@ export type MealHistoryItem = {
   foodName: string;
   mealType: keyof typeof mealTypeLabels;
   consumedAt: string;
-  consumedLabel: string;
   notes: string | null;
 } & Record<(typeof nutrients)[number]["key"], string | null>;
 
@@ -19,13 +19,15 @@ export function MealHistoryEntry({
   foodName,
   mealType,
   consumedAt,
-  consumedLabel,
   notes,
   onDelete,
   ...nutrition
 }: MealHistoryItem & { onDelete: (trigger: HTMLButtonElement) => void }) {
   const [view, setView] = useState<"history" | "edit" | "saved">("history");
-  const consumptionTime = <time dateTime={consumedAt}>{consumedLabel}</time>;
+  const consumedLabel = useBrowserTimeLabel(consumedAt);
+  const consumptionTime = (
+    <time dateTime={consumedAt}>{consumedLabel ?? "\u2026"}</time>
+  );
   const recordedNutrients = nutrients.filter(
     ({ key }) => nutrition[key] !== null,
   );
@@ -53,7 +55,7 @@ export function MealHistoryEntry({
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
-                aria-label={`Edit ${foodName}, ${mealTypeLabels[mealType]}, ${consumedLabel}`}
+                aria-label={`Edit ${foodName}, ${mealTypeLabels[mealType]}${consumedLabel ? `, ${consumedLabel}` : ""}`}
                 onClick={() => setView("edit")}
                 type="button"
                 variant="outline"
@@ -62,7 +64,7 @@ export function MealHistoryEntry({
               </Button>
               <Button
                 aria-haspopup="dialog"
-                aria-label={`Delete ${foodName}, ${mealTypeLabels[mealType]}, ${consumedLabel}`}
+                aria-label={`Delete ${foodName}, ${mealTypeLabels[mealType]}${consumedLabel ? `, ${consumedLabel}` : ""}`}
                 onClick={(event) => onDelete(event.currentTarget)}
                 type="button"
                 variant="outline"

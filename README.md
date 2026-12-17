@@ -38,7 +38,7 @@ Professional provisioning adds Doctor and Nutritionist creation, invitation reco
 
 The patient dashboard shows a setup reminder until the patient completes `/patient/onboarding`. Setup requires a date of birth and an explicit diabetes type, including **Not sure**. Diagnosis date, height in cm, and weight in kg are optional. Patients can finish later and continue using the dashboard or Account.
 
-Patients view and edit their own submitted information at `/patient/profile`, available in the desktop sidebar and mobile **More** menu. Name and time zone editing stay on `/account`. See the [field definitions, authorization and owner live verification](docs/patient-health-profile.md).
+Patients view and edit their own submitted information at `/patient/profile`, available in the desktop sidebar and mobile **More** menu. Edit your name on `/account`. See the [field definitions, authorization and owner live verification](docs/patient-health-profile.md).
 
 ## Patient email verification
 
@@ -64,7 +64,7 @@ PostgreSQL resolves the application profile through `users.cognito_sub` and prov
 
 A password sign-in with a verified `PATIENT` group also ensures the user has a patient profile in the same database transaction. Existing patient profiles keep their clinical values. New profiles start with the schema's `UNKNOWN` diabetes type and empty optional medical fields. See the [user-management dependency audit and cutover plan](docs/cognito-user-refactor.md).
 
-Account displays the signed-in user's saved name and time zone for all four roles. Select **Edit profile** to change them, then **Save profile** to validate and save the values to PostgreSQL. Email address, verification state, application role, and account status are read-only. Use a named time zone such as `UTC` or `Asia/Kathmandu`.
+Account displays the saved name and account time zone for all four roles. Select **Edit profile** to change the name. The application detects the browser's named time zone when it first creates an application profile. Existing account zones are preserved, including `UTC`, because stored rows do not identify whether the zone was defaulted or chosen. The account zone determines stable business dates while timestamps appear in each viewer's browser time zone.
 
 Login and renewal require the existing server settings `AWS_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, and `DATABASE_URL`. They also require `AUTH_SESSION_SECRET`, a separate, randomly generated 32-byte key encoded as 64 hexadecimal characters. Set it in the deployment's server-side secret configuration and use the same value across app instances. Changing it invalidates existing local sessions. Supply a PostgreSQL URL with an explicit host and database name, percent-encode reserved characters in credentials, and configure private RDS access with verified TLS. Use temporary Learner Lab credentials locally and the attached permitted instance role in deployment.
 
@@ -137,6 +137,20 @@ Every role can view its own account, manage its own profile, view published educ
 Doctors open `/doctor/prescriptions` and select a patient from their active medical assignments. At `/doctor/prescriptions/[patientId]`, they can create prescriptions and review the ones they issued. An active prescription can be edited, completed, or cancelled while the assignment remains active. Completed and cancelled prescriptions stay in history. Each prescription stores one medication and its directions.
 
 Patients open `/patient/prescriptions` to review their own prescriptions. An active prescription is current between its start and end dates, inclusive, in the patient's saved time zone. A future start date shows under upcoming prescriptions. An elapsed end date or a completed or cancelled status puts the prescription in history.
+
+Patients can use **Log a dose** on a current prescription. Enter the scheduled dose time and choose Taken, Missed, or Skipped. Taken also requires the actual time taken. Enter and review times in the browser's local time zone. The server checks that the instants fall within the prescription dates in the account's time zone and are at or before the current time. Each prescription and scheduled time can have one entry, so doses at different times on the same day can be recorded separately. Frequency remains the directions as written by the prescriber.
+
+Adherence history shows saved entries, including entries linked to prescriptions that have ended. It lists the scheduled dose, time taken where applicable, and when the entry was recorded. Task 1.19 uses the existing patient-only adherence permission. The local requirements leave medication-log correction and a clinician adherence screen for separate work.
+
+### Date and time conventions
+
+| Value | Screens | Handling |
+| --- | --- | --- |
+| Timestamp | Patient glucose, meal and exercise histories, edit forms and delete confirmations. Prescription dose logging and adherence history. Patient Care Team, doctor and nutritionist assigned-patient lists and details, admin assignment and user tables and details, and invitation retry times. | Show in the viewer's browser zone after hydration. Convert manually entered dose times to an instant on the device. Reject times that repeat or do not exist when clocks change. The database supplies Log now and record creation times. |
+| Calendar date | Patient birth and diagnosis dates, and prescription start and end dates in patient and doctor views. | Keep the date as a calendar value. Validate date boundaries using the stored account zone. |
+| Recurring time of day | Prescription reminder times in the database. The application currently has no reminder time editor or display. | Retain the time of day. Written prescription frequencies remain free text. |
+
+Current dashboards contain no dated records to convert. Glucose, meal, and exercise corrections retain their original recorded times. Security audit timestamps use UTC for log correlation.
 
 In the owner-managed test environment, sign in with a synthetic doctor and two synthetic patients. Verify prescription creation, prefilled edits, status changes, and patient visibility through the two workspaces. Before release, also verify both assignment-revocation lock orders and agree on the handling of in-flight identity revocation as described below.
 

@@ -20,14 +20,11 @@ export function AssignmentDetailsView({
       "Relationship status",
       <RelationshipStatus key="status" status={assignment.status} />,
     ],
-    [
-      "Created (UTC)",
-      <AssignmentDate key="created" value={assignment.assignedAt} />,
-    ],
+    ["Created", <AssignmentDate key="created" value={assignment.assignedAt} />],
   ];
   if (assignment.revokedAt)
     fields.push([
-      "Revoked (UTC)",
+      "Revoked",
       <AssignmentDate key="revoked" value={assignment.revokedAt} />,
     ]);
   return (

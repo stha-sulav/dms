@@ -31,7 +31,6 @@ type ProfileFormProps = {
       mode: "onboarding";
       profile?: HealthProfile;
       fullName: string;
-      timezone: string;
     }
   | { mode: "edit"; profile: HealthProfile }
 );
@@ -162,16 +161,8 @@ export function PatientProfileForm(props: ProfileFormProps) {
                     {props.fullName}
                   </dd>
                 </div>
-                <div>
-                  <dt className="font-medium">Time zone</dt>
-                  <dd className="wrap-anywhere text-muted-foreground">
-                    {props.timezone}
-                  </dd>
-                </div>
               </dl>
-              <RouteButton href="/account">
-                Edit name or time zone in Account
-              </RouteButton>
+              <RouteButton href="/account">Edit name in Account</RouteButton>
             </div>
           )}
           <BirthField {...fields} />

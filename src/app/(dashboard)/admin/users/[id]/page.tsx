@@ -12,6 +12,7 @@ import {
 } from "@/features/admin-users/components/account-labels";
 import { getUserDetail } from "@/features/admin-users/server/admin-user-directory";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
+import { BrowserTime } from "@/shared/components/browser-time";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { FormLoading } from "@/shared/components/loading-state";
 import { PageHeader } from "@/shared/components/page-header";
@@ -20,12 +21,6 @@ import { RouteButton } from "@/shared/components/route-button";
 export const metadata: Metadata = {
   title: "Account details | Diabetes Management System",
 };
-
-const dateFormat = new Intl.DateTimeFormat("en", {
-  dateStyle: "medium",
-  timeStyle: "medium",
-  timeZone: "UTC",
-});
 
 async function AccountDetails({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -69,11 +64,9 @@ async function AccountDetails({ params }: { params: Promise<{ id: string }> }) {
     ["Account access", enablementLabels[account.enabled]],
     ["Cognito status", confirmationLabels[account.confirmation]],
     [
-      "Cognito account created (UTC)",
+      "Cognito account created",
       account.createdAt ? (
-        <time dateTime={account.createdAt} key="created">
-          {dateFormat.format(new Date(account.createdAt))}
-        </time>
+        <BrowserTime instant={account.createdAt} key="created" />
       ) : (
         "Unavailable"
       ),

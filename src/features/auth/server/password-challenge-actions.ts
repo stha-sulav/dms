@@ -2,6 +2,7 @@ import "server-only";
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { z } from "zod";
 import {
   missingPasswordSetupProfile,
   type PasswordChallengeMessage,
@@ -43,15 +44,23 @@ export async function submitPasswordChallenge(
   if (!pending) signInWithMessage("expired");
   if (pending.hasUnsupportedRequiredAttributes)
     return { status: "error", message: missingPasswordSetupProfile };
-  const parsed = validateAuthForm<PasswordChallengeInput>(
-    passwordChallengeSchema(pending.requiresFullName),
+  const parsed = validateAuthForm(
+    passwordChallengeSchema(pending.requiresFullName).safeExtend({
+      browserTimezone: z.string().optional(),
+    }),
     formData,
   );
   if (!parsed.success) return parsed.error;
 
   const challenge = consumePasswordChallenge(store, formKey);
   if (!challenge) signInWithMessage("expired");
-  const result = await completePasswordChallenge(challenge, parsed.data, store);
+  const { browserTimezone, ...credentials } = parsed.data;
+  const result = await completePasswordChallenge(
+    challenge,
+    credentials,
+    store,
+    browserTimezone,
+  );
   switch (result.status) {
     case "authenticated":
       return redirect(result.dashboardPath, "replace");

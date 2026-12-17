@@ -4,6 +4,7 @@ import { DrizzleQueryError } from "drizzle-orm";
 import { emailSchema } from "@/features/auth/schemas/email-schema";
 import type { ApplicationRole } from "@/features/authorization/role-policy";
 import type { AuthenticatedIdentity } from "@/server/auth/cognito-tokens";
+import { validNamedTimezone } from "@/shared/lib/patient-date-time";
 import {
   type ApplicationUser,
   findUserByCognitoSub,
@@ -91,6 +92,7 @@ export async function getApplicationProfile(identity: AuthenticatedIdentity) {
 export async function synchronizeUser(
   identity: AuthenticatedIdentity,
   role: ApplicationRole,
+  browserTimezone?: string,
 ): Promise<SynchronizationResult> {
   if (identity.emailVerified !== true) return { status: "unverified-email" };
   if (
@@ -100,6 +102,7 @@ export async function synchronizeUser(
     return { status: "invalid-identity" };
   const sub = identity.sub.toLowerCase();
   const fullName = identity.name?.trim();
+  const timezone = validNamedTimezone(browserTimezone);
 
   for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt++) {
     try {
@@ -116,6 +119,7 @@ export async function synchronizeUser(
           const created = await queries.createProfile({
             cognitoSub: sub,
             fullName,
+            ...(timezone ? { timezone } : {}),
           });
           return created ? provisionProfile(queries, created, role) : "retry";
         },

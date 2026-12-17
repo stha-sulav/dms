@@ -108,7 +108,7 @@ export function AssignedPatientResults({
             },
             {
               id: "date",
-              heading: "Assigned (UTC)",
+              heading: "Assigned",
               sort: "descending",
               cell: (patient) => <AssignmentDate value={patient.assignedAt} />,
             },
@@ -140,7 +140,7 @@ export function AssignedPatientResults({
                 <dd>{scopeLabel(patient.careScope)}</dd>
               </div>
               <div>
-                <dt className="text-muted-foreground">Assigned (UTC)</dt>
+                <dt className="text-muted-foreground">Assigned</dt>
                 <dd>
                   <AssignmentDate value={patient.assignedAt} />
                 </dd>

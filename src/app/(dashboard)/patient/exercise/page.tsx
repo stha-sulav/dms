@@ -28,10 +28,7 @@ export default async function PatientExercisePage() {
     <section className="mx-auto max-w-2xl space-y-6">
       <PageHeader title="Exercise" />
       <ExerciseForm />
-      <ExerciseHistory
-        userId={access.user.id}
-        timezone={access.user.timezone}
-      />
+      <ExerciseHistory userId={access.user.id} />
     </section>
   );
 }

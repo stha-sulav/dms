@@ -55,7 +55,6 @@ export async function PatientHealthPage({
           fullName={result.fullName}
           mode="onboarding"
           profile={result.health?.profile}
-          timezone={result.timezone}
           today={result.today}
         />
       </section>

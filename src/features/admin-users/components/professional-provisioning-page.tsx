@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
+import { BrowserTime } from "@/shared/components/browser-time";
 import { PageHeader } from "@/shared/components/page-header";
 import {
   provisioningLabel,
@@ -161,33 +162,39 @@ export async function ProfessionalProvisioningPage({
                 ? "Cognito accepted a request. Mailbox delivery is unconfirmed."
                 : "Awaiting completion.";
         const eligibility =
-          operation.reviewRequired || providerState === "blocked"
-            ? "Requires account review"
-            : providerState === "verified" ||
-                providerState === "password-completed"
-              ? "Password already set"
-              : providerState === "unavailable"
-                ? "Could not confirm eligibility"
-                : coolingDown
-                  ? `Retry after ${inviteAt?.toISOString()}`
-                  : providerState === "eligible"
-                    ? "Eligible after final server verification"
-                    : "Requires completed identity and group checks";
+          operation.reviewRequired || providerState === "blocked" ? (
+            "Requires account review"
+          ) : providerState === "verified" ||
+            providerState === "password-completed" ? (
+            "Password already set"
+          ) : providerState === "unavailable" ? (
+            "Could not confirm eligibility"
+          ) : coolingDown && inviteAt ? (
+            <>
+              Retry after <BrowserTime instant={inviteAt.toISOString()} />
+            </>
+          ) : providerState === "eligible" ? (
+            "Eligible after final server verification"
+          ) : (
+            "Requires completed identity and group checks"
+          );
         const mode = operation.lastInvitationAttemptAt ? "resend" : "recover";
         content = (
           <div className="space-y-4 rounded-xl border bg-card p-5">
             <dl className="grid gap-3 sm:grid-cols-2">
-              {[
-                ["Account email", operation.normalizedEmail],
-                ["Requested role", roleLabels[operation.requestedRole]],
+              {(
                 [
-                  "Last confirmed stage",
-                  provisioningStageLabels[operation.stage],
-                ],
-                ["Status", status],
-                ["Outcome", outcome],
-                ["Invitation eligibility", eligibility],
-              ].map(([label, value]) => (
+                  ["Account email", operation.normalizedEmail],
+                  ["Requested role", roleLabels[operation.requestedRole]],
+                  [
+                    "Last confirmed stage",
+                    provisioningStageLabels[operation.stage],
+                  ],
+                  ["Status", status],
+                  ["Outcome", outcome],
+                  ["Invitation eligibility", eligibility],
+                ] as const
+              ).map(([label, value]) => (
                 <div key={label}>
                   <dt className="text-dms-label">{label}</dt>
                   <dd className="wrap-anywhere text-sm text-muted-foreground">
