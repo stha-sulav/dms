@@ -1,10 +1,11 @@
 import "server-only";
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { db } from "@/db";
 import { glucoseReadings } from "@/db/schema/glucose-readings";
 import { patientProfiles } from "@/db/schema/patient-profiles";
 import { patientOwnershipScope } from "@/features/authorization/server/patient-record-access";
+import type { InstantRange } from "@/shared/lib/patient-date-time";
 import type { GlucoseReadingInput } from "../schemas/glucose-reading-schema";
 
 const RECENT_READING_LIMIT = 20;
@@ -54,7 +55,7 @@ export async function recordGlucoseReading(
   });
 }
 
-export async function readRecentGlucose(userId: string) {
+export async function readRecentGlucose(userId: string, range?: InstantRange) {
   const { db } = await import("@/db");
   const [profile] = await selectOwnedProfile(db, userId);
   if (!profile) return [];
@@ -73,7 +74,15 @@ export async function readRecentGlucose(userId: string) {
       notes: glucoseReadings.notes,
     })
     .from(glucoseReadings)
-    .where(ownership)
+    .where(
+      range
+        ? and(
+            ownership,
+            gte(glucoseReadings.measuredAt, range.start),
+            lt(glucoseReadings.measuredAt, range.end),
+          )
+        : ownership,
+    )
     .orderBy(desc(glucoseReadings.measuredAt), desc(glucoseReadings.id))
     .limit(RECENT_READING_LIMIT);
 }

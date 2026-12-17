@@ -10,7 +10,11 @@ export const metadata: Metadata = {
   title: "Exercise | Diabetes Management System",
 };
 
-export default async function PatientExercisePage() {
+export default async function PatientExercisePage({
+  searchParams,
+}: {
+  searchParams?: PageProps<"/patient/exercise">["searchParams"];
+} = {}) {
   const access = await getPermissionAccess("exercise:manage-own");
   if (access.status === "unauthenticated") redirect("/login");
 
@@ -28,7 +32,10 @@ export default async function PatientExercisePage() {
     <section className="mx-auto max-w-2xl space-y-6">
       <PageHeader title="Exercise" />
       <ExerciseForm />
-      <ExerciseHistory userId={access.user.id} />
+      <ExerciseHistory
+        userId={access.user.id}
+        today={(await searchParams)?.today}
+      />
     </section>
   );
 }

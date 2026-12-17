@@ -65,8 +65,10 @@ export function GlucoseDeletePrompt({
 
 export function GlucoseHistoryList({
   readings,
+  isToday = false,
 }: {
   readings: GlucoseHistoryReading[] | null;
+  isToday?: boolean;
 }) {
   const [selected, setSelected] = useState<GlucoseHistoryReading | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -114,7 +116,7 @@ export function GlucoseHistoryList({
   return (
     <section className="space-y-3 rounded-xl border bg-card p-4 sm:p-6">
       <h2 className="text-dms-card-heading" ref={heading} tabIndex={-1}>
-        Recent readings
+        {isToday ? "Today's readings" : "Recent readings"}
       </h2>
       <output className="text-dms-secondary">
         {deleted ? "Reading deleted." : null}
@@ -125,7 +127,9 @@ export function GlucoseHistoryList({
         </p>
       ) : readings.length === 0 ? (
         <p className="text-dms-secondary text-muted-foreground">
-          You have no glucose readings yet.
+          {isToday
+            ? "No glucose readings today."
+            : "You have no glucose readings yet."}
         </p>
       ) : (
         <ul className="divide-y">

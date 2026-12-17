@@ -1,10 +1,11 @@
 import "server-only";
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { db } from "@/db";
 import { mealLogs } from "@/db/schema/meal-logs";
 import { patientProfiles } from "@/db/schema/patient-profiles";
 import { patientOwnershipScope } from "@/features/authorization/server/patient-record-access";
+import type { InstantRange } from "@/shared/lib/patient-date-time";
 import type { LogMealNowInput } from "../schemas/meal-schema";
 
 const RECENT_MEAL_LIMIT = 20;
@@ -58,7 +59,7 @@ export async function recordMeal(
   });
 }
 
-export async function readRecentMeals(userId: string) {
+export async function readRecentMeals(userId: string, range?: InstantRange) {
   const { db } = await import("@/db");
   const [profile] = await selectOwnedProfile(db, userId);
   if (!profile) return [];
@@ -81,7 +82,15 @@ export async function readRecentMeals(userId: string) {
       notes: mealLogs.notes,
     })
     .from(mealLogs)
-    .where(ownership)
+    .where(
+      range
+        ? and(
+            ownership,
+            gte(mealLogs.consumedAt, range.start),
+            lt(mealLogs.consumedAt, range.end),
+          )
+        : ownership,
+    )
     .orderBy(desc(mealLogs.consumedAt), desc(mealLogs.id))
     .limit(RECENT_MEAL_LIMIT);
 }

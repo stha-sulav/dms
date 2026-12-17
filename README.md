@@ -174,6 +174,8 @@ The inbox displays fixed event text and carries no links to clinical records. De
 
 ### Date and time conventions
 
+On the patient glucose, meal, exercise and medication adherence histories, select **Today** to filter by the browser's automatically detected time zone. The server compares stored timestamps with the start of that local day and the start of the next day. Glucose, meal and exercise lists show up to their usual 20 entries. Adherence history filters by scheduled dose time and keeps its pagination. Prescription and diet-plan applicability uses the saved patient time zone.
+
 | Value | Screens | Handling |
 | --- | --- | --- |
 | Timestamp | Patient glucose, meal and exercise histories, edit forms and delete confirmations. Prescription dose logging and adherence history. Patient Care Team, doctor and nutritionist assigned-patient lists and details, admin assignment and user tables and details, and invitation retry times. | Show in the viewer's browser zone after hydration. Convert manually entered dose times to an instant on the device. Reject times that repeat or do not exist when clocks change. The database supplies Log now and record creation times. |

@@ -44,6 +44,49 @@ export function calendarDateInZone(timezone: string, now = new Date()) {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+export type InstantRange = { start: Date; end: Date };
+
+export function todayInTimezone(value: unknown, now = new Date()) {
+  const timezone = validNamedTimezone(value);
+  if (!timezone) return undefined;
+
+  const formatter = patientDateTimeFormat(timezone, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const today = formatter.format(now);
+
+  // Find each day boundary independently, including when local midnight is skipped.
+  function firstInstant(
+    low: number,
+    high: number,
+    matches: (time: number) => boolean,
+  ) {
+    while (high - low > 1) {
+      const middle = low + Math.floor((high - low) / 2);
+      if (matches(middle)) high = middle;
+      else low = middle;
+    }
+    return new Date(high);
+  }
+
+  const instant = now.getTime();
+  const range: InstantRange = {
+    start: firstInstant(
+      instant - 2 * DAY_MS,
+      instant,
+      (time) => formatter.format(time) === today,
+    ),
+    end: firstInstant(
+      instant,
+      instant + 2 * DAY_MS,
+      (time) => formatter.format(time) !== today,
+    ),
+  };
+  return { timezone, range };
+}
+
 export function resolvePatientDateTime(
   localDateTime: string,
   timezone: string,

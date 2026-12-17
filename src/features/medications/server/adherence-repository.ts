@@ -1,17 +1,20 @@
 import "server-only";
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte, lt } from "drizzle-orm";
 import { medicationLogs } from "@/db/schema/medication-logs";
 import { patientProfiles } from "@/db/schema/patient-profiles";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { users } from "@/db/schema/users";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
-import { calendarDateInZone } from "@/shared/lib/patient-date-time";
+import {
+  calendarDateInZone,
+  type InstantRange,
+} from "@/shared/lib/patient-date-time";
 import type { AdherenceInput } from "../adherence-schema";
 
 const PAGE_SIZE = 20;
 
-export async function readAdherenceHistory(page: number) {
+export async function readAdherenceHistory(page: number, range?: InstantRange) {
   const access = await getPermissionAccess("medication:record-own-adherence");
   if (access.status !== "allowed") return access;
   const { db } = await import("@/db");
@@ -37,7 +40,13 @@ export async function readAdherenceHistory(page: number) {
     )
     .innerJoin(patientProfiles, eq(patientProfiles.id, prescriptions.patientId))
     .innerJoin(users, eq(users.id, prescriptions.doctorId))
-    .where(eq(patientProfiles.userId, access.user.id))
+    .where(
+      and(
+        eq(patientProfiles.userId, access.user.id),
+        range && gte(medicationLogs.scheduledAt, range.start),
+        range && lt(medicationLogs.scheduledAt, range.end),
+      ),
+    )
     .orderBy(desc(medicationLogs.createdAt), desc(medicationLogs.id))
     .limit(PAGE_SIZE + 1)
     .offset((page - 1) * PAGE_SIZE);

@@ -1,19 +1,28 @@
 import Link from "next/link";
 import { BrowserTime } from "@/shared/components/browser-time";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
+import { TodayFilter } from "@/shared/components/today-filter";
 import { Badge } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
+import { todayInTimezone } from "@/shared/lib/patient-date-time";
 import { adherenceOutcomes } from "../adherence-schema";
 import { readAdherenceHistory } from "../server/adherence-repository";
 
 export async function AdherenceHistory({
   page,
   href,
+  prescriptionPage,
+  path,
+  today,
 }: {
   page: number;
-  href: (page: number) => string;
+  href: (page: number, timezone?: string) => string;
+  prescriptionPage?: number;
+  path?: string;
+  today?: string | string[];
 }) {
-  const history = await readAdherenceHistory(page).catch(
+  const day = todayInTimezone(today);
+  const history = await readAdherenceHistory(page, day?.range).catch(
     () => ({ status: "unavailable" }) as const,
   );
   return (
@@ -25,6 +34,20 @@ export async function AdherenceHistory({
       <h2 id="adherence-heading" className="text-dms-card-heading">
         Adherence history
       </h2>
+      {path && (
+        <TodayFilter
+          path={path}
+          timezone={day?.timezone}
+          page={prescriptionPage}
+          section="adherence-history"
+          recentLabel="All doses"
+        />
+      )}
+      {day && (
+        <p className="text-sm text-muted-foreground">
+          Filtered by scheduled dose time.
+        </p>
+      )}
       {history.status !== "ready" ? (
         <ErrorState
           title="Adherence history unavailable"
@@ -35,7 +58,11 @@ export async function AdherenceHistory({
           {!history.rows.length && (
             <EmptyState
               title={
-                page === 1 ? "No doses logged yet" : "No entries on this page"
+                page === 1
+                  ? day
+                    ? "No doses scheduled today have been logged"
+                    : "No doses logged yet"
+                  : "No entries on this page"
               }
               description={
                 page === 1
@@ -99,7 +126,12 @@ export async function AdherenceHistory({
             >
               {page > 1 && (
                 <Button
-                  render={<Link href={href(page - 1)} prefetch={false} />}
+                  render={
+                    <Link
+                      href={href(page - 1, day?.timezone)}
+                      prefetch={false}
+                    />
+                  }
                   nativeButton={false}
                   variant="outline"
                 >
@@ -109,7 +141,12 @@ export async function AdherenceHistory({
               <span className="text-sm">Page {page}</span>
               {history.hasNext && page < 999999 && (
                 <Button
-                  render={<Link href={href(page + 1)} prefetch={false} />}
+                  render={
+                    <Link
+                      href={href(page + 1, day?.timezone)}
+                      prefetch={false}
+                    />
+                  }
                   nativeButton={false}
                   variant="outline"
                 >

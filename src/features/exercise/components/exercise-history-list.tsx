@@ -152,8 +152,10 @@ export function ExerciseDeletePrompt({
 
 export function ExerciseHistoryList({
   entries,
+  isToday = false,
 }: {
   entries: ExerciseHistoryItem[] | null;
+  isToday?: boolean;
 }) {
   const [selected, setSelected] = useState<ExerciseHistoryItem | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -201,7 +203,7 @@ export function ExerciseHistoryList({
   return (
     <section className="space-y-3 rounded-xl border bg-card p-4 sm:p-6">
       <h2 className="text-dms-card-heading" ref={heading} tabIndex={-1}>
-        Recent activity
+        {isToday ? "Today's activity" : "Recent activity"}
       </h2>
       <output className="text-dms-secondary">
         {deleted ? "Activity deleted." : null}
@@ -212,7 +214,9 @@ export function ExerciseHistoryList({
         </p>
       ) : entries.length === 0 ? (
         <p className="text-dms-secondary text-muted-foreground">
-          You have no activity logged yet.
+          {isToday
+            ? "No activity logged today."
+            : "You have no activity logged yet."}
         </p>
       ) : (
         <ul className="divide-y">

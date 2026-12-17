@@ -62,8 +62,10 @@ export function MealDeletePrompt({
 
 export function MealHistoryList({
   meals,
+  isToday = false,
 }: {
   meals: MealHistoryItem[] | null;
+  isToday?: boolean;
 }) {
   const [selected, setSelected] = useState<MealHistoryItem | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +110,7 @@ export function MealHistoryList({
   return (
     <section className="space-y-3 rounded-xl border bg-card p-4 sm:p-6">
       <h2 className="text-dms-card-heading" ref={heading} tabIndex={-1}>
-        Recent meals
+        {isToday ? "Today's meals" : "Recent meals"}
       </h2>
       <output className="text-dms-secondary">
         {deleted ? "Meal deleted." : null}
@@ -119,7 +121,7 @@ export function MealHistoryList({
         </p>
       ) : meals.length === 0 ? (
         <p className="text-dms-secondary text-muted-foreground">
-          You have no meals logged yet.
+          {isToday ? "No meals logged today." : "You have no meals logged yet."}
         </p>
       ) : (
         <ul className="divide-y">

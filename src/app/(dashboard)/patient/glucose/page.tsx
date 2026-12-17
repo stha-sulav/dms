@@ -10,7 +10,11 @@ export const metadata: Metadata = {
   title: "Blood Glucose | Diabetes Management System",
 };
 
-export default async function PatientGlucosePage() {
+export default async function PatientGlucosePage({
+  searchParams,
+}: {
+  searchParams?: PageProps<"/patient/glucose">["searchParams"];
+} = {}) {
   const access = await getPermissionAccess("glucose:manage-own");
   if (access.status === "unauthenticated") redirect("/login");
 
@@ -30,7 +34,10 @@ export default async function PatientGlucosePage() {
     <section className="mx-auto max-w-2xl space-y-6">
       <PageHeader title="Blood Glucose" />
       <GlucoseForm />
-      <GlucoseHistory userId={access.user.id} />
+      <GlucoseHistory
+        userId={access.user.id}
+        today={(await searchParams)?.today}
+      />
     </section>
   );
 }

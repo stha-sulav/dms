@@ -1,10 +1,11 @@
 import "server-only";
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { db } from "@/db";
 import { exerciseLogs } from "@/db/schema/exercise-logs";
 import { patientProfiles } from "@/db/schema/patient-profiles";
 import { patientOwnershipScope } from "@/features/authorization/server/patient-record-access";
+import type { InstantRange } from "@/shared/lib/patient-date-time";
 import type { LogExerciseInput } from "../schemas/exercise-schema";
 
 const RECENT_EXERCISE_LIMIT = 20;
@@ -56,7 +57,7 @@ export async function recordExercise(
   });
 }
 
-export async function readRecentExercise(userId: string) {
+export async function readRecentExercise(userId: string, range?: InstantRange) {
   const { db } = await import("@/db");
   const [profile] = await selectOwnedProfile(db, userId);
   if (!profile) return [];
@@ -76,7 +77,15 @@ export async function readRecentExercise(userId: string) {
       notes: exerciseLogs.notes,
     })
     .from(exerciseLogs)
-    .where(ownership)
+    .where(
+      range
+        ? and(
+            ownership,
+            gte(exerciseLogs.performedAt, range.start),
+            lt(exerciseLogs.performedAt, range.end),
+          )
+        : ownership,
+    )
     .orderBy(desc(exerciseLogs.performedAt), desc(exerciseLogs.id))
     .limit(RECENT_EXERCISE_LIMIT);
 }

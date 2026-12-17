@@ -26,6 +26,7 @@ import { PrescriptionForm } from "./prescription-form";
 type Search = Promise<{
   page?: string | string[];
   adherencePage?: string | string[];
+  today?: string | string[];
 }>;
 
 function pageNumber(page?: string | string[]) {
@@ -206,10 +207,11 @@ export async function PatientPrescriptions({
   const search = await searchParams;
   const page = pageNumber(search.page);
   const adherencePage = pageNumber(search.adherencePage);
-  const historyHref = (historyPage: number) => {
+  const historyHref = (historyPage: number, timezone?: string) => {
     const query = new URLSearchParams();
     if (page > 1) query.set("page", String(page));
     if (historyPage > 1) query.set("adherencePage", String(historyPage));
+    if (timezone) query.set("today", timezone);
     return `${patientPrescriptionsPath}${query.size ? `?${query}` : ""}#adherence-history`;
   };
   const result = await readPatientPrescriptions(page).catch(
@@ -271,7 +273,13 @@ export async function PatientPrescriptions({
         hasNext={result.hasNext}
       />
       <Suspense fallback={<FormLoading label="Loading adherence history…" />}>
-        <AdherenceHistory page={adherencePage} href={historyHref} />
+        <AdherenceHistory
+          page={adherencePage}
+          href={historyHref}
+          prescriptionPage={page}
+          path={patientPrescriptionsPath}
+          today={search.today}
+        />
       </Suspense>
     </div>
   );

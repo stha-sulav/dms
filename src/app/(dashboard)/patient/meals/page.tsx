@@ -10,7 +10,11 @@ export const metadata: Metadata = {
   title: "Meal Tracking | Diabetes Management System",
 };
 
-export default async function PatientMealsPage() {
+export default async function PatientMealsPage({
+  searchParams,
+}: {
+  searchParams?: PageProps<"/patient/meals">["searchParams"];
+} = {}) {
   const access = await getPermissionAccess("meals:manage-own");
   if (access.status === "unauthenticated") redirect("/login");
 
@@ -30,7 +34,10 @@ export default async function PatientMealsPage() {
     <section className="mx-auto max-w-2xl space-y-6">
       <PageHeader title="Meal Tracking" />
       <MealForm />
-      <MealHistory userId={access.user.id} />
+      <MealHistory
+        userId={access.user.id}
+        today={(await searchParams)?.today}
+      />
     </section>
   );
 }
