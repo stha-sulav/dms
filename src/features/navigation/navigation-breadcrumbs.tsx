@@ -16,7 +16,6 @@ export function NavigationBreadcrumbs({
 }) {
   const pathname = usePathname();
   const links = navigation.groups.flatMap(({ items }) => items);
-  const dashboard = links.find(({ id }) => id === "dashboard");
   const page = links.find(
     (link) => getSidebarCurrent(pathname, link) === "page",
   );
@@ -52,10 +51,8 @@ export function NavigationBreadcrumbs({
   const active = page ?? parent;
   if (!active) return null;
 
+  // The sidebar already links to the dashboard; the trail starts at the section.
   const ancestors = [];
-  if (dashboard && dashboard !== active) {
-    ancestors.push({ label: dashboard.label, href: dashboard.href });
-  }
   const label = active.breadcrumbLabel ?? active.label;
   if (!page && currentDetail) {
     ancestors.push({ label, href: active.href });

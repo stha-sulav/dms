@@ -15,9 +15,11 @@ export function FormSection({
   return (
     <fieldset
       aria-describedby={description ? descriptionId : undefined}
-      className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-6"
+      className="min-w-0 space-y-4 rounded-2xl border bg-card p-5 shadow-card sm:p-6 [&>legend+*]:clear-both"
     >
-      <legend className="px-2 text-dms-card-heading">{title}</legend>
+      <legend className="float-left mb-1 w-full font-heading font-semibold text-dms-h3">
+        {title}
+      </legend>
       {description && (
         <p
           className="text-dms-secondary text-muted-foreground"

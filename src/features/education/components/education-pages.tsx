@@ -109,6 +109,7 @@ export async function EducationDirectory({
   return (
     <>
       <PageHeader
+        hideTitle
         title={managing ? "Educational content" : "Education"}
         primaryAction={
           managing && (

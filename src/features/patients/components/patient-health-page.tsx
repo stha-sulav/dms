@@ -65,10 +65,7 @@ export async function PatientHealthPage({
 
   return (
     <section className="mx-auto max-w-2xl">
-      <PageHeader
-        description="View and manage your patient-reported health information."
-        title="Health profile"
-      />
+      <PageHeader hideTitle title="Health profile" />
       {result.health?.complete ? (
         <>
           <output className="mt-4 block w-fit rounded-md bg-primary-soft px-3 py-2 text-dms-secondary font-medium text-primary-soft-foreground">

@@ -11,6 +11,10 @@ export const metadata: Metadata = {
   title: "Sign in | Diabetes Management System",
 };
 
+/** Keeps the RouteButton destinations but draws them as quiet text links. */
+const TEXT_LINK =
+  "h-auto min-h-9 border-0 bg-transparent px-1 font-semibold text-primary text-sm hover:bg-transparent hover:text-primary hover:underline";
+
 type LoginSearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 async function PasswordSetupFeedback({
@@ -49,20 +53,32 @@ export default function LoginPage({
   searchParams?: LoginSearchParams;
 } = {}) {
   return (
-    <section className="rounded-2xl border bg-card p-5 text-card-foreground shadow-sm sm:p-8">
-      <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-        Welcome back
+    <section className="rounded-2xl border bg-card p-6 text-card-foreground shadow-card sm:p-8">
+      <h1 className="font-bold font-heading text-[1.75rem] text-primary leading-9 tracking-tight">
+        Sign in to DMS
       </h1>
+      <p className="mt-1 text-muted-foreground text-sm">
+        Welcome back. Enter your email and password.
+      </p>
       {searchParams && (
         <Suspense>
           <PasswordSetupFeedback searchParams={searchParams} />
         </Suspense>
       )}
-      <LoginForm />
-      <div className="mt-4 flex flex-wrap gap-3">
-        <RouteButton href="/register">Create account</RouteButton>
-        <RouteButton href="/verify-email">Verify email</RouteButton>
-        <RouteButton href="/forgot-password">Forgot password?</RouteButton>
+      <LoginForm
+        passwordAction={
+          <RouteButton className={TEXT_LINK} href="/forgot-password">
+            Forgot password?
+          </RouteButton>
+        }
+      />
+      <div className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-1 border-t pt-4">
+        <RouteButton className={TEXT_LINK} href="/register">
+          Create account
+        </RouteButton>
+        <RouteButton className={TEXT_LINK} href="/verify-email">
+          Verify email
+        </RouteButton>
       </div>
     </section>
   );

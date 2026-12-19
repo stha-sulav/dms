@@ -11,8 +11,8 @@ export const metadata: Metadata = {
 
 export default function AccountPage() {
   return (
-    <div className="max-w-3xl">
-      <PageHeader title="Account" />
+    <div>
+      <PageHeader hideTitle title="Account" />
       <Suspense
         fallback={
           <LoadingState label="Checking your session…">

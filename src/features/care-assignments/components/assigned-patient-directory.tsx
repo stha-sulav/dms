@@ -1,11 +1,13 @@
 "use client";
 
+import { Search } from "lucide-react";
 import Link from "next/link";
 import { type FormEvent, useRef, useState, useTransition } from "react";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
 import { DataTable } from "@/shared/components/data-table";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { FormField } from "@/shared/components/form-layout";
+import { InitialsAvatar } from "@/shared/components/initials-avatar";
 import { TableLoading } from "@/shared/components/loading-state";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
@@ -33,6 +35,9 @@ const searches = {
 
 type PatientLinks = { basePath: string; label: string };
 
+const SCOPE_BADGE =
+  "inline-flex items-center rounded-full bg-primary-soft px-2.5 py-0.5 font-medium text-dms-caption text-primary-soft-foreground";
+
 function OverviewLink({
   patient,
   role,
@@ -55,7 +60,7 @@ function OverviewLink({
           ? `${label} for ${patient.name}`
           : `Patient overview for ${patient.name}`
       }
-      className="inline-flex min-h-11 items-center text-primary underline underline-offset-4"
+      className="inline-flex min-h-11 items-center rounded-lg font-medium text-primary underline-offset-4 hover:underline"
     >
       {label}
     </Link>
@@ -96,15 +101,22 @@ export function AssignedPatientResults({
               id: "name",
               heading: "Patient",
               cell: (patient) => (
-                <span className="block max-w-52 whitespace-normal wrap-anywhere">
-                  {patient.name}
+                <span className="flex items-center gap-3">
+                  <InitialsAvatar className="size-9" name={patient.name} />
+                  <span className="block max-w-52 whitespace-normal font-medium wrap-anywhere">
+                    {patient.name}
+                  </span>
                 </span>
               ),
             },
             {
               id: "scope",
               heading: "Approved care scope",
-              cell: (patient) => scopeLabel(patient.careScope),
+              cell: (patient) => (
+                <span className={SCOPE_BADGE}>
+                  {scopeLabel(patient.careScope)}
+                </span>
+              ),
             },
             {
               id: "date",
@@ -129,17 +141,24 @@ export function AssignedPatientResults({
         {rows.map((patient) => (
           <li
             key={patient.patientProfileId}
-            className="min-w-0 space-y-2 rounded-xl border bg-card p-4 text-card-foreground"
+            className="min-w-0 space-y-3 rounded-2xl border bg-card p-4 text-card-foreground shadow-card"
           >
-            <h2 className="text-dms-card-heading wrap-anywhere">
-              {patient.name}
-            </h2>
-            <dl className="space-y-2 text-sm">
-              <div>
+            <div className="flex items-center gap-3">
+              <InitialsAvatar name={patient.name} />
+              <h2 className="text-dms-card-heading wrap-anywhere">
+                {patient.name}
+              </h2>
+            </div>
+            <dl className="grid gap-3 border-t pt-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <dt className="text-muted-foreground">Approved care scope</dt>
-                <dd>{scopeLabel(patient.careScope)}</dd>
+                <dd>
+                  <span className={SCOPE_BADGE}>
+                    {scopeLabel(patient.careScope)}
+                  </span>
+                </dd>
               </div>
-              <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <dt className="text-muted-foreground">Assigned</dt>
                 <dd>
                   <AssignmentDate value={patient.assignedAt} />
@@ -191,11 +210,27 @@ export function AssignedPatientDirectory({
 
   return (
     <div className="min-w-0 space-y-4">
-      <form className="flex flex-wrap items-end gap-3" onSubmit={submit}>
-        <div className="w-full min-w-0 sm:w-80">
+      <form
+        className="flex flex-wrap items-end gap-3 rounded-2xl border bg-card p-4 shadow-card sm:p-5"
+        onSubmit={submit}
+      >
+        <div className="w-full min-w-0 sm:w-96">
           <FormField label="Patient name">
             {({ labelId: _, ...field }) => (
-              <Input {...field} type="search" name="search" maxLength={150} />
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  {...field}
+                  className="ps-9"
+                  maxLength={150}
+                  name="search"
+                  placeholder="Search by name"
+                  type="search"
+                />
+              </div>
             )}
           </FormField>
         </div>

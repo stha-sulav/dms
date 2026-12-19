@@ -1,7 +1,14 @@
 "use client";
 
-import { Eye, EyeOff, LoaderCircle } from "lucide-react";
-import { useActionState, useState } from "react";
+import {
+  ArrowRight,
+  Eye,
+  EyeOff,
+  LoaderCircle,
+  LockKeyhole,
+  Mail,
+} from "lucide-react";
+import { type ReactNode, useActionState, useState } from "react";
 import {
   type LoginState,
   submitLogin,
@@ -13,7 +20,15 @@ import { BrowserTimezoneField } from "./browser-timezone-field";
 
 const initialState: LoginState = { status: "idle" };
 
-export function LoginForm() {
+const iconClass =
+  "pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-muted-foreground";
+
+export function LoginForm({
+  passwordAction,
+}: {
+  /** Shown below the password field, such as a recovery link. */
+  passwordAction?: ReactNode;
+} = {}) {
   const [state, action, isPending] = useActionState(submitLogin, initialState);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [email, setEmail] = useState("");
@@ -26,19 +41,25 @@ export function LoginForm() {
       <BrowserTimezoneField />
       <fieldset className="min-w-0 space-y-5" disabled={isPending}>
         <div className="space-y-2">
-          <Label htmlFor="login-email">Email address</Label>
-          <Input
-            aria-describedby={emailError ? "login-email-error" : undefined}
-            aria-invalid={Boolean(emailError)}
-            autoComplete="username"
-            className="h-11"
-            id="login-email"
-            name="email"
-            onChange={(event) => setEmail(event.currentTarget.value)}
-            required
-            type="email"
-            value={email}
-          />
+          <Label htmlFor="login-email" className="font-semibold">
+            Email address
+          </Label>
+          <div className="relative">
+            <Mail aria-hidden="true" className={iconClass} />
+            <Input
+              aria-describedby={emailError ? "login-email-error" : undefined}
+              aria-invalid={Boolean(emailError)}
+              autoComplete="username"
+              className="h-11 ps-10"
+              id="login-email"
+              name="email"
+              onChange={(event) => setEmail(event.currentTarget.value)}
+              placeholder="you@example.com"
+              required
+              type="email"
+              value={email}
+            />
+          </div>
           {emailError && (
             <p className="text-sm text-destructive" id="login-email-error">
               {emailError}
@@ -46,17 +67,21 @@ export function LoginForm() {
           )}
         </div>
         <div className="space-y-2">
-          <Label htmlFor="login-password">Password</Label>
+          <Label htmlFor="login-password" className="font-semibold">
+            Password
+          </Label>
           <div className="relative">
+            <LockKeyhole aria-hidden="true" className={iconClass} />
             <Input
               aria-describedby={
                 passwordError ? "login-password-error" : undefined
               }
               aria-invalid={Boolean(passwordError)}
               autoComplete="current-password"
-              className="h-11 pr-12"
+              className="h-11 ps-10 pe-12"
               id="login-password"
               name="password"
+              placeholder="Enter your password"
               required
               type={isPasswordVisible ? "text" : "password"}
             />
@@ -81,6 +106,9 @@ export function LoginForm() {
               {passwordError}
             </p>
           )}
+          {passwordAction && (
+            <div className="flex justify-end">{passwordAction}</div>
+          )}
         </div>
         <Button
           className="w-full"
@@ -95,6 +123,7 @@ export function LoginForm() {
             />
           )}
           {isPending ? "Signing in…" : "Sign in"}
+          {!isPending && <ArrowRight aria-hidden="true" />}
         </Button>
       </fieldset>
       <output className="mt-3 block text-sm text-destructive">

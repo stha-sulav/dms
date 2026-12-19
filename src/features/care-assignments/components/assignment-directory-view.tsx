@@ -225,13 +225,15 @@ export function AssignmentDirectoryView({
   return (
     <div className="min-w-0 space-y-4">
       {result.status === "ready" && (
-        <AssignmentLink href="/admin/assignments/new" primary>
-          New assignment
-        </AssignmentLink>
+        <div className="flex justify-end">
+          <AssignmentLink href="/admin/assignments/new" primary>
+            New assignment
+          </AssignmentLink>
+        </div>
       )}
       <form onSubmit={search}>
         <FormSection title="Find assignments">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_auto]">
             <FormField label="Patient name">
               {({ labelId: _, ...field }) => (
                 <Input
@@ -272,10 +274,10 @@ export function AssignmentDirectoryView({
                 </select>
               )}
             </FormField>
+            <Button type="submit" size="action" disabled={pending}>
+              Apply filters
+            </Button>
           </div>
-          <Button type="submit" size="action" disabled={pending}>
-            Apply filters
-          </Button>
         </FormSection>
       </form>
       {pending ? (

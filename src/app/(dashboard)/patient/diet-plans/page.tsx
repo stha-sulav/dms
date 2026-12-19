@@ -15,7 +15,7 @@ export default function Page({
 }) {
   return (
     <>
-      <PageHeader title="Diet Plans" />
+      <PageHeader hideTitle title="Diet Plans" />
       <Suspense fallback={<FormLoading label="Loading diet plans…" />}>
         <PatientDietPlans searchParams={searchParams} />
       </Suspense>

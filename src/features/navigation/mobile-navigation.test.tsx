@@ -86,7 +86,7 @@ for (const role of ["DOCTOR", "NUTRITIONIST", "ADMIN"] as const) {
   });
 }
 
-test("account breadcrumbs link only to the authorized role dashboard", () => {
+test("account breadcrumbs name the page without a dashboard link", () => {
   const navigation = getSidebarNavigation("NUTRITIONIST");
   for (const pathname of ["/account/", "/nutritionist/dashboard"]) {
     const markup = renderToStaticMarkup(
@@ -96,10 +96,8 @@ test("account breadcrumbs link only to the authorized role dashboard", () => {
     );
     assert.match(markup, /<nav[^>]*aria-label="Breadcrumb"/);
     if (pathname === "/account/") {
-      assert.deepEqual(
-        [...markup.matchAll(/href="([^"]+)"/g)].map((match) => match[1]),
-        ["/nutritionist/dashboard"],
-      );
+      // The sidebar links to the dashboard; the header names the page only.
+      assert.doesNotMatch(markup, /href=/);
       assert.match(markup, /aria-current="page"[^>]*>Account<\/span>/);
     } else {
       assert.doesNotMatch(markup, /href=/);
@@ -168,8 +166,9 @@ for (const [role, parentPath, parentLabel, detailLabel] of [
     assert.ok(trail);
     assert.deepEqual(
       [...trail.matchAll(/href="([^"]+)"/g)].map((match) => match[1]),
-      [dashboardPath, parentPath],
+      [parentPath],
     );
+    assert.ok(!trail.includes(`href="${dashboardPath}"`));
     const parentItem = trail.match(
       new RegExp(
         `<li[^>]*>(<a[^>]*href="${parentPath}"[^>]*>${parentLabel}</a>)</li>`,
@@ -182,16 +181,10 @@ for (const [role, parentPath, parentLabel, detailLabel] of [
     assert.match(
       trail,
       new RegExp(
-        `<li[^>]*hidden lg:inline-flex[^>]*><a[^>]*href="${dashboardPath}"`,
-      ),
-    );
-    assert.match(
-      trail,
-      new RegExp(
         `<li[^>]*hidden lg:inline-flex[^>]*><span[^>]*aria-current="page"[^>]*>${detailLabel}</span>`,
       ),
     );
-    assert.equal(trail.match(/hidden lg:block/g)?.length, 2);
+    assert.equal(trail.match(/hidden lg:block/g)?.length, 1);
 
     const directory = renderToStaticMarkup(
       <PathnameContext.Provider value={parentPath}>
@@ -251,7 +244,7 @@ test("dynamic breadcrumbs require an explicit safe label and a filtered parent",
   const markup = render({ parentId: "profile", label: "Details" });
   assert.deepEqual(
     [...markup.matchAll(/href="([^"]+)"/g)].map((match) => match[1]),
-    ["/patient/dashboard", "/account"],
+    ["/account"],
   );
   assert.match(markup, /aria-current="page"[^>]*>Details<\/span>/);
   assert.doesNotMatch(markup, /private-fixture-id/);
@@ -292,7 +285,7 @@ test("account details use the administrator directory breadcrumb without exposin
       <WorkspaceMobileNavigation navigation={navigation} />
     </PathnameContext.Provider>,
   );
-  assert.match(markup, /href="\/admin\/dashboard"/);
+  assert.doesNotMatch(markup, /href="\/admin\/dashboard"/);
   assert.match(markup, /href="\/admin\/users"/);
   assert.match(markup, /aria-current="page"[^>]*>Account details<\/span>/);
   assert.match(markup, /aria-label="Open workspace navigation"/);

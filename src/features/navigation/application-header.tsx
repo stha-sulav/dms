@@ -44,11 +44,12 @@ export function ApplicationHeader({
             hasDesktopSidebar && "lg:hidden",
           )}
         >
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary-soft-foreground">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-card">
             <HeartPulse aria-hidden="true" className="size-5" />
           </span>
-          <span className="wrap-anywhere font-semibold text-dms-label">
-            Diabetes Management System
+          <span className="font-bold font-heading text-base tracking-tight">
+            DMS
+            <span className="sr-only"> Diabetes Management System</span>
           </span>
         </div>
         {breadcrumbs}

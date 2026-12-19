@@ -3,7 +3,10 @@ import {
   DashboardEntry,
   getDashboardEntryData,
 } from "@/features/authorization/components/dashboard-entry";
-import { DoctorOverview } from "@/features/dashboards/doctor-overview";
+import {
+  DoctorBannerActions,
+  DoctorOverview,
+} from "@/features/dashboards/doctor-overview";
 import { readClinicianDashboard } from "@/features/dashboards/server/clinician-dashboard";
 
 export const metadata: Metadata = {
@@ -17,7 +20,12 @@ export default async function DoctorDashboardPage() {
       ? await readClinicianDashboard("DOCTOR")
       : undefined;
   return (
-    <DashboardEntry entry={entry}>
+    <DashboardEntry
+      actions={
+        entry.access.status === "allowed" ? <DoctorBannerActions /> : undefined
+      }
+      entry={entry}
+    >
       {entry.access.status === "allowed" && <DoctorOverview data={data} />}
     </DashboardEntry>
   );

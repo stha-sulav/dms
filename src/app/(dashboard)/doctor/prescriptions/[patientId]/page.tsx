@@ -14,7 +14,7 @@ export default function Page({
 }: PageProps<"/doctor/prescriptions/[patientId]">) {
   return (
     <>
-      <PageHeader title="Patient Prescriptions" />
+      <PageHeader hideTitle title="Patient Prescriptions" />
       <Suspense fallback={<FormLoading label="Loading prescriptions…" />}>
         <DoctorPatientPrescriptions
           params={params}

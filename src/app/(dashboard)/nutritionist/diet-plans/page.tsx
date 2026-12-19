@@ -11,10 +11,7 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <>
-      <PageHeader
-        title="Diet Plans"
-        description="Choose an assigned patient."
-      />
+      <PageHeader hideTitle title="Diet Plans" />
       <Suspense fallback={<TableLoading />}>
         <NutritionistDietPlanDirectory />
       </Suspense>

@@ -24,11 +24,20 @@ export function PhoneProfileForm({
 }) {
   const [state, action, busy] = useActionState(saveAction, { status: "idle" });
   return (
-    <section className="mt-8">
+    <section>
       <FormSection title="Phone number">
         {phone && (
-          <p className="text-sm">
-            {phone} {verified ? "(verified)" : "(unverified)"}
+          <p className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="font-medium">{phone}</span>
+            <span
+              className={
+                verified
+                  ? "rounded-full bg-success-soft px-2.5 py-0.5 font-medium text-dms-caption text-success-foreground"
+                  : "rounded-full bg-warning-soft px-2.5 py-0.5 font-medium text-dms-caption text-warning-foreground"
+              }
+            >
+              {verified ? "(verified)" : "(unverified)"}
+            </span>
           </p>
         )}
         {hasPending && (

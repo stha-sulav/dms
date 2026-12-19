@@ -144,15 +144,15 @@ export async function AssignedPatientDietPlans({
     <div className="space-y-6">
       {back}
       {page === 1 && (
-        <section className="space-y-4 rounded-xl border bg-card p-4 sm:p-6">
-          <h2 className="wrap-anywhere text-dms-card-heading">
+        <section className="space-y-5 rounded-2xl border bg-card p-5 shadow-card sm:p-6">
+          <h2 className="wrap-anywhere text-dms-h3">
             New diet plan for {result.patient.name}
           </h2>
           <DietPlanForm patientId={patientId} />
         </section>
       )}
-      <section className="space-y-3">
-        <h2 className="wrap-anywhere text-dms-card-heading">
+      <section className="space-y-4">
+        <h2 className="wrap-anywhere text-dms-h3">
           Plans you wrote for {result.patient.name}
         </h2>
         {!result.rows.length && (
@@ -166,12 +166,12 @@ export async function AssignedPatientDietPlans({
         {result.rows.map((plan) => (
           <article
             key={plan.id}
-            className="space-y-4 rounded-xl border bg-card p-4 sm:p-6"
+            className="space-y-4 rounded-2xl border bg-card p-5 shadow-card sm:p-6"
           >
             <DietPlanSummary plan={plan} />
             {(plan.status === "DRAFT" || plan.status === "ACTIVE") && (
               <details className="space-y-4 border-t pt-3">
-                <summary className="min-h-11 cursor-pointer text-sm font-medium">
+                <summary className="flex min-h-11 cursor-pointer items-center rounded-lg font-medium text-primary text-sm hover:underline">
                   Edit plan<span className="sr-only"> {plan.title}</span>
                 </summary>
                 <DietPlanForm patientId={patientId} plan={plan} />
@@ -224,12 +224,12 @@ export async function PatientDietPlans({
         const plans = result.rows.filter((plan) => plan.period === period);
         if (!plans.length) return null;
         return (
-          <section key={period} className="space-y-3">
-            <h2 className="text-dms-card-heading">{title}</h2>
+          <section key={period} className="space-y-4">
+            <h2 className="text-dms-h3">{title}</h2>
             {plans.map((plan) => (
               <article
                 key={plan.id}
-                className="rounded-xl border bg-card p-4 sm:p-6"
+                className="rounded-2xl border bg-card p-5 shadow-card sm:p-6"
               >
                 <DietPlanSummary plan={plan} />
               </article>

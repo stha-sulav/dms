@@ -62,48 +62,56 @@ export function PatientOverview({
         </QuickActions>
       </DashboardSection>
 
-      <ChartContainer
-        title="Recent glucose readings"
-        description="Glucose in mg/dL for your most recent 20 readings. Each point is a recorded measurement."
-        unavailableDescription="Reload the dashboard to try loading your readings again."
-      >
-        {data.glucose &&
-          (data.glucose.length > 0 ? (
-            <GlucoseTrend readings={[...data.glucose].reverse()} />
-          ) : (
-            <p className="p-3 text-dms-secondary text-muted-foreground">
-              No readings yet.
-            </p>
-          ))}
-      </ChartContainer>
-
-      <DashboardSection
-        title="Recorded dose outcomes in the last 7 days"
-        description="Counts use the scheduled dose time. Doses without a log have an unknown outcome."
-      >
-        {data.doseOutcomes ? (
-          <dl className="grid gap-3 rounded-xl border bg-card p-5 sm:grid-cols-3">
-            <div>
-              <dt>Taken</dt>
-              <dd className="text-dms-metric">{data.doseOutcomes.TAKEN}</dd>
-            </div>
-            <div>
-              <dt>Missed</dt>
-              <dd className="text-dms-metric">{data.doseOutcomes.MISSED}</dd>
-            </div>
-            <div>
-              <dt>Skipped</dt>
-              <dd className="text-dms-metric">{data.doseOutcomes.SKIPPED}</dd>
-            </div>
-          </dl>
-        ) : (
-          <p className="text-dms-secondary text-muted-foreground">
-            {data.doseOutcomes === null
-              ? "No dose outcomes recorded."
-              : "Could not load dose outcomes."}
-          </p>
-        )}
-      </DashboardSection>
+      <div className="grid items-start gap-6 xl:grid-cols-12">
+        <div className="min-w-0 xl:col-span-8">
+          <ChartContainer
+            title="Recent glucose readings"
+            unavailableDescription="Reload the dashboard to try loading your readings again."
+          >
+            {data.glucose &&
+              (data.glucose.length > 0 ? (
+                <GlucoseTrend readings={[...data.glucose].reverse()} />
+              ) : (
+                <p className="p-3 text-dms-secondary text-muted-foreground">
+                  No readings yet.
+                </p>
+              ))}
+          </ChartContainer>
+        </div>
+        <div className="min-w-0 xl:col-span-4">
+          <DashboardSection title="Recorded dose outcomes in the last 7 days">
+            {data.doseOutcomes ? (
+              <dl className="grid grid-cols-3 gap-3">
+                {(
+                  [
+                    ["Taken", data.doseOutcomes.TAKEN, "bg-success-soft"],
+                    ["Missed", data.doseOutcomes.MISSED, "bg-destructive-soft"],
+                    ["Skipped", data.doseOutcomes.SKIPPED, "bg-tint-amber"],
+                  ] as const
+                ).map(([label, count, tone]) => (
+                  <div
+                    className={`rounded-xl border p-4 text-center shadow-card ${tone}`}
+                    key={label}
+                  >
+                    <dt className="font-medium text-muted-foreground text-sm">
+                      {label}
+                    </dt>
+                    <dd className="mt-1 font-bold font-heading text-2xl tabular-nums">
+                      {count}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="rounded-xl border border-dashed bg-card p-5 text-dms-secondary text-muted-foreground">
+                {data.doseOutcomes === null
+                  ? "No dose outcomes recorded."
+                  : "Could not load dose outcomes."}
+              </p>
+            )}
+          </DashboardSection>
+        </div>
+      </div>
 
       <QuickActions label="Daily care shortcuts">
         <DashboardLink href={careTeamPath}>My Care Team</DashboardLink>

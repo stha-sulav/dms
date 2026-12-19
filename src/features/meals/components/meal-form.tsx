@@ -114,7 +114,6 @@ export function MealForm({ edit }: { edit?: MealEdit }) {
           </p>
         )}
         <FormField
-          description="You can include several foods in one entry."
           error={errors?.foodName?.[0]}
           label="Food or meal description"
           required
@@ -168,11 +167,7 @@ export function MealForm({ edit }: { edit?: MealEdit }) {
             </Select>
           )}
         </FormField>
-        <FormField
-          description="Add portion details or anything else you want to remember."
-          error={errors?.notes?.[0]}
-          label="Notes (optional)"
-        >
+        <FormField error={errors?.notes?.[0]} label="Notes (optional)">
           {({ labelId: _labelId, ...field }) => (
             <Textarea
               {...field}

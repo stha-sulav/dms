@@ -23,10 +23,7 @@ async function Directory() {
 export default function AdminAssignmentsPage() {
   return (
     <>
-      <PageHeader
-        title="Care assignments"
-        description="Manage patient relationships with doctors and nutritionists."
-      />
+      <PageHeader hideTitle title="Care assignments" />
       <Suspense fallback={<TableLoading />}>
         <Directory />
       </Suspense>

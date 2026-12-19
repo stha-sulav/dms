@@ -3334,9 +3334,8 @@ for (const [role, path, workspace] of dashboardRoutes) {
           ...(role === "ADMIN"
             ? ["/admin/users", "/admin/assignments", "/admin/education"]
             : []),
+          // Notifications and Account are reached from the header.
           "/education",
-          "/notifications",
-          "/account",
           ...(role === "PATIENT" ? ["/patient/profile"] : []),
         ],
       );
@@ -3402,8 +3401,11 @@ for (const [role, path, workspace] of dashboardRoutes) {
         }
         assert.doesNotMatch(main, /tabular-nums|<canvas\b/);
         assert.ok(main.includes(applicationUser.fullName));
-        assert.match(main, /data-destination="\/account"/);
-        assert.match(main, /Sign out/);
+        // Account and sign-out live in the header's account menu, not the page.
+        assert.doesNotMatch(main, /data-destination="\/account"|Sign out/);
+        assert.match(header, /<form\b[^>]*>[\s\S]*Account menu for/);
+        // The bell opens a popover of recent notifications.
+        assert.match(header, /<button\b[^>]*aria-label="Notifications/);
         assert.ok(!main.includes(email));
       } else {
         assert.doesNotMatch(header, /aria-label="Breadcrumb"/);
@@ -4651,8 +4653,8 @@ test("an initialized or missing health profile leaves the patient dashboard and 
     assert.match(dashboard, /Complete your health profile/);
     assert.match(dashboard, /data-destination="\/patient\/onboarding"/);
     assert.match(dashboard, /Personal health overview/);
-    assert.match(dashboard, /Sign out/);
-    assert.match(dashboard, /data-destination="\/account"/);
+    // Account and sign-out are in the header's account menu.
+    assert.doesNotMatch(dashboard, /Sign out|data-destination="\/account"/);
   }
   assert.match(
     renderWithAppRouter(await AccountDetails()),
@@ -5291,7 +5293,9 @@ test("recent glucose history applies ownership, order and limit on each page loa
     assert.doesNotMatch(markup, /1:45:00 PM/);
     assert.match(markup, /Synthetic note/);
   }
-  assert.equal(queryUsers.mock.callCount(), 4);
+  // Each load: the glucose read plus its lookup, and the header's
+  // recent-notifications preview.
+  assert.equal(queryUsers.mock.callCount(), 6);
 });
 
 test("glucose history distinguishes empty and failed reads", async () => {
@@ -5852,7 +5856,11 @@ test("log meal now uses the owned profile, server time and null nutrition and sh
 
 test("meal history distinguishes empty and failed reads", async () => {
   await signIn();
-  queryUsers.mock.mockImplementationOnce(async () => ({ rows: [] }));
+  // The header's notification preview runs first; target the meal read.
+  queryUsers.mock.mockImplementationOnce(
+    async () => ({ rows: [] }),
+    queryUsers.mock.callCount() + 1,
+  );
   const renderMeals = async () =>
     renderDashboardLayout(await PatientMealsPage(), "/patient/meals");
   assert.match(await renderMeals(), /no meals logged yet/);

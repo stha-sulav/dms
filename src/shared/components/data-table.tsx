@@ -40,16 +40,17 @@ export function DataTable<Row>({
   return (
     <div className="min-w-0 space-y-3">
       {toolbar}
-      <div className="min-w-0 rounded-xl border bg-card text-card-foreground">
+      <div className="min-w-0 overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-card [&_[data-slot=state-message]]:rounded-none [&_[data-slot=state-message]]:border-0">
         {state.status === "loading" && <TableLoading />}
         {state.status === "error" && state.feedback}
         {state.status === "ready" && (
           <Table scrollLabel={caption}>
             <TableCaption className="sr-only">{caption}</TableCaption>
             <TableHeader>
-              <TableRow>
+              <TableRow className="bg-muted/60 hover:bg-muted/60">
                 {columns.map((column) => (
                   <TableHead
+                    className="h-11 px-4 font-medium text-dms-caption text-muted-foreground first:ps-5 last:pe-5"
                     aria-sort={column.sort}
                     key={column.id}
                     scope="col"
@@ -63,14 +64,19 @@ export function DataTable<Row>({
               {state.rows.map((row) => (
                 <TableRow key={rowKey(row)}>
                   {columns.map((column) => (
-                    <TableCell key={column.id}>{column.cell(row)}</TableCell>
+                    <TableCell
+                      className="px-4 py-3.5 first:ps-5 last:pe-5"
+                      key={column.id}
+                    >
+                      {column.cell(row)}
+                    </TableCell>
                   ))}
                 </TableRow>
               ))}
               {state.rows.length === 0 && (
-                <TableRow>
+                <TableRow className="hover:bg-transparent">
                   <TableCell
-                    className="whitespace-normal"
+                    className="whitespace-normal p-0"
                     colSpan={columns.length}
                   >
                     {state.empty}

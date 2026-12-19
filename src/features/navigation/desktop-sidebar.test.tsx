@@ -9,9 +9,9 @@ import { getSidebarCurrent } from "./sidebar-route";
 
 const workspaces = [
   ["PATIENT", "Patient", "/patient/dashboard", "Resources"],
-  ["DOCTOR", "Doctor", "/doctor/dashboard", "Account"],
-  ["NUTRITIONIST", "Nutritionist", "/nutritionist/dashboard", "Account"],
-  ["ADMIN", "Administrator", "/admin/dashboard", "Account"],
+  ["DOCTOR", "Doctor", "/doctor/dashboard", "Resources"],
+  ["NUTRITIONIST", "Nutritionist", "/nutritionist/dashboard", "Resources"],
+  ["ADMIN", "Administrator", "/admin/dashboard", "Resources"],
 ] as const;
 
 function renderSidebar(
@@ -230,9 +230,8 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
         ...patientCareItems.map(({ href }) => href),
         ...professionalItems.map(({ href }) => href),
         ...adminItems.map(({ href }) => href),
+        // Notifications and Profile live in the header, not the sidebar.
         "/education",
-        "/notifications",
-        "/account",
         ...(role === "PATIENT" ? ["/patient/profile"] : []),
       ],
     );
@@ -284,7 +283,7 @@ test("Blood Glucose is current on the patient glucose page", () => {
 test("expanded and collapsed markup keep named links and an operable toggle", () => {
   const navigation = getSidebarNavigation("PATIENT");
   for (const expanded of [true, false]) {
-    const markup = renderSidebar(navigation, "/account/", expanded);
+    const markup = renderSidebar(navigation, "/education/", expanded);
     const action = expanded ? "Collapse" : "Expand";
     assert.match(
       markup,
@@ -302,10 +301,11 @@ test("expanded and collapsed markup keep named links and an operable toggle", ()
     assert.ok(
       markup.match(/<nav\b[^>]*>/)?.[0].includes(`id="${controlledId}"`),
     );
-    assert.match(markup, /aria-current="page"[^>]*href="\/account"/);
+    assert.match(markup, /aria-current="page"[^>]*href="\/education"/);
     const visibleLabel = expanded ? "<span>" : '<span class="sr-only">';
     assert.ok(markup.includes(`${visibleLabel}Dashboard</span>`));
-    assert.ok(markup.includes(`${visibleLabel}Profile</span>`));
+    assert.ok(markup.includes(`${visibleLabel}Education</span>`));
+    assert.doesNotMatch(markup, /href="\/(?:account|notifications)"/);
   }
 });
 

@@ -31,13 +31,17 @@ export default async function PatientMealsPage({
     );
 
   return (
-    <section className="mx-auto max-w-2xl space-y-6">
-      <PageHeader title="Meal Tracking" />
-      <MealForm />
-      <MealHistory
-        userId={access.user.id}
-        today={(await searchParams)?.today}
-      />
+    <section className="grid items-start gap-6 xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+      <PageHeader hideTitle title="Meal Tracking" />
+      <div className="min-w-0 xl:sticky xl:top-24">
+        <MealForm />
+      </div>
+      <div className="min-w-0">
+        <MealHistory
+          userId={access.user.id}
+          today={(await searchParams)?.today}
+        />
+      </div>
     </section>
   );
 }

@@ -4,6 +4,10 @@ import { getPermissionAccess } from "@/features/authorization/server/authorizati
 import { ApplicationHeader } from "@/features/navigation/application-header";
 import { DesktopSidebar } from "@/features/navigation/desktop-sidebar";
 import {
+  HeaderNotifications,
+  type HeaderNotificationsState,
+} from "@/features/navigation/header-notifications-link";
+import {
   PatientBottomNavigation,
   WorkspaceMobileNavigation,
 } from "@/features/navigation/mobile-navigation";
@@ -13,11 +17,37 @@ import {
   isSidebarExpanded,
   SIDEBAR_PREFERENCE_COOKIE,
 } from "@/features/navigation/sidebar-preference";
+import { notificationPreviews } from "@/features/notifications/notification-previews";
+import { readMyNotifications } from "@/features/notifications/server/notification-repository";
 import {
   ownedCognitoPhotoKey,
   profilePhotoUrl,
 } from "@/features/users/server/profile-photo-display";
+import { reportServerError } from "@/server/report-server-error";
 import { ApplicationShell } from "@/shared/components/application-shell";
+
+const HEADER_NOTIFICATION_LIMIT = 5;
+
+async function readHeaderNotifications(): Promise<HeaderNotificationsState> {
+  try {
+    const result = await readMyNotifications(1);
+    if (result.status !== "ready") return { status: "unavailable" };
+    return {
+      status: "ready",
+      items: result.rows
+        .slice(0, HEADER_NOTIFICATION_LIMIT)
+        .map(({ id, type, createdAt, readAt }) => ({
+          id,
+          ...notificationPreviews[type],
+          createdAt: createdAt.toISOString(),
+          unread: !readAt,
+        })),
+    };
+  } catch (error) {
+    reportServerError("Load header notifications failed", error);
+    return { status: "unavailable" };
+  }
+}
 
 async function AuthenticatedShell({ children }: { children: ReactNode }) {
   const access = await getPermissionAccess("account:view-own");
@@ -40,6 +70,12 @@ async function AuthenticatedShell({ children }: { children: ReactNode }) {
       : undefined;
   const navigation = profile ? getSidebarNavigation(profile.role) : undefined;
   const isPatient = profile?.role === "PATIENT";
+  const notifications = navigation?.groups
+    .flatMap(({ items }) => items)
+    .find(({ id }) => id === "notifications");
+  const notificationState = notifications
+    ? await readHeaderNotifications()
+    : undefined;
   const sidebar = navigation ? (
     <DesktopSidebar
       initiallyExpanded={isSidebarExpanded(
@@ -58,6 +94,15 @@ async function AuthenticatedShell({ children }: { children: ReactNode }) {
       }
       header={
         <ApplicationHeader
+          actions={
+            notifications &&
+            notificationState && (
+              <HeaderNotifications
+                href={notifications.href}
+                state={notificationState}
+              />
+            )
+          }
           breadcrumbs={
             navigation && <NavigationBreadcrumbs navigation={navigation} />
           }

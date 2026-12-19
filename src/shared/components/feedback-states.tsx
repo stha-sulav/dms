@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/shared/components/ui/button";
+import { cn } from "@/shared/lib/utils";
 
 const emptyIcons = {
   records: ClipboardList,
@@ -35,15 +36,28 @@ function StateMessage({
   isError?: boolean;
 }) {
   return (
-    <div className="space-y-3 rounded-xl border bg-card px-4 py-6 text-center text-card-foreground sm:px-6">
-      <span className="mx-auto grid size-10 place-items-center rounded-lg bg-primary-soft text-primary-soft-foreground">
-        <Icon aria-hidden="true" className="size-5" />
+    <div
+      className={cn(
+        "space-y-4 rounded-2xl border bg-card px-5 py-10 text-center text-card-foreground sm:px-8",
+        !isError && "border-dashed",
+      )}
+      data-slot="state-message"
+    >
+      <span
+        className={cn(
+          "mx-auto grid size-12 place-items-center rounded-2xl",
+          isError
+            ? "bg-destructive-soft text-destructive"
+            : "bg-primary-soft text-primary-soft-foreground",
+        )}
+      >
+        <Icon aria-hidden="true" className="size-6" />
       </span>
-      <div className="space-y-1" role={isError ? "alert" : undefined}>
+      <div className="space-y-1.5" role={isError ? "alert" : undefined}>
         <Heading className="wrap-anywhere text-dms-card-heading">
           {title}
         </Heading>
-        <p className="mx-auto max-w-prose wrap-anywhere text-dms-secondary text-muted-foreground">
+        <p className="mx-auto max-w-md text-pretty wrap-anywhere text-dms-secondary text-muted-foreground">
           {description}
         </p>
       </div>

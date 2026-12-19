@@ -25,13 +25,13 @@ export function ApplicationShell({
       {sidebar && <div className="min-w-0 shrink-0">{sidebar}</div>}
       <div className="min-w-0 flex-1">
         {header && (
-          <header className="border-b bg-card text-card-foreground">
+          <header className="sticky top-0 z-30 border-b bg-card/90 text-card-foreground backdrop-blur-md supports-backdrop-filter:bg-card/80">
             {header}
           </header>
         )}
         <div
           className={cn(
-            "px-4 py-8 sm:px-8 sm:py-12",
+            "px-4 py-6 sm:px-8 sm:py-8 lg:px-10",
             bottomNavigation && "dms-patient-content",
           )}
         >

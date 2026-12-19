@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { BadgeCheck } from "lucide-react";
 import { redirect } from "next/navigation";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
@@ -63,53 +64,109 @@ export async function AccountDetails() {
     return submitPhoneProfile(profileSubject, state, formData);
   }
 
+  const displayName = access.user.fullName.trim();
   return (
-    <>
-      <p className="mt-2 text-sm text-muted-foreground">Signed in</p>
-      <ProfilePhotoForm
-        url={photoUrl}
-        hasPhoto={Boolean(cognito?.picture || photoKey)}
-        saveAction={savePhotoAction}
-      />
-      <dl className="mt-6 grid gap-x-8 gap-y-5 text-sm sm:grid-cols-2">
-        <div>
-          <dt className="font-medium">Email address</dt>
-          <dd className="break-words">{access.identity.email}</dd>
+    <div className="space-y-6">
+      <section
+        aria-label="Profile summary"
+        className="rounded-xl border bg-card p-6 text-card-foreground shadow-card"
+      >
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 flex-col items-center gap-5 text-center sm:flex-row sm:items-center sm:text-start">
+            <ProfilePhotoForm
+              url={photoUrl}
+              hasPhoto={Boolean(cognito?.picture || photoKey)}
+              saveAction={savePhotoAction}
+            />
+            <div className="min-w-0">
+              <h2 className="text-dms-h2 tracking-tight wrap-anywhere">
+                {displayName || "Your account"}
+              </h2>
+              <p className="text-muted-foreground wrap-anywhere">
+                {access.identity.email}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <span className="inline-flex items-center rounded-full bg-primary-soft px-3 py-1 font-semibold text-dms-caption text-primary-soft-foreground tracking-wide">
+              {access.role}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-3 py-1 font-medium text-dms-caption text-success-foreground">
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-full bg-success"
+              />
+              Signed in
+            </span>
+          </div>
         </div>
-        <div>
-          <dt className="font-medium">Email verification</dt>
-          <dd>Verified</dd>
+      </section>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-w-0 space-y-6">
+          <ProfileForm
+            key={createHash("sha256")
+              .update(access.identity.sub)
+              .digest("base64url")}
+            profile={{
+              fullName: access.user.fullName,
+              timezone: cognito
+                ? (cognito.zoneinfo ?? "")
+                : access.user.timezone,
+              dateOfBirth: cognito?.birthdate,
+              managedByCognito: Boolean(cognito),
+            }}
+            saveAction={saveProfileAction}
+          />
+          {cognito && (
+            <PhoneProfileForm
+              phone={cognito.phone}
+              verified={cognito.phoneVerified}
+              hasPending={pendingPhone}
+              canEdit={cognitoPhoneEnabled() && !cognito.usesSmsMfa}
+              saveAction={savePhoneAction}
+            />
+          )}
         </div>
-        <div>
-          <dt className="font-medium">Application role</dt>
-          <dd>{access.role}</dd>
+        <div className="min-w-0 space-y-6">
+          <section
+            aria-labelledby="account-details-heading"
+            className="rounded-2xl border bg-card p-5 text-card-foreground shadow-card sm:p-6"
+          >
+            <h2 className="text-dms-h3" id="account-details-heading">
+              Account details
+            </h2>
+            <dl className="mt-4 divide-y text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 first:pt-0">
+                <dt className="text-muted-foreground">Email address</dt>
+                <dd className="break-words font-medium">
+                  {access.identity.email}
+                </dd>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
+                <dt className="text-muted-foreground">Email verification</dt>
+                <dd className="inline-flex items-center gap-1.5 font-medium text-success-foreground">
+                  <BadgeCheck aria-hidden="true" className="size-4" />
+                  Verified
+                </dd>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
+                <dt className="text-muted-foreground">Application role</dt>
+                <dd className="font-medium">{access.role}</dd>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 last:pb-0">
+                <dt className="text-muted-foreground">Account status</dt>
+                <dd className="inline-flex items-center gap-1.5 font-medium text-success-foreground">
+                  <span
+                    aria-hidden="true"
+                    className="size-2 rounded-full bg-success"
+                  />
+                  Enabled
+                </dd>
+              </div>
+            </dl>
+          </section>
         </div>
-        <div>
-          <dt className="font-medium">Account status</dt>
-          <dd>Enabled</dd>
-        </div>
-      </dl>
-      <ProfileForm
-        key={createHash("sha256")
-          .update(access.identity.sub)
-          .digest("base64url")}
-        profile={{
-          fullName: access.user.fullName,
-          timezone: cognito ? (cognito.zoneinfo ?? "") : access.user.timezone,
-          dateOfBirth: cognito?.birthdate,
-          managedByCognito: Boolean(cognito),
-        }}
-        saveAction={saveProfileAction}
-      />
-      {cognito && (
-        <PhoneProfileForm
-          phone={cognito.phone}
-          verified={cognito.phoneVerified}
-          hasPending={pendingPhone}
-          canEdit={cognitoPhoneEnabled() && !cognito.usesSmsMfa}
-          saveAction={savePhoneAction}
-        />
-      )}
-    </>
+      </div>
+    </div>
   );
 }

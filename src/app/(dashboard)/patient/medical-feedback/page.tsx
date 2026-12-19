@@ -13,10 +13,7 @@ export default function Page({
 }: PageProps<"/patient/medical-feedback">) {
   return (
     <>
-      <PageHeader
-        title="Medical Feedback"
-        description="Read guidance your care providers shared with you."
-      />
+      <PageHeader hideTitle title="Medical Feedback" />
       <Suspense fallback={<FormLoading label="Loading medical feedback…" />}>
         <PatientMedicalFeedback searchParams={searchParams} />
       </Suspense>

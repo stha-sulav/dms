@@ -15,7 +15,7 @@ export default function Page({
 }) {
   return (
     <>
-      <PageHeader title="Notifications" />
+      <PageHeader hideTitle title="Notifications" />
       <Suspense fallback={<FormLoading label="Loading notifications…" />}>
         <NotificationInbox searchParams={searchParams} />
       </Suspense>

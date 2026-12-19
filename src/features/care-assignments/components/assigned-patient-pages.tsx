@@ -3,7 +3,9 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
 import { doctorPatientMedicalNotesPath } from "@/features/medical-notes/medical-note-paths";
+import { doctorPatientPrescriptionsPath } from "@/features/prescriptions/prescription-paths";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
+import { InitialsAvatar } from "@/shared/components/initials-avatar";
 import { FormLoading, TableLoading } from "@/shared/components/loading-state";
 import { PageHeader } from "@/shared/components/page-header";
 import { Button } from "@/shared/components/ui/button";
@@ -34,10 +36,7 @@ async function Directory({ role }: { role: ProfessionalRole }) {
 export function MyPatientsPage({ routeRole }: { routeRole: ProfessionalRole }) {
   return (
     <>
-      <PageHeader
-        title="My Patients"
-        description="View patients with eligible active care relationships."
-      />
+      <PageHeader hideTitle title="My Patients" />
       <Suspense fallback={<TableLoading />}>
         <Directory role={routeRole} />
       </Suspense>
@@ -52,24 +51,31 @@ export function PatientOverviewSummary({
 }) {
   return (
     <section
-      className="min-w-0 space-y-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-6"
+      className="min-w-0 overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-card"
       aria-label="Care relationship"
     >
-      <h2 className="text-dms-card-heading wrap-anywhere">{patient.name}</h2>
-      <dl className="grid gap-4 sm:grid-cols-3">
-        <div>
-          <dt className="text-dms-label">Relationship</dt>
-          <dd>
+      <div className="flex items-center gap-4 border-b bg-muted/40 p-5 sm:p-6">
+        <InitialsAvatar className="size-14 text-lg" name={patient.name} />
+        <h2 className="min-w-0 text-dms-h3 wrap-anywhere">{patient.name}</h2>
+      </div>
+      <dl className="grid gap-5 p-5 sm:grid-cols-3 sm:p-6">
+        <div className="space-y-1.5">
+          <dt className="text-dms-caption text-muted-foreground">
+            Relationship
+          </dt>
+          <dd className="font-medium">
             <RelationshipStatus status="ACTIVE" />
           </dd>
         </div>
-        <div>
-          <dt className="text-dms-label">Approved care scope</dt>
-          <dd>{scopeLabel(patient.careScope)}</dd>
+        <div className="space-y-1.5">
+          <dt className="text-dms-caption text-muted-foreground">
+            Approved care scope
+          </dt>
+          <dd className="font-medium">{scopeLabel(patient.careScope)}</dd>
         </div>
-        <div>
-          <dt className="text-dms-label">Assigned</dt>
-          <dd>
+        <div className="space-y-1.5">
+          <dt className="text-dms-caption text-muted-foreground">Assigned</dt>
+          <dd className="font-medium">
             <AssignmentDate value={patient.assignedAt} />
           </dd>
         </div>
@@ -120,18 +126,36 @@ async function Overview({
     <div className="space-y-5">
       <PatientOverviewSummary patient={result.patient} />
       <div className="flex flex-wrap gap-3">
-        {back}
         {role === "DOCTOR" && (
-          <Button
-            nativeButton={false}
-            render={
-              <Link href={doctorPatientMedicalNotesPath(id)} prefetch={false} />
-            }
-            size="action"
-          >
-            Open medical notes
-          </Button>
+          <>
+            <Button
+              nativeButton={false}
+              render={
+                <Link
+                  href={doctorPatientMedicalNotesPath(id)}
+                  prefetch={false}
+                />
+              }
+              size="action"
+            >
+              Open medical notes
+            </Button>
+            <Button
+              nativeButton={false}
+              render={
+                <Link
+                  href={doctorPatientPrescriptionsPath(id)}
+                  prefetch={false}
+                />
+              }
+              size="action"
+              variant="outline"
+            >
+              Open prescriptions
+            </Button>
+          </>
         )}
+        {back}
       </div>
     </div>
   );
@@ -146,7 +170,7 @@ export function AssignedPatientOverviewPage({
 }) {
   return (
     <>
-      <PageHeader title="Patient Overview" />
+      <PageHeader hideTitle title="Patient Overview" />
       <Suspense fallback={<FormLoading label="Loading patient overview…" />}>
         <Overview role={routeRole} params={params} />
       </Suspense>

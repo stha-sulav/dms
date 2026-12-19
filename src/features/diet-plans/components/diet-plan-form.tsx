@@ -25,7 +25,7 @@ const blankItem = {
 } satisfies DietPlanFormValues["items"][number];
 
 const selectClass =
-  "h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm";
+  "h-11 w-full rounded-lg border border-input bg-card px-3 text-sm";
 const amount = {
   type: "number",
   min: 0,

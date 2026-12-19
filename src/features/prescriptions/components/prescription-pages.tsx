@@ -146,14 +146,14 @@ export async function DoctorPatientPrescriptions({
   return (
     <div className="space-y-6">
       {back}
-      <section className="space-y-4 rounded-xl border bg-card p-4 sm:p-6">
-        <h2 className="wrap-anywhere text-dms-card-heading">
+      <section className="space-y-5 rounded-2xl border bg-card p-5 shadow-card sm:p-6">
+        <h2 className="wrap-anywhere text-dms-h3">
           New prescription for {result.patient.name}
         </h2>
         <PrescriptionForm patientId={patientId} />
       </section>
-      <section className="space-y-3">
-        <h2 className="text-dms-card-heading">Prescriptions you issued</h2>
+      <section className="space-y-4">
+        <h2 className="text-dms-h3">Prescriptions you issued</h2>
         {!result.rows.length && (
           <EmptyState
             title="No prescriptions on this page"
@@ -163,12 +163,12 @@ export async function DoctorPatientPrescriptions({
         {result.rows.map((prescription) => (
           <article
             key={prescription.id}
-            className="space-y-4 rounded-xl border bg-card p-4 sm:p-6"
+            className="space-y-4 rounded-2xl border bg-card p-5 shadow-card sm:p-6"
           >
             <PrescriptionSummary prescription={prescription} />
             {prescription.status === "ACTIVE" && (
               <details className="space-y-4 border-t pt-3">
-                <summary className="min-h-11 cursor-pointer text-sm font-medium">
+                <summary className="flex min-h-11 cursor-pointer items-center rounded-lg font-medium text-primary text-sm hover:underline">
                   Edit prescription
                   <span className="sr-only">
                     {" "}
@@ -251,7 +251,7 @@ export async function PatientPrescriptions({
             {rows.map((prescription) => (
               <article
                 key={prescription.id}
-                className="space-y-4 rounded-xl border bg-card p-4 sm:p-6"
+                className="space-y-4 rounded-2xl border bg-card p-5 shadow-card sm:p-6"
               >
                 <PrescriptionSummary
                   prescription={prescription}

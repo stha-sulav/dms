@@ -23,8 +23,8 @@ async function Directory() {
     return <ProtectedAccessMessage access={access} />;
   return (
     <>
-      {professionalProvisioningEnabled() ? (
-        <div className="my-4 flex flex-wrap gap-4 text-sm">
+      {professionalProvisioningEnabled() && (
+        <div className="mb-4 flex flex-wrap gap-4 text-sm">
           <Link className="underline" href="/admin/users/new">
             Create professional account
           </Link>
@@ -32,10 +32,6 @@ async function Directory() {
             Unresolved provisioning operations
           </Link>
         </div>
-      ) : (
-        <p className="my-4 text-sm text-muted-foreground">
-          Professional provisioning is disabled.
-        </p>
       )}
       <AdminUserDirectoryView initial={access.result} />
     </>
@@ -45,10 +41,7 @@ async function Directory() {
 export default function AdminUsersPage() {
   return (
     <div className="min-w-0">
-      <PageHeader
-        title="User management"
-        description="Manage application users and account access."
-      />
+      <PageHeader hideTitle title="User management" />
       <Suspense fallback={<TableLoading />}>
         <Directory />
       </Suspense>

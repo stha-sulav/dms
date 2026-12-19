@@ -35,11 +35,24 @@ export function ProfileForm({ profile, saveAction }: ProfileFormProps) {
   return (
     <section
       aria-labelledby={headingId}
-      className="mt-8 space-y-4 border-t pt-6"
+      className="space-y-5 rounded-2xl border bg-card p-5 text-card-foreground shadow-card sm:p-6"
     >
-      <h2 className="text-dms-card-heading" id={headingId}>
-        Personal profile
-      </h2>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h2 className="text-dms-h3" id={headingId}>
+          Personal profile
+        </h2>
+        {mode !== "edit" && (
+          <Button
+            onClick={() => setMode("edit")}
+            ref={editButton}
+            size="action"
+            type="button"
+            variant="outline"
+          >
+            Edit profile
+          </Button>
+        )}
+      </div>
       {mode === "edit" ? (
         <ProfileEditor
           profile={profile}
@@ -47,37 +60,42 @@ export function ProfileForm({ profile, saveAction }: ProfileFormProps) {
           onClose={setMode}
         />
       ) : (
-        <dl className="grid gap-x-8 gap-y-4 text-sm sm:grid-cols-2">
-          <div>
-            <dt className="font-medium">Full name</dt>
-            <dd className="wrap-anywhere">{profile.fullName}</dd>
+        <dl className="grid gap-px overflow-hidden rounded-xl border bg-border text-sm sm:grid-cols-2">
+          <div className="space-y-1 bg-card p-4">
+            <dt className="text-dms-caption text-muted-foreground">
+              Full name
+            </dt>
+            <dd className="font-medium wrap-anywhere">{profile.fullName}</dd>
           </div>
-          <div>
-            <dt className="font-medium">Account time zone</dt>
-            <dd className="wrap-anywhere">{profile.timezone || "Not set"}</dd>
+          <div className="space-y-1 bg-card p-4">
+            <dt className="text-dms-caption text-muted-foreground">
+              Account time zone
+            </dt>
+            <dd className="font-medium wrap-anywhere">
+              {profile.timezone || "Not set"}
+            </dd>
           </div>
           {profile.managedByCognito && (
-            <div>
-              <dt className="font-medium">Date of birth</dt>
-              <dd>{profile.dateOfBirth || "Not provided"}</dd>
+            <div className="space-y-1 bg-card p-4 sm:col-span-2">
+              <dt className="text-dms-caption text-muted-foreground">
+                Date of birth
+              </dt>
+              <dd className="font-medium">
+                {profile.dateOfBirth || "Not provided"}
+              </dd>
             </div>
           )}
         </dl>
       )}
-      <output className={mode === "saved" ? "block text-sm" : "sr-only"}>
+      <output
+        className={
+          mode === "saved"
+            ? "block font-medium text-sm text-success-foreground"
+            : "sr-only"
+        }
+      >
         {mode === "saved" ? "Profile saved." : ""}
       </output>
-      {mode !== "edit" && (
-        <Button
-          onClick={() => setMode("edit")}
-          ref={editButton}
-          size="action"
-          type="button"
-          variant="outline"
-        >
-          Edit profile
-        </Button>
-      )}
     </section>
   );
 }

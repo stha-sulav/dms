@@ -343,7 +343,7 @@ const navigation: readonly {
   },
   {
     id: "account",
-    label: "Account",
+    label: "Resources",
     roles: ["DOCTOR", "NUTRITIONIST", "ADMIN"],
     items: [education, notifications, profile],
   },

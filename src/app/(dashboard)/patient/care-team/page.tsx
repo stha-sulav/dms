@@ -24,10 +24,7 @@ async function CareTeam() {
 export default function PatientCareTeamPage() {
   return (
     <>
-      <PageHeader
-        title="My Care Team"
-        description="View the healthcare professionals currently assigned to your care."
-      />
+      <PageHeader hideTitle title="My Care Team" />
       <Suspense fallback={<CareTeamLoading />}>
         <CareTeam />
       </Suspense>

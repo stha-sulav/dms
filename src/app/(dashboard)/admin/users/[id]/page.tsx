@@ -102,7 +102,7 @@ export default function AdminUserDetailPage({
 }) {
   return (
     <div className="max-w-3xl">
-      <PageHeader title="Account details" />
+      <PageHeader hideTitle title="Account details" />
       <Suspense fallback={<FormLoading label="Loading account details" />}>
         <AccountDetails params={params} />
       </Suspense>

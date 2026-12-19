@@ -66,7 +66,7 @@ export function UserProfileMenu({
   return (
     <form
       action={logoutAction}
-      className="min-w-0 max-w-[50%] shrink-0"
+      className="min-w-0 max-w-[50%] shrink-0 border-s ps-2"
       id={formId}
     >
       <DropdownMenu>
@@ -80,10 +80,12 @@ export function UserProfileMenu({
             />
           }
         >
-          <ProfileAvatar url={photoUrl} />
+          <ProfileAvatar className="size-9 border" url={photoUrl} />
           <span className="hidden min-w-0 text-start sm:block">
-            <span className="block truncate text-dms-label">{fullName}</span>
-            <span className="block truncate text-dms-caption text-muted-foreground">
+            <span className="block truncate font-semibold text-xs leading-4">
+              {fullName}
+            </span>
+            <span className="block truncate text-[13px] text-muted-foreground leading-5">
               {roleLabel}
             </span>
           </span>
@@ -98,9 +100,6 @@ export function UserProfileMenu({
           <div className="space-y-0.5 wrap-anywhere px-3 py-2">
             <p className="font-semibold text-dms-label">{fullName}</p>
             <p className="text-dms-caption text-muted-foreground">{email}</p>
-            <p className="text-dms-caption text-muted-foreground">
-              {roleLabel}
-            </p>
           </div>
           <DropdownMenuSeparator />
           <DropdownMenuItem

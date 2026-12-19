@@ -34,7 +34,7 @@ type ViewState = Awaited<ReturnType<typeof submitDirectorySearch>>;
 
 const formId = "user-directory-filters";
 const selectStyle =
-  "h-8 w-full rounded-lg border border-input bg-background px-2 text-sm focus-visible:ring-3 focus-visible:ring-ring/50";
+  "h-11 w-full rounded-lg border border-input bg-card px-3 text-sm focus-visible:ring-3 focus-visible:ring-ring/50";
 const columns = [
   {
     id: "name",
@@ -159,7 +159,7 @@ export function AdminUserDirectoryView({
     <div className="min-w-0 space-y-4">
       <form action={action} id={formId}>
         <FormSection title="Filter accounts">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr]">
+          <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]">
             <FormField label="Search by email or display name">
               {({ labelId: _labelId, ...field }) => (
                 <Input
@@ -212,12 +212,12 @@ export function AdminUserDirectoryView({
                 </select>
               )}
             </FormField>
+            <Button disabled={pending} size="action" type="submit">
+              {sameFilters && result.status === "ready"
+                ? "Refresh results"
+                : "Search"}
+            </Button>
           </div>
-          <Button disabled={pending} size="action" type="submit">
-            {sameFilters && result.status === "ready"
-              ? "Refresh results"
-              : "Search"}
-          </Button>
         </FormSection>
       </form>
       {pending ? (

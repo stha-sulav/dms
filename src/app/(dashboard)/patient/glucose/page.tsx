@@ -31,13 +31,17 @@ export default async function PatientGlucosePage({
     );
 
   return (
-    <section className="mx-auto max-w-2xl space-y-6">
-      <PageHeader title="Blood Glucose" />
-      <GlucoseForm />
-      <GlucoseHistory
-        userId={access.user.id}
-        today={(await searchParams)?.today}
-      />
+    <section className="grid items-start gap-6 xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+      <PageHeader hideTitle title="Blood Glucose" />
+      <div className="min-w-0 xl:sticky xl:top-24">
+        <GlucoseForm />
+      </div>
+      <div className="min-w-0">
+        <GlucoseHistory
+          userId={access.user.id}
+          today={(await searchParams)?.today}
+        />
+      </div>
     </section>
   );
 }

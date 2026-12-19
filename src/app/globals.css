@@ -60,29 +60,39 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  --font-sans: var(--font-geist-sans, ui-sans-serif), system-ui, sans-serif;
-  --font-heading: var(--font-geist-sans, ui-sans-serif), system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono, ui-monospace), monospace;
+  --font-sans: var(--font-instrument, ui-sans-serif), system-ui, sans-serif;
+  --font-heading:
+    var(--font-jakarta, var(--font-instrument, ui-sans-serif)), system-ui,
+    sans-serif;
+  --color-tint-amber: var(--tint-amber);
+  --color-tint-amber-foreground: var(--tint-amber-foreground);
+  --color-tint-sky: var(--tint-sky);
+  --color-tint-sky-foreground: var(--tint-sky-foreground);
+  --shadow-card: var(--elevation-card);
+  --shadow-raised: var(--elevation-raised);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-mono: var(--font-redhat-mono, ui-monospace), monospace;
   --radius-sm: calc(var(--radius) * 0.75);
   --radius-md: var(--radius);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) * 1.5);
-  --radius-2xl: calc(var(--radius) * 2);
-  --radius-3xl: calc(var(--radius) * 2.5);
+  /* Cards and panels share one 12px radius. */
+  --radius-2xl: calc(var(--radius) * 1.5);
+  --radius-3xl: calc(var(--radius) * 1.5);
   --radius-4xl: calc(var(--radius) * 3);
 }
 
 @theme {
-  --text-dms-display: 2.25rem;
-  --text-dms-display--line-height: 2.5rem;
+  --text-dms-display: 2.375rem;
+  --text-dms-display--line-height: 2.875rem;
   --text-dms-display--font-weight: 700;
-  --text-dms-h1: 1.875rem;
-  --text-dms-h1--line-height: 2.25rem;
-  --text-dms-h1--font-weight: 600;
+  --text-dms-h1: 2rem;
+  --text-dms-h1--line-height: 2.5rem;
+  --text-dms-h1--font-weight: 700;
   --text-dms-h2: 1.5rem;
   --text-dms-h2--line-height: 2rem;
   --text-dms-h2--font-weight: 600;
-  --text-dms-h3: 1.25rem;
+  --text-dms-h3: 1.125rem;
   --text-dms-h3--line-height: 1.75rem;
   --text-dms-h3--font-weight: 600;
   --text-dms-card-heading: 1rem;
@@ -117,13 +127,21 @@
   --card-foreground: var(--foreground);
   --popover: var(--card);
   --popover-foreground: var(--foreground);
-  --primary: #0f766e;
+  --primary: #006a61;
   --primary-foreground: #ffffff;
-  --primary-hover: #115e59;
-  --primary-soft: #f0fdfa;
-  --primary-soft-foreground: #134e4a;
-  --muted: var(--background);
-  --muted-foreground: #64748b;
+  --primary-hover: #00544d;
+  --primary-soft: #b3fff3;
+  --primary-soft-foreground: #00201d;
+  --muted: #f1f5f9;
+  --muted-foreground: #475569;
+  --tint-amber: #fffbeb;
+  --tint-amber-foreground: #78350f;
+  --tint-sky: #eef0ff;
+  --tint-sky-foreground: #00174b;
+  --elevation-card:
+    0 1px 2px 0 rgb(15 23 42 / 0.04), 0 1px 3px 0 rgb(15 23 42 / 0.05);
+  --elevation-raised:
+    0 10px 24px -8px rgb(15 23 42 / 0.12), 0 2px 6px -2px rgb(15 23 42 / 0.06);
   --accent: #14b8a6;
   --accent-foreground: #0f172a;
   --destructive-base: #dc2626;
@@ -171,7 +189,14 @@
   --primary-soft: #134e4a;
   --primary-soft-foreground: #ccfbf1;
   --muted: #28364a;
-  --muted-foreground: #94a3b8;
+  --muted-foreground: #a3b1c4;
+  --tint-amber: #3b2a12;
+  --tint-amber-foreground: #fcd9a0;
+  --tint-sky: #172d4d;
+  --tint-sky-foreground: #bcd5fb;
+  --elevation-card: 0 1px 2px 0 rgb(2 6 23 / 0.4);
+  --elevation-raised:
+    0 12px 28px -10px rgb(2 6 23 / 0.7), 0 2px 6px -2px rgb(2 6 23 / 0.4);
   --accent: #14b8a6;
   --accent-foreground: #0f172a;
   --destructive-base: #dc2626;
@@ -217,6 +242,11 @@
   --sidebar-accent-foreground: var(--primary-soft-foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
+  /* Welcome banner: a fixed brand surface in both appearances. */
+  --band: #006a61;
+  --band-deep: #003732;
+  --band-ink: #b3fff3;
+  --band-dot: #6bd8cb;
 }
 
 @layer base {
@@ -229,6 +259,41 @@
   body {
     @apply bg-background text-dms-body text-foreground;
   }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-heading);
+    letter-spacing: -0.012em;
+  }
+}
+
+/* Welcome band: deep teal ground with a faint grid, used once per dashboard. */
+.dms-band {
+  background-color: var(--band);
+  color: #ffffff;
+}
+
+.dms-band-grid {
+  background-image:
+    linear-gradient(rgb(255 255 255 / 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(255 255 255 / 0.06) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: linear-gradient(90deg, transparent 30%, black 100%);
+}
+
+@keyframes dms-trace {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.dms-pulse-trace {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: dms-trace 1.6s var(--ease-out-soft) 0.2s both;
 }
 
 :where(a[href], button, input, select, textarea, summary):focus-visible {

@@ -1,16 +1,17 @@
 "use client";
 
-import { useActionState, useState } from "react";
-import { FormField, FormSection } from "@/shared/components/form-layout";
+import { Pencil } from "lucide-react";
+import { useActionState, useId, useState } from "react";
 import { ProfileAvatar } from "@/shared/components/profile-avatar";
 import { Button } from "@/shared/components/ui/button";
-import { Input } from "@/shared/components/ui/input";
+import { cn } from "@/shared/lib/utils";
 import {
   PROFILE_PHOTO_ACCEPT,
   PROFILE_PHOTO_MAX_BYTES,
 } from "../profile-photo";
 import type { ProfilePhotoState } from "../server/profile-photo-actions";
 
+/** The profile avatar with a pencil control; choosing a file uploads it. */
 export function ProfilePhotoForm({
   url,
   hasPhoto,
@@ -27,67 +28,92 @@ export function ProfilePhotoForm({
     status: "idle",
   });
   const [fileError, setFileError] = useState<string>();
+  const inputId = useId();
+  const hintId = `${inputId}-hint`;
+  const chooseLabel = hasPhoto
+    ? "Choose a replacement picture"
+    : "Choose a profile picture";
+
   return (
-    <div className="mt-6">
-      <FormSection title="Profile picture">
-        <ProfileAvatar className="size-20" url={url} />
-        <form action={action} className="space-y-3">
-          <input type="hidden" name="intent" value="save" />
-          <FormField
-            label={
-              hasPhoto
-                ? "Choose a replacement picture"
-                : "Choose a profile picture"
+    <div className="flex flex-col items-center gap-2 sm:items-start">
+      <form action={action} className="relative size-24 shrink-0">
+        <input type="hidden" name="intent" value="save" />
+        <ProfileAvatar
+          className="size-24 shadow-raised ring-4 ring-card"
+          url={url}
+        />
+        <input
+          accept={PROFILE_PHOTO_ACCEPT}
+          aria-describedby={hintId}
+          aria-invalid={fileError ? true : undefined}
+          className="peer sr-only"
+          disabled={pending}
+          id={inputId}
+          name="photo"
+          onChange={(event) => {
+            const input = event.currentTarget;
+            const file = input.files?.[0];
+            if (file && file.size > PROFILE_PHOTO_MAX_BYTES) {
+              input.value = "";
+              setFileError("Choose an image up to 768 KiB.");
+              return;
             }
-            error={fileError}
+            setFileError(undefined);
+            if (file) input.form?.requestSubmit();
+          }}
+          required
+          type="file"
+        />
+        <label
+          className={cn(
+            "absolute -right-1 -bottom-1 grid size-9 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground shadow-card ring-4 ring-card transition-colors duration-150 ease-out hover:bg-primary-hover peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring",
+            pending && "pointer-events-none opacity-60",
+          )}
+          htmlFor={inputId}
+          title={chooseLabel}
+        >
+          <Pencil aria-hidden="true" className="size-4" />
+          <span className="sr-only">{chooseLabel}</span>
+        </label>
+        <p className="sr-only" id={hintId}>
+          JPEG, PNG, or WebP, up to 768 KiB.
+        </p>
+        {/* Choosing a file submits automatically; this keeps a keyboard and no-script path. */}
+        <Button className="sr-only" disabled={pending} type="submit">
+          {hasPhoto ? "Replace picture" : "Upload picture"}
+        </Button>
+      </form>
+      {hasPhoto && (
+        <form action={action}>
+          <input type="hidden" name="intent" value="remove" />
+          <Button
+            className="h-8 px-2 text-muted-foreground text-xs hover:text-destructive"
+            disabled={pending}
+            type="submit"
+            variant="ghost"
           >
-            {({ labelId: _labelId, ...field }) => (
-              <Input
-                {...field}
-                accept={PROFILE_PHOTO_ACCEPT}
-                className="h-auto min-h-11"
-                disabled={pending}
-                name="photo"
-                onChange={(event) => {
-                  const input = event.currentTarget;
-                  const file = input.files?.[0];
-                  if (file && file.size > PROFILE_PHOTO_MAX_BYTES) {
-                    input.value = "";
-                    setFileError("Choose an image up to 768 KiB.");
-                  } else setFileError(undefined);
-                }}
-                required
-                type="file"
-              />
-            )}
-          </FormField>
-          <p className="text-sm text-muted-foreground">
-            JPEG, PNG, or WebP, up to 768 KiB.
-          </p>
-          <Button type="submit" disabled={pending}>
-            {hasPhoto ? "Replace picture" : "Upload picture"}
+            Remove picture
           </Button>
         </form>
-        {hasPhoto && (
-          <form action={action}>
-            <input type="hidden" name="intent" value="remove" />
-            <Button type="submit" variant="outline" disabled={pending}>
-              Remove picture
-            </Button>
-          </form>
+      )}
+      <div aria-live="polite" className="max-w-56 text-xs">
+        {pending && <output className="block">Updating picture…</output>}
+        {!pending && fileError && (
+          <p className="text-destructive" role="alert">
+            {fileError}
+          </p>
         )}
-        {pending && (
-          <output className="block text-sm">Updating profile picture…</output>
-        )}
-        {!pending && state.status === "error" && (
-          <p role="alert" className="text-sm text-destructive">
+        {!pending && !fileError && state.status === "error" && (
+          <p className="text-destructive" role="alert">
             {state.message}
           </p>
         )}
-        {!pending && state.status === "saved" && (
-          <output className="block text-sm">{state.message}</output>
+        {!pending && !fileError && state.status === "saved" && (
+          <output className="block text-success-foreground">
+            {state.message}
+          </output>
         )}
-      </FormSection>
+      </div>
     </div>
   );
 }

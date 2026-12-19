@@ -1,3 +1,4 @@
+import { Eye, Lock } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
@@ -8,6 +9,7 @@ import { listMyAssignedPatients } from "@/features/care-assignments/server/assig
 import { reportServerError } from "@/server/report-server-error";
 import { BrowserTime } from "@/shared/components/browser-time";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
+import { cn } from "@/shared/lib/utils";
 import {
   doctorMedicalNotesPath,
   doctorPatientMedicalNotesPath,
@@ -75,20 +77,41 @@ function NoteHistory({
       {rows.map((row) => (
         <article
           key={row.id}
-          className="min-w-0 space-y-2 rounded-xl border bg-card p-4 sm:p-6"
+          className="min-w-0 space-y-3 rounded-2xl border bg-card p-5 shadow-card sm:p-6"
         >
-          <h3 className="wrap-anywhere font-semibold">{row.title}</h3>
-          <p className="wrap-anywhere text-sm text-muted-foreground">
-            {row.author} · <BrowserTime instant={row.createdAt.toISOString()} />
+          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+            <div className="min-w-0 space-y-1">
+              <h3 className="wrap-anywhere text-dms-card-heading">
+                {row.title}
+              </h3>
+              <p className="wrap-anywhere text-muted-foreground text-sm">
+                {row.author} ·{" "}
+                <BrowserTime instant={row.createdAt.toISOString()} />
+              </p>
+            </div>
+            {typeof row.visibleToPatient === "boolean" && (
+              <p
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium text-dms-caption",
+                  row.visibleToPatient
+                    ? "bg-information-soft text-information-foreground"
+                    : "bg-neutral-soft text-neutral-foreground",
+                )}
+              >
+                {row.visibleToPatient ? (
+                  <Eye aria-hidden="true" className="size-3.5" />
+                ) : (
+                  <Lock aria-hidden="true" className="size-3.5" />
+                )}
+                {row.visibleToPatient
+                  ? "Shared with patient"
+                  : "Private clinical note"}
+              </p>
+            )}
+          </div>
+          <p className="wrap-anywhere whitespace-pre-wrap border-t pt-3 text-dms-body">
+            {row.content}
           </p>
-          {typeof row.visibleToPatient === "boolean" && (
-            <p className="text-sm font-medium">
-              {row.visibleToPatient
-                ? "Shared with patient"
-                : "Private clinical note"}
-            </p>
-          )}
-          <p className="wrap-anywhere whitespace-pre-wrap">{row.content}</p>
         </article>
       ))}
       {(page > 1 || hasNext) && (
@@ -176,7 +199,7 @@ export async function DoctorPatientMedicalNotes({
     <div className="space-y-6">
       {back}
       {page === 1 ? (
-        <section className="rounded-xl border bg-card p-4 sm:p-6">
+        <section className="rounded-2xl border bg-card p-5 shadow-card sm:p-6">
           <MedicalNoteForm
             key={patientId}
             patientId={patientId}
