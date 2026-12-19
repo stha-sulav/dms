@@ -488,9 +488,17 @@ function SiteHeader() {
             </a>
           ))}
         </nav>
-        <Link href="/login" className={button({ size: "action" })}>
-          Sign in
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/register"
+            className={button({ variant: "outline", size: "action" })}
+          >
+            Create account
+          </Link>
+          <Link href="/login" className={button({ size: "action" })}>
+            Sign in
+          </Link>
+        </div>
       </div>
     </header>
   );
@@ -561,49 +569,6 @@ function Faq() {
         ))}
       </div>
     </Section>
-  );
-}
-
-function CallToAction() {
-  return (
-    <section className="bg-card py-12 lg:py-[4.5rem]">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6">
-        <div className="flex flex-col items-start justify-between gap-6 rounded-3xl bg-primary p-8 text-primary-foreground lg:flex-row lg:items-center lg:p-12">
-          <div className="flex max-w-xl flex-col gap-2">
-            <h2 className="font-bold font-heading text-[1.75rem] leading-9 tracking-tight">
-              Ready for calmer, clearer diabetes care?
-            </h2>
-            <p className="text-primary-foreground/85">
-              Create your patient account and start tracking your daily health
-              today.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              href="/register"
-              className={button({
-                variant: "outline",
-                size: "action",
-                className:
-                  "border-transparent bg-card px-6 text-foreground hover:bg-card/90 hover:text-foreground",
-              })}
-            >
-              Create account
-            </Link>
-            <Link
-              href="/login"
-              className={button({
-                size: "action",
-                className:
-                  "border border-primary-foreground/40 px-6 hover:bg-primary-foreground/10",
-              })}
-            >
-              Sign in
-            </Link>
-          </div>
-        </div>
-      </div>
-    </section>
   );
 }
 
@@ -681,7 +646,6 @@ export function LandingPage() {
           <CardGrid items={ROLES} className="sm:grid-cols-2 lg:grid-cols-4" />
         </Section>
         <Faq />
-        <CallToAction />
       </main>
       <SiteFooter />
     </div>
