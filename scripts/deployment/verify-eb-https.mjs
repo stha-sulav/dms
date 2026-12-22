@@ -14,6 +14,14 @@ const lineage = `/etc/letsencrypt/live/${publicIp}`;
 const challenge = "/.well-known/acme-challenge/dms-fixture";
 const prebuild = ".platform/hooks/prebuild/10-dms-https.sh";
 const configure = "/etc/dms-eb-https/configure";
+const proxyBuffers = [
+  "proxy_buffer_size 32k;",
+  "proxy_buffers 8 32k;",
+  "proxy_busy_buffers_size 64k;",
+];
+const loginCookies = Array.from({ length: 6 }, (_, index) => (
+  `fixture-${index}=${"x".repeat(3500)}; Path=/; Secure; HttpOnly; SameSite=Lax`
+));
 
 assert.ok(process.platform === "linux" && process.cwd() === "/release" && process.getuid() === 0,
   "Run the HTTPS fixture in the Docker verification stage");
@@ -45,6 +53,7 @@ function request(path, { tls = false, method = "GET" } = {}) {
     const req = send({
       hostname: "127.0.0.1", path, method, agent: false,
       port: tls ? 443 : 80,
+      maxHeaderSize: 32 * 1024,
       ...(tls && {
         ca: readFileSync(`${lineage}/fullchain.pem`),
         checkServerIdentity: (_, cert) => checkServerIdentity(publicIp, cert),
@@ -65,7 +74,7 @@ function request(path, { tls = false, method = "GET" } = {}) {
         for await (const chunk of response) chunks.push(chunk);
         resolve({
           status: response.statusCode, location: response.headers.location,
-          body: Buffer.concat(chunks).toString(),
+          body: Buffer.concat(chunks).toString(), cookies: response.headers["set-cookie"],
         });
       } catch (error) {
         reject(error);
@@ -78,6 +87,10 @@ function request(path, { tls = false, method = "GET" } = {}) {
 }
 
 verifyPlatformFiles(".platform");
+assert.equal(
+  readFileSync(".platform/nginx/conf.d/dms-proxy-buffers.conf", "utf8"),
+  `${proxyBuffers.join("\n")}\n`,
+);
 run(prebuild);
 run(".platform/confighooks/prebuild/10-dms-https.sh");
 writeFileSync(`/var/www/certbot${challenge}`, "challenge-fixture");
@@ -120,6 +133,9 @@ http {
 `);
 
 const upstream = createServer((req, res) => {
+  if (req.method === "POST" && req.url === "/login") {
+    res.setHeader("Set-Cookie", loginCookies);
+  }
   res.end(JSON.stringify({ url: req.url, headers: req.headers }));
 });
 upstream.listen(8080, "127.0.0.1");
@@ -154,6 +170,13 @@ try {
     env: { ...process.env, PATH: `${stubBin}:${process.env.PATH}` },
     stdio: "inherit",
   });
+  const nginxConfig = execFileSync("nginx", ["-T"], { encoding: "utf8" });
+  const bufferDirectives = nginxConfig.match(
+    /^[ \t]*proxy_(?:buffer_size|buffers|busy_buffers_size)[ \t]+[^;]+;/gm,
+  );
+  assert.deepEqual(bufferDirectives?.map((directive) => directive.trim()), proxyBuffers,
+    "Each proxy buffer setting must appear once in the loaded configuration");
+  assert.match(nginxConfig, /^[ \t]*proxy_buffering[ \t]+off;/m);
 
   // A successful master signal precedes the new workers binding the TLS port.
   let secure;
@@ -176,6 +199,10 @@ try {
   assert.equal(proxied.headers["x-forwarded-for"], "127.0.0.1");
   assert.equal(proxied.headers["x-real-ip"], "127.0.0.1");
   assert.equal(proxied.headers.forwarded, undefined);
+  // The synthetic Set-Cookie headers total over 20 KiB, below the 32 KiB buffer.
+  const login = await request("/login", { tls: true, method: "POST" });
+  assert.equal(login.status, 200);
+  assert.deepEqual(login.cookies, loginCookies);
   const redirect = await request("//untrusted.invalid/login?next=%2Fpatient");
   assert.equal(redirect.status, 308);
   assert.equal(redirect.location, `https://${publicIp}//untrusted.invalid/login?next=%2Fpatient`);
@@ -199,4 +226,4 @@ try {
   upstream.close();
   if (statSync("/run/dms-nginx-test.pid", { throwIfNoEntry: false })) run("nginx", "-s", "quit");
 }
-console.log("Elastic Beanstalk HTTPS, HTTP fallback, ACME, and renewal unit checks passed.");
+console.log("Elastic Beanstalk HTTPS, proxy buffers, HTTP fallback, ACME, and renewal unit checks passed.");

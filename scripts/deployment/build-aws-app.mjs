@@ -45,6 +45,7 @@ const platformFiles = [
   "https/listener.conf",
   "https/redirect.inc",
   "nginx/conf.d/dms-https.conf",
+  "nginx/conf.d/dms-proxy-buffers.conf",
   "nginx/conf.d/elasticbeanstalk/dms-http.conf",
 ];
 const sourceExtensions = new Set([".ts", ".tsx", ".mjs", ".css", ".ico"]);

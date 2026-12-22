@@ -62,14 +62,21 @@ sudo /opt/certbot/bin/certbot certificates
 sudo systemctl list-timers --all
 ```
 
+### Nginx proxy buffers
+
+The deployment ZIP includes `.platform/nginx/conf.d/dms-proxy-buffers.conf`. Beanstalk loads it at Nginx's `http` scope. It sets `proxy_buffer_size 32k`, `proxy_buffers 8 32k`, and `proxy_busy_buffers_size 64k` to accommodate large sign-in response headers. The HTTPS location keeps `proxy_buffering off` for streaming responses. The ZIP verification checks the extracted file, checks that each setting appears once in the loaded configuration, and passes over 20 KiB of synthetic `Set-Cookie` headers through HTTPS.
+
+Before uploading the first bundle with this change, locate the manual buffer settings with the `nginx -T` check below. Back up any separate manual configuration and remove its three buffer directives before deployment. If the manual settings are already in `/etc/nginx/conf.d/dms-proxy-buffers.conf`, the bundle supplies the same path. Keep the three settings in that single drop-in to avoid duplicate directives or overrides.
+
 ## Upload and verify
 
 1. In the AWS Console, select **US East (N. Virginia)** → **Elastic Beanstalk** → **Environments** → **Dms-app-env**. Record the current application version for rollback if it appears in the version list.
 2. Choose **Upload and deploy**. Select `dms-app.zip`, enter a unique version label such as `dms-standalone-2026-12-22-1`, and choose **Deploy**. Wait for the deploy event to complete and the environment to return to healthy.
-3. On the instance, check that Nginx and the timer are ready and place a temporary, public ACME test token.
+3. On the instance, check that Nginx and the timer are ready and place a temporary, public ACME test token. In the `nginx -T` output, confirm each of the three buffer directives appears once with the values above, under `dms-proxy-buffers.conf`, and that the HTTPS listener includes `proxy_buffering off`.
 
    ```bash
    sudo nginx -t
+   sudo nginx -T 2>&1 | grep -E '^# configuration file |^[[:space:]]*proxy_(buffer_size|buffers|busy_buffers_size|buffering)[[:space:]]'
    sudo systemctl is-active nginx dms-https-renew.timer
    sudo systemctl list-timers --all dms-https-renew.timer
    printf 'dms-acme-probe\n' | sudo install -m 0644 /dev/stdin /var/www/certbot/.well-known/acme-challenge/dms-acme-probe
@@ -115,6 +122,8 @@ Open **Elastic Beanstalk** → **Applications** → **dms-app** → **Applicatio
 
 Prefer an earlier version that includes this HTTPS packaging. If the previous bundle predates it, the owner must restore the saved manual Nginx configuration and its associated HTTP ACME and HTTPS enforcement rules before resuming public authentication. Validate with `sudo nginx -t`, reload Nginx, and repeat the HTTP and HTTPS checks.
 
+If the rollback bundle predates the proxy buffer drop-in, check the loaded settings before testing sign-in. Restore the documented drop-in if the settings are absent, then validate and reload Nginx.
+
 For a later release, rerun `npm.cmd run build:aws`, check its checksum, and upload the newly generated ZIP with a new version label. The command updates the two app files after a successful build. It leaves migration packages alone. [Deploying application versions](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/using-features.deploy-existing-version.html)
 
 ## Troubleshooting and cleanup
@@ -124,6 +133,7 @@ For a later release, rerun `npm.cmd run build:aws`, check its checksum, and uplo
 | Docker or Buildx unavailable | Start Docker Desktop, check `docker version` and `docker buildx version`, and confirm the server runs Linux containers. |
 | Public download fails | Check access to the public inputs listed above. The app build itself runs offline. If `src/app/layout.tsx` changes Google font families or weights, update the matching query list in `aws-build-inputs.mjs`. |
 | ZIP or Sharp check fails | Read the failed build step. It checks extraction, x86-64 ELF headers, shared libraries, and an actual WebP resize before publishing. |
+| Login returns 502 and Nginx reports `upstream sent too big header` | Verify that the deployed ZIP contains `dms-proxy-buffers.conf` and use the upload verification commands to check the active settings and look for overrides. |
 | Beanstalk returns 502 | Check **Events** and request logs under **Logs**. Confirm `HOSTNAME`, platform `PORT`, and the Procfile. |
 | RDS connection fails | Check private connectivity, the RDS DNS name, the bundled CA, and the `DATABASE_URL` parameter mapping. Avoid printing credentials in logs. |
 | Login or renew fails | Check HTTPS, forwarded host and scheme, supplied environment settings, Cognito app-client settings, and instance-role permissions. |
