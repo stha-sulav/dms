@@ -1,7 +1,7 @@
-import { reportServerError } from "@/server/report-server-error";
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import { unstable_rethrow } from "next/navigation";
 import { getDirectoryCognito } from "@/features/admin-users/server/cognito-admin";
 import {
   DIRECTORY_GROUP_CONCURRENCY,
@@ -9,6 +9,7 @@ import {
   readDirectoryCandidates,
   withDirectoryDeadline,
 } from "@/features/admin-users/server/cognito-directory-candidates";
+import { reportServerError } from "@/server/report-server-error";
 import type {
   AccountOption,
   AssignmentPage,
@@ -49,6 +50,7 @@ async function readAsAdmin<T>(
         cognito && refs ? await read(refs, cognito) : { status: "unavailable" };
     }
   } catch (error) {
+    unstable_rethrow(error);
     reportServerError("Load assignment directory failed", error);
     result = { status: "unavailable" };
   }

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { io } from "next/cache";
 import { cookies } from "next/headers";
 import { cache } from "react";
 import { professionalProvisioningEnabled } from "@/features/admin-users/server/professional-provisioning";
@@ -71,6 +72,9 @@ async function inspectSession(
   if (!session || !refresh) return { status: "signed-out" } as const;
   const key = readSessionKey();
   if (!key) return { status: "unavailable" } as const;
+  // Runtime prefetch can read cookies. Session expiry and Cognito checks
+  // must wait for the request's dynamic render.
+  await io();
   const metadata = readSessionMetadata({ access, id, refresh, session }, key);
   if (!metadata) return { status: "signed-out" } as const;
 

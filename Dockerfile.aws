@@ -1,0 +1,89 @@
+FROM node:26.14.0-bookworm-slim AS node-distribution
+
+FROM amazonlinux:2023 AS runtime-base
+RUN dnf install -y libstdc++ libgcc libatomic ca-certificates && dnf clean all
+COPY --from=node-distribution /usr/local/bin/node /usr/local/bin/node
+RUN test "$(node --version)" = v26.14.0
+
+FROM runtime-base AS npm-base
+COPY --from=node-distribution /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
+ENV NEXT_TELEMETRY_DISABLED=1 AWS_EC2_METADATA_DISABLED=true
+
+# Only public inputs are fetched here. No application source enters these stages.
+FROM npm-base AS npm-download
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN node -e 'const lock = require("./package-lock.json"); for (const item of Object.values(lock.packages)) { if (item.resolved && (new URL(item.resolved).origin !== "https://registry.npmjs.org" || !item.integrity)) throw Error("Expected an integrity-locked public npm dependency"); }' \
+    && npm ci --include=dev --include=optional --ignore-scripts --no-audit --no-fund --cache /npm-cache
+
+FROM runtime-base AS public-inputs
+WORKDIR /inputs
+COPY scripts/deployment/aws-build-inputs.mjs ./
+RUN node aws-build-inputs.mjs download
+
+FROM npm-base AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY --from=npm-download /npm-cache /npm-cache
+RUN --network=none npm ci --include=dev --include=optional --offline --no-audit --no-fund --cache /npm-cache
+COPY next.config.ts tsconfig.json biome.json Procfile ./
+COPY src ./src
+COPY public ./public
+COPY scripts/deployment ./scripts/deployment
+RUN --network=none npm run typecheck \
+    && ./node_modules/.bin/biome check --vcs-enabled=false --formatter-enabled=false --assist-enabled=false src/app/api/health/route.ts src/db/database-url.ts src/db/database-url.test.ts src/db/index.ts scripts/deployment/*.mjs package.json
+RUN --network=none node --import tsx --import ./src/features/auth/server/session-test-setup.mjs --test \
+    src/db/database-url.test.ts \
+    src/features/auth/server/registration.test.ts \
+    src/features/auth/server/email-verification.test.ts \
+    src/features/auth/server/password-recovery.test.ts \
+    src/features/auth/server/session.test.ts \
+    src/features/authorization/role-policy.test.ts \
+    src/features/users/server/profile-photo-image.test.ts
+COPY --from=public-inputs /inputs/.build-inputs/fonts ./.build-inputs/fonts
+COPY --from=public-inputs /inputs/.build-inputs/google-fonts.cjs ./.build-inputs/google-fonts.cjs
+RUN --network=none node scripts/deployment/aws-build-inputs.mjs build
+
+FROM runtime-base AS package
+RUN dnf install -y findutils sed zip && dnf clean all
+WORKDIR /bundle
+COPY --from=build /app/.next/standalone/ ./
+COPY --from=build /app/.next/static/ ./.next/static/
+COPY --from=build /app/public/ ./public/
+COPY --from=build /app/Procfile /tmp/Procfile
+COPY .platform/ ./.platform/
+COPY --from=public-inputs /inputs/.build-inputs/us-east-1-bundle.pem ./certificates/us-east-1-bundle.pem
+# Include the complete Linux Sharp packages even when Next's trace is incomplete.
+COPY --from=build /app/node_modules/sharp/ ./node_modules/sharp/
+COPY --from=build /app/node_modules/@img/sharp-linux-x64/ ./node_modules/@img/sharp-linux-x64/
+COPY --from=build /app/node_modules/@img/sharp-libvips-linux-x64/ ./node_modules/@img/sharp-libvips-linux-x64/
+COPY --from=build /app/node_modules/@img/colour/ ./node_modules/@img/colour/
+COPY --from=build /app/node_modules/detect-libc/ ./node_modules/detect-libc/
+COPY --from=build /app/node_modules/semver/ ./node_modules/semver/
+RUN --network=none tr -d '\r' < /tmp/Procfile > Procfile \
+    && find .platform -type f -exec sed -i 's/\r$//' {} + \
+    && chmod 0755 .platform/https/configure .platform/https/install \
+        .platform/hooks/*/*.sh .platform/confighooks/*/*.sh \
+    && mkdir /out \
+    && zip -q -r -y /out/dms-app.zip . \
+    && test "$(stat -c %s /out/dms-app.zip)" -le 500000000 \
+    && cd /out && sha256sum dms-app.zip > dms-app.zip.sha256
+
+FROM runtime-base AS verify
+RUN dnf install -y nginx openssl systemd unzip util-linux && dnf clean all
+WORKDIR /release
+COPY --from=package /out/ /out/
+COPY scripts/deployment/verify-aws-app.mjs /tmp/verify-aws-app.mjs
+COPY scripts/deployment/dashboard-smoke-fixtures.mjs scripts/deployment/verify-authenticated-dashboards.mjs /tmp/
+COPY scripts/deployment/verify-eb-https.mjs /tmp/verify-eb-https.mjs
+RUN --network=none cd /out && sha256sum -c dms-app.zip.sha256 \
+    && unzip -tq dms-app.zip && unzip -q dms-app.zip -d /release \
+    && chown -hR 1000:1000 /release
+RUN --network=none node /tmp/verify-eb-https.mjs
+USER 1000:1000
+RUN --network=none node /tmp/verify-aws-app.mjs
+RUN --network=none node /tmp/verify-authenticated-dashboards.mjs
+
+FROM scratch AS artifact
+COPY --from=verify /out/ /

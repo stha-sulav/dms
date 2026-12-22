@@ -1,6 +1,6 @@
 # Owner database verification for Task 1.14
 
-All commands on this page are for the owner. They are prepared and unexecuted. Use only the explicitly separate disposable targets below. The existing development database contains additional accounts and is outside the seed and integrity procedure. Run PostgreSQL commands from the repository root where paths are relative.
+This procedure records the Task 1.14 schema baseline. For current installations, use the [owner migration procedure](professional-provisioning.md#owner-migration-and-verification), which includes the journaled 0009 correction. The original commands below use separate disposable databases and run from the repository root.
 
 ## Clean synthetic fixture and rollback verification
 

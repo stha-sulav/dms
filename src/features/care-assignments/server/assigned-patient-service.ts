@@ -1,6 +1,6 @@
-import { reportServerError } from "@/server/report-server-error";
 import "server-only";
 
+import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import { protectedDirectoryReferences } from "@/features/admin-users/server/admin-user-reference";
 import { getDirectoryCognito } from "@/features/admin-users/server/cognito-admin";
@@ -10,6 +10,7 @@ import {
 } from "@/features/admin-users/server/cognito-directory-candidates";
 import { getProviderRecordAccess } from "@/features/authorization/server/patient-record-access";
 import { readSessionKey } from "@/server/config/session-config";
+import { reportServerError } from "@/server/report-server-error";
 import type {
   AssignedPatientDetail,
   AssignedPatientPage,
@@ -97,6 +98,7 @@ export async function listMyAssignedPatients(
       next,
     };
   } catch (error) {
+    unstable_rethrow(error);
     reportServerError("Load assigned patient information failed", error);
     return { status: "unavailable" };
   }
@@ -152,6 +154,7 @@ export async function getMyAssignedPatientOverview(
       },
     };
   } catch (error) {
+    unstable_rethrow(error);
     reportServerError("Load assigned patient information failed", error);
     return { status: "unavailable" };
   }

@@ -28,12 +28,9 @@ async function checkConnection() {
     console.log(`Total tables: ${tables.rows.length}`);
 
     const installed = new Set(tables.rows.map(({ table_name }) => table_name));
-    const expected = [
-      ...Object.values(schema)
-        .filter((entry) => is(entry, Table))
-        .map(getTableName),
-      "public_patient_provisioning",
-    ];
+    const expected = Object.values(schema)
+      .filter((entry) => is(entry, Table))
+      .map(getTableName);
     const missing = expected.filter((name) => !installed.has(name));
     if (missing.length) {
       console.error(

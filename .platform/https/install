@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+
+source_dir="$(dirname -- "$0")"
+state=/etc/dms-eb-https
+
+install -d -m 0755 "$state" "$state/available" /var/www/certbot/.well-known/acme-challenge
+install -m 0644 "$source_dir"/listener.conf "$source_dir"/redirect.inc "$state/available/"
+install -m 0755 "$source_dir/configure" "$state/configure"
+install -m 0644 "$source_dir"/dms-https-renew.{service,timer} /etc/systemd/system/
+"$state/configure"

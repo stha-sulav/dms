@@ -1,0 +1,11 @@
+[Unit]
+Description=Renew the DMS Let's Encrypt IP certificate when needed
+ConditionFileIsExecutable=/opt/certbot/bin/certbot
+ConditionPathExists=/etc/letsencrypt/renewal/32.194.100.19.conf
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0022
+ExecStart=/opt/certbot/bin/certbot renew --non-interactive --cert-name 32.194.100.19 --no-directory-hooks --deploy-hook "/etc/dms-eb-https/configure reload"

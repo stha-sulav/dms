@@ -17,21 +17,25 @@ The schema leaves existing account and medical rows intact. The transition trigg
 
 ### Owner migration and verification
 
-Use a backup and an owner-controlled database connection with `DATABASE_URL` configured. Review [migration 0005](../drizzle/0005_professional_provisioning.sql) and confirm the current journal and standalone 0003 history before running these commands from the repository root. Use a synthetic seeded database for the integrity script. It checks exact demo fixture counts and rolls back its writes.
+Use a backup and an owner-controlled database connection with `DATABASE_URL` configured. Review [migration 0005](../drizzle/0005_professional_provisioning.sql) and the [patient provisioning correction](../drizzle/0009_public_patient_provisioning.sql) before running these commands from the repository root. Migration 0009 handles fresh databases and databases with a compatible standalone 0003 table.
 
 ```powershell
 npm run db:migrate
-psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT to_regclass('public.professional_provisioning_operations'), to_regclass('public.professional_verification_contexts');"
+psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT to_regclass('public.professional_provisioning_operations'), to_regclass('public.professional_verification_contexts'), to_regclass('public.public_patient_provisioning');"
 psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.professional_provisioning_operations'::regclass AND NOT tgisinternal ORDER BY tgname;"
-psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/database/integrity.sql
 ```
 
-Confirm both tables and the `trg_professional_transition` and `trg_updated_at` triggers. Compare account and clinical row counts and stable record IDs with the pre-migration inventory before reopening traffic.
+Confirm all three tables and the `trg_professional_transition` and `trg_updated_at` triggers. On an upgrade, compare account, clinical, and provisioning records with the pre-migration inventory before reopening traffic.
 
-On a fresh database, apply the same main journal command and apply standalone 0003 once as shown below. Record 0003 separately in the deployment history. An existing deployment that already applied 0003 skips this command. Migrations 0002 and 0004 remain in the main journal.
+If Drizzle Kit exits during 0009 without displaying the PostgreSQL error, run this diagnostic on the intended database during the migration window. It displays the PostgreSQL error and rolls back the transaction. Compare any reported mismatch with the historical SQL before retrying the journaled migration.
 
 ```powershell
-psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/database/0003-public-patient-provisioning.sql
+psql -X "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -c BEGIN -f drizzle/0009_public_patient_provisioning.sql -c ROLLBACK
+```
+
+On a separate disposable database, apply the main journal with `npm run db:migrate` before running the synthetic fixture and integrity checks. The integrity script checks exact demo fixture counts and rolls back its writes.
+
+```powershell
 npm run db:seed
 psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/database/integrity.sql
 ```

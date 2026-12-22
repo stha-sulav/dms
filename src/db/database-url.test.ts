@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { requireDatabaseUrl } from "./database-url";
+import { fileURLToPath } from "node:url";
+import { databaseConnectionOptions, requireDatabaseUrl } from "./database-url";
 
 test("database configuration accepts PostgreSQL URLs with encoded credentials and TLS options", () => {
   const url =
@@ -10,6 +12,37 @@ test("database configuration accepts PostgreSQL URLs with encoded credentials an
     requireDatabaseUrl("postgres://localhost/dms"),
     "postgres://localhost/dms",
   );
+});
+
+test("RDS options explicitly supply the CA and remove the URL TLS option", () => {
+  const caFile = fileURLToPath(import.meta.url);
+  const base = "postgresql://synthetic:p%40ss@db.example.test:5432/dms";
+  assert.deepEqual(
+    databaseConnectionOptions(`${base}?sslmode=verify-full&application_name=dms`, caFile),
+    {
+      connectionString: `${base}?application_name=dms`,
+      ssl: { ca: readFileSync(caFile, "utf8"), rejectUnauthorized: true },
+    },
+  );
+  assert.deepEqual(databaseConnectionOptions(base, undefined), { connectionString: base });
+});
+
+test("RDS options reject unsafe TLS modes and overrides before reading a CA", () => {
+  for (const query of [
+    "sslmode=disable",
+    "sslmode=require",
+    "sslmode=verify-full&sslmode=disable",
+    "sslmode=verify-full&ssl=false",
+    "sslmode=verify-full&sslrootcert=other.pem",
+    "sslmode=verify-full&SSLMode=disable",
+    "sslmode=verify-full&uselibpqcompat=true",
+    "sslmode=verify-full&host=other.example.test",
+  ]) {
+    assert.throws(
+      () => databaseConnectionOptions(`postgresql://synthetic@db.example.test/dms?${query}`, "missing-ca.pem"),
+      { message: "RDS requires DATABASE_URL with sslmode=verify-full and no TLS or host overrides" },
+    );
+  }
 });
 
 test("database configuration rejects missing or blank values", () => {

@@ -1,6 +1,6 @@
-import { reportServerError } from "@/server/report-server-error";
 import "server-only";
 
+import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import { protectedDirectoryReferences } from "@/features/admin-users/server/admin-user-reference";
 import { getDirectoryCognito } from "@/features/admin-users/server/cognito-admin";
@@ -10,6 +10,7 @@ import {
 } from "@/features/admin-users/server/cognito-directory-candidates";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
 import { readSessionKey } from "@/server/config/session-config";
+import { reportServerError } from "@/server/report-server-error";
 import type { CareTeamPage } from "../care-team-types";
 import { eligibleAssignmentAccounts } from "./assignment-eligibility";
 import { assignmentKeysetSchema } from "./assignment-references";
@@ -117,6 +118,7 @@ export async function listMyCareTeam(
       next,
     };
   } catch (error) {
+    unstable_rethrow(error);
     reportServerError("Load care team failed", error);
     return { status: "unavailable" };
   }

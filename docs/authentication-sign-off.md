@@ -58,6 +58,8 @@ The six checked-in columns match the owner-reported live column list. Profile lo
 
 ### Migration history and installation
 
+This section records the original cutover. For current installations, use the [owner migration procedure](professional-provisioning.md#owner-migration-and-verification), which includes the journaled 0009 correction.
+
 0002 is the last entry in `drizzle/meta/_journal.json`. It drops the user email and phone columns, legacy role/status columns, associated constraints and indexes, and the two enum types. It allows NULL subjects and clears only deterministic demo placeholders matched by both the known demo ID and expected placeholder. The user UUIDs and all foreign keys are preserved. The owner reports preservation of the development application records. This audit did not compare live rows or snapshots.
 
 0003 creates `public.public_patient_provisioning` with `user_pool_id text NOT NULL`, `cognito_sub uuid NOT NULL`, and `completed_at timestamptz NOT NULL DEFAULT now()`. Its composite primary key is `(user_pool_id, cognito_sub)`. No foreign key is needed because the completion can be recorded before an application profile exists. The SQL is additive and can run in an owner-managed transaction. The migration statement itself is intended to run once. Runtime completion inserts are retry-safe.

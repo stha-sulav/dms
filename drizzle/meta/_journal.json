@@ -57,6 +57,13 @@
       "when": 1797500640772,
       "tag": "0008_cognito_profile_cutover",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797927907766,
+      "tag": "0009_public_patient_provisioning",
+      "breakpoints": true
     }
   ]
 }

@@ -19,6 +19,8 @@
 
 # production
 /build
+/artifacts/aws/
+/.dms-aws-build-*/
 
 # misc
 .DS_Store
@@ -40,3 +42,5 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+.dms-*

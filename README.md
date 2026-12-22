@@ -24,9 +24,13 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
 | `npm run build` | Create a production build. |
 | `npm run start` | Serve the production build locally. |
 
-The app uses `next/font/google` for Geist and Geist Mono. The production build downloads the fonts and serves them with the built app.
+The app uses `next/font/google` for Instrument Sans, Plus Jakarta Sans, and Red Hat Mono. The production build includes the fonts in the app's static assets.
 
-For a fresh, owner-managed PostgreSQL database, apply the journaled Drizzle migrations with `npm run db:migrate` and apply the standalone 0003 SQL once. Record standalone 0003 separately in the deployment migration history. The current schema has 15 Drizzle application tables and the patient provisioning completion table. See the [owner migration procedure](docs/professional-provisioning.md#owner-migration-and-verification).
+For a fresh, owner-managed PostgreSQL database, run `npm run db:migrate` to apply all nine registered migrations and create all 16 application tables. Migration 0009 creates the patient provisioning completion table or validates the table created by historical standalone 0003 and keeps its records. See the [owner migration procedure](docs/professional-provisioning.md#owner-migration-and-verification).
+
+## Elastic Beanstalk source bundle
+
+Run `npm.cmd run build:aws` in Windows PowerShell with Docker Desktop running. Upload `artifacts/aws/dms-app.zip` to the existing Elastic Beanstalk Node.js environment. See the [Elastic Beanstalk deployment guide](docs/deployment/aws-elastic-beanstalk.md).
 
 ## Administrator user directory
 

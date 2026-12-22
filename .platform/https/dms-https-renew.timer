@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the DMS IP certificate for renewal three times daily
+
+[Timer]
+OnCalendar=*-*-* 00/8:00:00 UTC
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

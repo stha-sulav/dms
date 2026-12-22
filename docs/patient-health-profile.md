@@ -37,9 +37,9 @@ Draft values stay in the form's memory and are submitted only at the final step.
 
 ## Owner migration procedure
 
-1. Use the owner-managed AWS Academy Learner Lab test database with synthetic records. Take the usual backup and inspect the deployed history. Confirm that the main history contains `0002_cognito_user_identity` and that the standalone `0003-public-patient-provisioning.sql` has been applied. For a fresh database, follow the README for those prerequisites.
+1. Use the owner-managed AWS Academy Learner Lab test database with synthetic records. Take the usual backup and inspect the deployed history. For a fresh database, follow the migration procedure in the README.
 2. Review [migration 0004](../drizzle/0004_patient_health_onboarding.sql). It adds a nullable column and a check constraint, with no backfill. Verify the intended database connection in the owner-controlled environment and schedule the schema change before releasing the new app code.
-3. From the checkout root, run `npm run db:migrate` with the owner-managed database configuration. This applies 0004 through the main Drizzle journal. Standalone 0003 has its own deployment history, so the main journal deliberately skips index 3.
+3. From the checkout root, run `npm run db:migrate` with the owner-managed database configuration. The main journal applies 0004 and later pending migrations, including 0009 for the patient provisioning completion table.
 4. In the same database, verify the new column and constraint and check that existing completion values are still null immediately after migration. Compare pre- and post-migration counts and relationship checks with the owner baseline. Deploy the feature only after the schema verification.
 
 ```sql

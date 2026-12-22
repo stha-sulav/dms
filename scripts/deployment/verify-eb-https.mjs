@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync,
+} from "node:fs";
+import { createServer, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { join } from "node:path";
+import { checkServerIdentity } from "node:tls";
+
+const publicIp = "32.194.100.19";
+const lineage = `/etc/letsencrypt/live/${publicIp}`;
+const challenge = "/.well-known/acme-challenge/dms-fixture";
+const prebuild = ".platform/hooks/prebuild/10-dms-https.sh";
+const configure = "/etc/dms-eb-https/configure";
+
+assert.ok(process.platform === "linux" && process.cwd() === "/release" && process.getuid() === 0,
+  "Run the HTTPS fixture in the Docker verification stage");
+
+function run(command, ...args) {
+  execFileSync(command, args, { stdio: "inherit" });
+}
+
+function verifyPlatformFiles(directory) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      verifyPlatformFiles(path);
+    } else {
+      assert.ok(entry.isFile(), `Unexpected platform entry: ${path}`);
+      const bytes = readFileSync(path);
+      assert.ok(!bytes.includes(13), `Expected Linux line endings: ${path}`);
+      if (bytes.subarray(0, 2).toString() === "#!") {
+        assert.equal(statSync(path).mode & 0o777, 0o755, `Expected executable: ${path}`);
+        run("bash", "-n", path);
+      }
+    }
+  }
+}
+
+function request(path, { tls = false, method = "GET" } = {}) {
+  return new Promise((resolve, reject) => {
+    const send = tls ? httpsRequest : httpRequest;
+    const req = send({
+      hostname: "127.0.0.1", path, method, agent: false,
+      port: tls ? 443 : 80,
+      ...(tls && {
+        ca: readFileSync(`${lineage}/fullchain.pem`),
+        checkServerIdentity: (_, cert) => checkServerIdentity(publicIp, cert),
+      }),
+      headers: {
+        Host: "untrusted.invalid",
+        Forwarded: "proto=http;host=untrusted.invalid",
+        "X-Forwarded-For": "192.0.2.10",
+        "X-Forwarded-Host": "untrusted.invalid",
+        "X-Forwarded-Proto": tls ? "http" : "https",
+        "X-Forwarded-Port": "9999",
+        "X-Real-IP": "192.0.2.10",
+        Cookie: "synthetic=fixture",
+      },
+    }, async (response) => {
+      try {
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        resolve({
+          status: response.statusCode, location: response.headers.location,
+          body: Buffer.concat(chunks).toString(),
+        });
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.setTimeout(5000, () => req.destroy(new Error("Nginx smoke request timed out")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+verifyPlatformFiles(".platform");
+run(prebuild);
+run(".platform/confighooks/prebuild/10-dms-https.sh");
+writeFileSync(`/var/www/certbot${challenge}`, "challenge-fixture");
+mkdirSync("/opt/certbot/bin", { recursive: true });
+writeFileSync("/opt/certbot/bin/certbot", "#!/bin/bash\nexit 99\n", { mode: 0o755 });
+const renewalService = "/etc/systemd/system/dms-https-renew.service";
+const strictVerify = ["--recursive-errors=no", "verify"];
+run("systemd-analyze", ...strictVerify, renewalService,
+  "/etc/systemd/system/dms-https-renew.timer");
+const invalidService = "/tmp/dms-invalid-renew.service";
+writeFileSync(invalidService, readFileSync(renewalService, "utf8").replace(
+  "ConditionFileIsExecutable=", "ConditionPathIsExecutable=",
+));
+assert.throws(
+  () => execFileSync("systemd-analyze", [...strictVerify, invalidService], {
+    env: { ...process.env, LC_ALL: "C" },
+    encoding: "utf8",
+    stdio: "pipe",
+  }),
+  (error) => error.status !== 0 && /Unknown key name 'ConditionPathIsExecutable'/.test(error.stderr),
+  "systemd must reject an unknown directive even when the service can be loaded",
+);
+run("systemd-analyze", "calendar", "*-*-* 00/8:00:00 UTC");
+
+// Model the platform's HTTP server, WebSocket map and both include contexts.
+writeFileSync("/etc/nginx/nginx.conf", `
+user nginx;
+error_log stderr;
+pid /run/dms-nginx-test.pid;
+events {}
+http {
+    map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+    include /release/.platform/nginx/conf.d/*.conf;
+    server {
+        listen 80 default_server;
+        include /release/.platform/nginx/conf.d/elasticbeanstalk/*.conf;
+        location / { proxy_pass http://127.0.0.1:8080; }
+    }
+}
+`);
+
+const upstream = createServer((req, res) => {
+  res.end(JSON.stringify({ url: req.url, headers: req.headers }));
+});
+upstream.listen(8080, "127.0.0.1");
+await once(upstream, "listening");
+
+run("nginx", "-t");
+run("nginx");
+try {
+  assert.equal((await request("/login", { method: "POST" })).status, 503);
+  assert.equal((await request("/API/HEALTH")).status, 503);
+  const health = await request("/api/health?probe=1");
+  assert.equal(health.status, 200);
+  assert.equal((await request("/api/health", { method: "POST" })).status, 405);
+  assert.equal(JSON.parse(health.body).url, "/api/health?probe=1");
+  assert.equal(JSON.parse(health.body).headers["x-forwarded-proto"], "http");
+  assert.equal(JSON.parse(health.body).headers.cookie, undefined);
+  assert.equal((await request(challenge)).body, "challenge-fixture");
+  assert.equal((await request(`${challenge}-missing`)).status, 404);
+
+  mkdirSync(lineage, { recursive: true });
+  run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-noenc", "-days", "1",
+    "-subj", `/CN=${publicIp}`, "-addext", `subjectAltName=IP:${publicIp}`,
+    "-keyout", `${lineage}/privkey.pem`, "-out", `${lineage}/fullchain.pem`);
+  await assert.rejects(request("/", { tls: true }), { code: "ECONNREFUSED" });
+  run(prebuild);
+  run(prebuild);
+  const stubBin = "/tmp/dms-command-stubs";
+  mkdirSync(stubBin);
+  writeFileSync(`${stubBin}/systemctl`, '#!/bin/bash\n[[ "$*" == "reload nginx" ]] && exec nginx -s reload\n',
+    { mode: 0o755 });
+  execFileSync(configure, ["reload"], {
+    env: { ...process.env, PATH: `${stubBin}:${process.env.PATH}` },
+    stdio: "inherit",
+  });
+
+  // A successful master signal precedes the new workers binding the TLS port.
+  let secure;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    try {
+      secure = await request("/login?next=%2Fpatient", { tls: true });
+      break;
+    } catch (error) {
+      if (error.code !== "ECONNREFUSED") throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  assert.equal(secure?.status, 200);
+  const proxied = JSON.parse(secure.body);
+  assert.equal(proxied.url, "/login?next=%2Fpatient");
+  assert.equal(proxied.headers.host, publicIp);
+  assert.equal(proxied.headers["x-forwarded-host"], publicIp);
+  assert.equal(proxied.headers["x-forwarded-proto"], "https");
+  assert.equal(proxied.headers["x-forwarded-port"], "443");
+  assert.equal(proxied.headers["x-forwarded-for"], "127.0.0.1");
+  assert.equal(proxied.headers["x-real-ip"], "127.0.0.1");
+  assert.equal(proxied.headers.forwarded, undefined);
+  const redirect = await request("//untrusted.invalid/login?next=%2Fpatient");
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.location, `https://${publicIp}//untrusted.invalid/login?next=%2Fpatient`);
+  assert.equal((await request(challenge)).body, "challenge-fixture");
+  assert.equal((await request("/api/health")).status, 200);
+
+  // Simulate a stale active include with one missing file before a redeploy.
+  renameSync(`${lineage}/privkey.pem`, "/tmp/dms-fixture-key.pem");
+  run(configure);
+  run("nginx", "-t");
+  run("nginx", "-s", "quit");
+  for (let attempt = 0; statSync("/run/dms-nginx-test.pid", { throwIfNoEntry: false }); attempt += 1) {
+    assert.ok(attempt < 50, "Nginx did not stop");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  run("nginx");
+  assert.equal((await request("/login")).status, 503);
+  assert.equal((await request(challenge)).body, "challenge-fixture");
+  assert.equal((await request("/api/health")).status, 200);
+} finally {
+  upstream.close();
+  if (statSync("/run/dms-nginx-test.pid", { throwIfNoEntry: false })) run("nginx", "-s", "quit");
+}
+console.log("Elastic Beanstalk HTTPS, HTTP fallback, ACME, and renewal unit checks passed.");
