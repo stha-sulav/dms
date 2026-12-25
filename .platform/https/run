@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+ulimit -c 0
+
+state=/etc/dms-eb-https
+private="$state/private"
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+exec 9>"$state/configure.lock"
+if ! flock -n 9; then
+    echo 'DMS HTTPS recovery is already running.'
+    exit 0
+fi
+
+fail() {
+    printf 'DMS HTTPS: %s\n' "$1" >&2
+    exit 1
+}
+
+if [[ ${1:-} != --prepare-only && ! -f "$private/recovery-approved" ]]; then
+    fail 'The owner must approve certificate recovery after verifying host isolation.'
+fi
+
+if ! rpm -q awscli-2 ca-certificates openssl >/dev/null 2>&1; then
+    timeout 180 dnf -y -q --setopt=retries=2 --setopt=timeout=10 install awscli-2 ca-certificates openssl >/dev/null 2>&1 ||
+        fail 'Could not install HTTPS prerequisites. Check AL2023 repository access.'
+fi
+[[ -x /usr/bin/python3 && -x /usr/bin/openssl && $(/usr/bin/aws --version 2>/dev/null) == aws-cli/2.* ]] ||
+    fail 'HTTPS requires system Python, OpenSSL and AWS CLI v2.'
+if [[ ${1:-} == --prepare-only ]]; then
+    exit 0
+fi
+
+# Drop inherited EB variables, profiles, proxies and endpoint overrides.
+exec env -i PATH="$PATH" HOME="$private" TMPDIR="$private/tmp" LANG=C.UTF-8 \
+    AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+    AWS_EC2_METADATA_V1_DISABLED=true AWS_METADATA_SERVICE_TIMEOUT=2 \
+    AWS_METADATA_SERVICE_NUM_ATTEMPTS=1 AWS_MAX_ATTEMPTS=1 AWS_PAGER= \
+    AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true AWS_CLI_AUTO_PROMPT=off \
+    /usr/bin/python3 -B -E -s "$state/recovery.py" "$@"

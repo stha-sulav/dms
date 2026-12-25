@@ -12,5 +12,6 @@ export * from "./notifications";
 export * from "./patient-profiles";
 export * from "./prescriptions";
 export * from "./professional-provisioning";
+export * from "./profile-photos";
 export * from "./public-patient-provisioning";
 export * from "./users";

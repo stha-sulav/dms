@@ -1,6 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +18,9 @@ const support = [
   "verify.mjs",
   "database.mjs",
   "catalog.mjs",
+  "catalog-baselines.mjs",
   "expected-catalog.json",
+  "expected-catalog-0010.json",
   "package.json",
   "package-lock.json",
   "README.md",
@@ -40,7 +48,9 @@ assertPlainPath(journalPath, "file");
 const journal = JSON.parse(readFileSync(join(repo, journalPath), "utf8"));
 if (
   journal.dialect !== "postgresql" ||
-  journal.entries?.length !== 9 ||
+  journal.entries?.length !== 10 ||
+  journal.entries[8]?.tag !== "0009_public_patient_provisioning" ||
+  journal.entries[9]?.tag !== "0010_profile_photo_uploads" ||
   journal.entries.some(({ tag }) => !/^[0-9]{4}_[a-z0-9_]+$/.test(tag))
 ) {
   throw new Error(
@@ -60,12 +70,11 @@ for (const file of [
 }
 
 const archiveName = "dms-migrations.zip";
-const relativeArchive = `artifacts/aws/${archiveName}`;
-assertPlainPath(relativeArchive, "file", true);
-assertPlainPath(`${relativeArchive}.sha256`, "file", true);
+assertPlainPath("artifacts/aws", "directory", true);
 mkdirSync(join(repo, "artifacts/aws"), { recursive: true });
 
-const archive = join(repo, relativeArchive);
+const output = mkdtempSync(join(repo, "artifacts/aws/dms-migrations-0010-"));
+const archive = join(output, archiveName);
 // Windows and macOS ship a ZIP-capable bsdtar. Elsewhere, install bsdtar if tar is GNU tar.
 const tar = process.platform === "linux" ? "bsdtar" : "tar";
 execFileSync(tar, [

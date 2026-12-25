@@ -3,7 +3,9 @@ import "server-only";
 
 import { cache } from "react";
 import { signProfilePhotoRead } from "@/server/aws/profile-photo-storage";
+import { asyncPhotoStateEnabled } from "@/server/aws/task2-api";
 import { pictureKey } from "../profile-picture-reference";
+import { asyncPhotoDisplay } from "./async-photo-workflow";
 
 export function ownedCognitoPhotoKey(
   id: string,
@@ -19,3 +21,23 @@ export const profilePhotoUrl = cache(async (id: string, key: string | null) => {
     return undefined;
   });
 });
+
+export async function accountPhotoDisplay(
+  id: string,
+  legacyKey: string | null,
+) {
+  if (asyncPhotoStateEnabled()) {
+    try {
+      const photo = await asyncPhotoDisplay(id);
+      if (photo.override) return photo;
+    } catch (error) {
+      reportServerError("Could not load active profile picture", error);
+      return { override: true, hasPhoto: false, url: undefined } as const;
+    }
+  }
+  return {
+    override: false,
+    hasPhoto: Boolean(legacyKey),
+    url: await profilePhotoUrl(id, legacyKey),
+  } as const;
+}

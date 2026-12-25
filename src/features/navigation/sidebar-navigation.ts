@@ -28,6 +28,7 @@ import {
   doctorPrescriptionsPath,
   patientPrescriptionsPath,
 } from "@/features/prescriptions/prescription-paths";
+import { myReportsPath } from "@/features/reports/report-path";
 import type { SidebarIcon } from "./sidebar-icons";
 import type { SidebarRoute } from "./sidebar-route";
 
@@ -183,6 +184,16 @@ const navigation: readonly {
           href: "/patient/exercise",
           match: "exact",
           permission: "exercise:manage-own",
+        },
+      },
+      {
+        id: "my-reports",
+        label: "My Reports",
+        icon: "chart",
+        destination: {
+          href: myReportsPath,
+          match: "exact",
+          permission: "glucose:manage-own",
         },
       },
       planned("medication-adherence", "Medication Adherence", "pill"),

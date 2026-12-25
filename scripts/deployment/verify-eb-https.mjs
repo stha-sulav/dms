@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import {
-  mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync,
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -10,21 +17,28 @@ import { join } from "node:path";
 import { checkServerIdentity } from "node:tls";
 
 const publicIp = "32.194.100.19";
-const lineage = `/etc/letsencrypt/live/${publicIp}`;
-const challenge = "/.well-known/acme-challenge/dms-fixture";
-const prebuild = ".platform/hooks/prebuild/10-dms-https.sh";
+const runtime = "/run/dms-eb-https";
+const lineage = `${runtime}/generation-synthetic`;
+const fixtureIp = "192.0.2.1";
+const installHttps = ["/usr/bin/python3", "-I", "-B", ".platform/aws-isolation/install", "install-https", "/host"];
 const configure = "/etc/dms-eb-https/configure";
 const proxyBuffers = [
   "proxy_buffer_size 32k;",
   "proxy_buffers 8 32k;",
   "proxy_busy_buffers_size 64k;",
 ];
-const loginCookies = Array.from({ length: 6 }, (_, index) => (
-  `fixture-${index}=${"x".repeat(3500)}; Path=/; Secure; HttpOnly; SameSite=Lax`
-));
+const loginCookies = Array.from(
+  { length: 6 },
+  (_, index) =>
+    `fixture-${index}=${"x".repeat(3500)}; Path=/; Secure; HttpOnly; SameSite=Lax`,
+);
 
-assert.ok(process.platform === "linux" && process.cwd() === "/release" && process.getuid() === 0,
-  "Run the HTTPS fixture in the Docker verification stage");
+assert.ok(
+  process.platform === "linux" &&
+    process.cwd() === "/host" &&
+    process.getuid() === 0,
+  "Run the HTTPS fixture in the Docker verification stage",
+);
 
 function run(command, ...args) {
   execFileSync(command, args, { stdio: "inherit" });
@@ -40,8 +54,31 @@ function verifyPlatformFiles(directory) {
       const bytes = readFileSync(path);
       assert.ok(!bytes.includes(13), `Expected Linux line endings: ${path}`);
       if (bytes.subarray(0, 2).toString() === "#!") {
-        assert.equal(statSync(path).mode & 0o777, 0o755, `Expected executable: ${path}`);
-        run("bash", "-n", path);
+        assert.equal(
+          statSync(path).mode & 0o777,
+          0o600,
+          `Expected protected staging file: ${path}`,
+        );
+
+        const shebang = bytes.toString("utf8").split("\n", 1)[0];
+
+        if (shebang === "#!/bin/bash" || shebang === "#!/usr/bin/env bash") {
+          run("bash", "-n", path);
+        } else if (
+          shebang === "#!/usr/bin/python3" ||
+          shebang === "#!/usr/bin/env python3"
+        ) {
+          run(
+            "/usr/bin/python3",
+            "-I",
+            "-B",
+            "-c",
+            "import sys; from pathlib import Path; compile(Path(sys.argv[1]).read_bytes(), sys.argv[1], 'exec')",
+            path,
+          );
+        } else {
+          assert.fail(`Unsupported script interpreter: ${path}: ${shebang}`);
+        }
       }
     }
   }
@@ -50,37 +87,47 @@ function verifyPlatformFiles(directory) {
 function request(path, { tls = false, method = "GET" } = {}) {
   return new Promise((resolve, reject) => {
     const send = tls ? httpsRequest : httpRequest;
-    const req = send({
-      hostname: "127.0.0.1", path, method, agent: false,
-      port: tls ? 443 : 80,
-      maxHeaderSize: 32 * 1024,
-      ...(tls && {
-        ca: readFileSync(`${lineage}/fullchain.pem`),
-        checkServerIdentity: (_, cert) => checkServerIdentity(publicIp, cert),
-      }),
-      headers: {
-        Host: "untrusted.invalid",
-        Forwarded: "proto=http;host=untrusted.invalid",
-        "X-Forwarded-For": "192.0.2.10",
-        "X-Forwarded-Host": "untrusted.invalid",
-        "X-Forwarded-Proto": tls ? "http" : "https",
-        "X-Forwarded-Port": "9999",
-        "X-Real-IP": "192.0.2.10",
-        Cookie: "synthetic=fixture",
+    const req = send(
+      {
+        hostname: "127.0.0.1",
+        path,
+        method,
+        agent: false,
+        port: tls ? 443 : 80,
+        maxHeaderSize: 32 * 1024,
+        ...(tls && {
+          ca: readFileSync(`${lineage}/fullchain.pem`),
+          checkServerIdentity: (_, cert) => checkServerIdentity(fixtureIp, cert),
+        }),
+        headers: {
+          Host: "untrusted.invalid",
+          Forwarded: "proto=http;host=untrusted.invalid",
+          "X-Forwarded-For": "192.0.2.10",
+          "X-Forwarded-Host": "untrusted.invalid",
+          "X-Forwarded-Proto": tls ? "http" : "https",
+          "X-Forwarded-Port": "9999",
+          "X-Real-IP": "192.0.2.10",
+          Cookie: "synthetic=fixture",
+        },
       },
-    }, async (response) => {
-      try {
-        const chunks = [];
-        for await (const chunk of response) chunks.push(chunk);
-        resolve({
-          status: response.statusCode, location: response.headers.location,
-          body: Buffer.concat(chunks).toString(), cookies: response.headers["set-cookie"],
-        });
-      } catch (error) {
-        reject(error);
-      }
-    });
-    req.setTimeout(5000, () => req.destroy(new Error("Nginx smoke request timed out")));
+      async (response) => {
+        try {
+          const chunks = [];
+          for await (const chunk of response) chunks.push(chunk);
+          resolve({
+            status: response.statusCode,
+            location: response.headers.location,
+            body: Buffer.concat(chunks).toString(),
+            cookies: response.headers["set-cookie"],
+          });
+        } catch (error) {
+          reject(error);
+        }
+      },
+    );
+    req.setTimeout(5000, () =>
+      req.destroy(new Error("Nginx smoke request timed out")),
+    );
     req.on("error", reject);
     req.end();
   });
@@ -91,46 +138,64 @@ assert.equal(
   readFileSync(".platform/nginx/conf.d/dms-proxy-buffers.conf", "utf8"),
   `${proxyBuffers.join("\n")}\n`,
 );
-run(prebuild);
-run(".platform/confighooks/prebuild/10-dms-https.sh");
-writeFileSync(`/var/www/certbot${challenge}`, "challenge-fixture");
-mkdirSync("/opt/certbot/bin", { recursive: true });
-writeFileSync("/opt/certbot/bin/certbot", "#!/bin/bash\nexit 99\n", { mode: 0o755 });
+run(...installHttps);
+assert.equal(statSync("/etc/dms-eb-https/private").mode & 0o777, 0o700);
+assert.equal(statSync(configure).uid, 0);
+assert.match(
+  execFileSync(
+    "flock",
+    ["/etc/dms-eb-https/configure.lock", "/etc/dms-eb-https/run"],
+    {
+      encoding: "utf8",
+    },
+  ),
+  /already running/,
+);
 const renewalService = "/etc/systemd/system/dms-https-renew.service";
 const strictVerify = ["--recursive-errors=no", "verify"];
-run("systemd-analyze", ...strictVerify, renewalService,
-  "/etc/systemd/system/dms-https-renew.timer");
+run(
+  "systemd-analyze",
+  ...strictVerify,
+  renewalService,
+  "/etc/systemd/system/dms-https-renew.timer",
+);
 const invalidService = "/tmp/dms-invalid-renew.service";
-writeFileSync(invalidService, readFileSync(renewalService, "utf8").replace(
-  "ConditionFileIsExecutable=", "ConditionPathIsExecutable=",
-));
+writeFileSync(
+  invalidService,
+  readFileSync(renewalService, "utf8").replace("UMask=", "InvalidMask="),
+);
 assert.throws(
-  () => execFileSync("systemd-analyze", [...strictVerify, invalidService], {
-    env: { ...process.env, LC_ALL: "C" },
-    encoding: "utf8",
-    stdio: "pipe",
-  }),
-  (error) => error.status !== 0 && /Unknown key name 'ConditionPathIsExecutable'/.test(error.stderr),
+  () =>
+    execFileSync("systemd-analyze", [...strictVerify, invalidService], {
+      env: { ...process.env, LC_ALL: "C" },
+      encoding: "utf8",
+      stdio: "pipe",
+    }),
+  (error) =>
+    error.status !== 0 && /Unknown key name 'InvalidMask'/.test(error.stderr),
   "systemd must reject an unknown directive even when the service can be loaded",
 );
 run("systemd-analyze", "calendar", "*-*-* 00/8:00:00 UTC");
 
 // Model the platform's HTTP server, WebSocket map and both include contexts.
-writeFileSync("/etc/nginx/nginx.conf", `
+writeFileSync(
+  "/etc/nginx/nginx.conf",
+  `
 user nginx;
 error_log stderr;
 pid /run/dms-nginx-test.pid;
 events {}
 http {
     map $http_upgrade $connection_upgrade { default upgrade; '' close; }
-    include /release/.platform/nginx/conf.d/*.conf;
+    include /host/.platform/nginx/conf.d/*.conf;
     server {
         listen 80 default_server;
-        include /release/.platform/nginx/conf.d/elasticbeanstalk/*.conf;
+        include /host/.platform/nginx/conf.d/elasticbeanstalk/*.conf;
         location / { proxy_pass http://127.0.0.1:8080; }
     }
 }
-`);
+`,
+);
 
 const upstream = createServer((req, res) => {
   if (req.method === "POST" && req.url === "/login") {
@@ -145,6 +210,7 @@ run("nginx", "-t");
 run("nginx");
 try {
   assert.equal((await request("/login", { method: "POST" })).status, 503);
+  assert.equal((await request("/.well-known/acme-challenge/obsolete")).status, 503);
   assert.equal((await request("/API/HEALTH")).status, 503);
   const health = await request("/api/health?probe=1");
   assert.equal(health.status, 200);
@@ -152,20 +218,39 @@ try {
   assert.equal(JSON.parse(health.body).url, "/api/health?probe=1");
   assert.equal(JSON.parse(health.body).headers["x-forwarded-proto"], "http");
   assert.equal(JSON.parse(health.body).headers.cookie, undefined);
-  assert.equal((await request(challenge)).body, "challenge-fixture");
-  assert.equal((await request(`${challenge}-missing`)).status, 404);
 
   mkdirSync(lineage, { recursive: true });
-  run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-noenc", "-days", "1",
-    "-subj", `/CN=${publicIp}`, "-addext", `subjectAltName=IP:${publicIp}`,
-    "-keyout", `${lineage}/privkey.pem`, "-out", `${lineage}/fullchain.pem`);
+  run(
+    "openssl",
+    "req",
+    "-x509",
+    "-newkey",
+    "rsa:2048",
+    "-noenc",
+    "-days",
+    "1",
+    "-subj",
+    `/CN=${fixtureIp}`,
+    "-addext",
+    `subjectAltName=IP:${fixtureIp}`,
+    "-keyout",
+    `${lineage}/privkey.pem`,
+    "-out",
+    `${lineage}/fullchain.pem`,
+  );
   await assert.rejects(request("/", { tls: true }), { code: "ECONNREFUSED" });
-  run(prebuild);
-  run(prebuild);
+  run(...installHttps);
+  run(...installHttps);
+  copyFileSync(".platform/https/listener.conf", `${lineage}/listener.conf`);
+  copyFileSync(".platform/https/redirect.inc", `${lineage}/redirect.inc`);
+  symlinkSync(lineage, `${runtime}/active`);
   const stubBin = "/tmp/dms-command-stubs";
   mkdirSync(stubBin);
-  writeFileSync(`${stubBin}/systemctl`, '#!/bin/bash\n[[ "$*" == "reload nginx" ]] && exec nginx -s reload\n',
-    { mode: 0o755 });
+  writeFileSync(
+    `${stubBin}/systemctl`,
+    '#!/bin/bash\n[[ "$*" == "reload nginx" ]] && exec nginx -s reload\n',
+    { mode: 0o755 },
+  );
   execFileSync(configure, ["reload"], {
     env: { ...process.env, PATH: `${stubBin}:${process.env.PATH}` },
     stdio: "inherit",
@@ -174,8 +259,11 @@ try {
   const bufferDirectives = nginxConfig.match(
     /^[ \t]*proxy_(?:buffer_size|buffers|busy_buffers_size)[ \t]+[^;]+;/gm,
   );
-  assert.deepEqual(bufferDirectives?.map((directive) => directive.trim()), proxyBuffers,
-    "Each proxy buffer setting must appear once in the loaded configuration");
+  assert.deepEqual(
+    bufferDirectives?.map((directive) => directive.trim()),
+    proxyBuffers,
+    "Each proxy buffer setting must appear once in the loaded configuration",
+  );
   assert.match(nginxConfig, /^[ \t]*proxy_buffering[ \t]+off;/m);
 
   // A successful master signal precedes the new workers binding the TLS port.
@@ -205,25 +293,34 @@ try {
   assert.deepEqual(login.cookies, loginCookies);
   const redirect = await request("//untrusted.invalid/login?next=%2Fpatient");
   assert.equal(redirect.status, 308);
-  assert.equal(redirect.location, `https://${publicIp}//untrusted.invalid/login?next=%2Fpatient`);
-  assert.equal((await request(challenge)).body, "challenge-fixture");
+  assert.equal(
+    redirect.location,
+    `https://${publicIp}//untrusted.invalid/login?next=%2Fpatient`,
+  );
+  assert.equal((await request("/.well-known/acme-challenge/obsolete")).status, 308);
   assert.equal((await request("/api/health")).status, 200);
 
-  // Simulate a stale active include with one missing file before a redeploy.
-  renameSync(`${lineage}/privkey.pem`, "/tmp/dms-fixture-key.pem");
+  // A boot with no runtime activation must come up in HTTP fallback mode.
+  renameSync(`${runtime}/active`, `${runtime}/before-reboot`);
   run(configure);
   run("nginx", "-t");
   run("nginx", "-s", "quit");
-  for (let attempt = 0; statSync("/run/dms-nginx-test.pid", { throwIfNoEntry: false }); attempt += 1) {
+  for (
+    let attempt = 0;
+    statSync("/run/dms-nginx-test.pid", { throwIfNoEntry: false });
+    attempt += 1
+  ) {
     assert.ok(attempt < 50, "Nginx did not stop");
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   run("nginx");
   assert.equal((await request("/login")).status, 503);
-  assert.equal((await request(challenge)).body, "challenge-fixture");
   assert.equal((await request("/api/health")).status, 200);
 } finally {
   upstream.close();
-  if (statSync("/run/dms-nginx-test.pid", { throwIfNoEntry: false })) run("nginx", "-s", "quit");
+  if (statSync("/run/dms-nginx-test.pid", { throwIfNoEntry: false }))
+    run("nginx", "-s", "quit");
 }
-console.log("Elastic Beanstalk HTTPS, proxy buffers, HTTP fallback, ACME, and renewal unit checks passed.");
+console.log(
+  "Elastic Beanstalk HTTPS, proxy buffers, HTTP fallback and certificate-check unit checks passed.",
+);

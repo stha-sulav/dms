@@ -23,6 +23,7 @@ test("patient Home is current on the dashboard and More contains only available 
       ["Blood Glucose", "/patient/glucose"],
       ["Meal Tracking", "/patient/meals"],
       ["Exercise", "/patient/exercise"],
+      ["My Reports", "/patient/reports"],
       ["My Care Team", "/patient/care-team"],
       ["Prescriptions", "/patient/prescriptions"],
       ["Diet Plans", "/patient/diet-plans"],

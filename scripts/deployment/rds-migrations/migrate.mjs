@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { inspectTables } from "./catalog.mjs";
+import { verifyCatalog } from "./catalog-baselines.mjs";
 import {
   checkIdentity,
   checkPrivileges,
@@ -39,18 +40,23 @@ try {
         );
       }
       await checkPrivileges(client, identity, ledger);
+      if (ledger.applied.length >= 9) {
+        await verifyCatalog(client, ledger.applied.length);
+      }
       return ledger;
     });
 
     if (history.pending.length) {
       await migrate(drizzle(client), migrationConfig);
-      const after = await readOnly(client, () =>
-        inspectHistory(client, migrations),
-      );
-      if (after.pending.length)
-        throw new DeploymentError(
-          "Drizzle reported success with migrations still pending.",
-        );
+      await readOnly(client, async () => {
+        const after = await inspectHistory(client, migrations);
+        if (after.pending.length) {
+          throw new DeploymentError(
+            "Drizzle reported success with migrations still pending.",
+          );
+        }
+        await verifyCatalog(client, after.applied.length);
+      });
     }
     console.log(
       `PASS migrate. Applied ${history.pending.length} migration(s). ${migrations.length} registered migrations recorded.`,

@@ -26,11 +26,11 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
 
 The app uses `next/font/google` for Instrument Sans, Plus Jakarta Sans, and Red Hat Mono. The production build includes the fonts in the app's static assets.
 
-For a fresh, owner-managed PostgreSQL database, run `npm run db:migrate` to apply all nine registered migrations and create all 16 application tables. Migration 0009 creates the patient provisioning completion table or validates the table created by historical standalone 0003 and keeps its records. See the [owner migration procedure](docs/professional-provisioning.md#owner-migration-and-verification).
+Migration 0010 adds the two asynchronous profile photo tables. The owner migration bundle checks the 0009 catalog before an upgrade and the 0010 catalog afterward. Follow the [Task 2 release runbook](docs/deployment/task-2-release.md) before packaging or enabling asynchronous photo writes.
 
 ## Elastic Beanstalk source bundle
 
-Run `npm.cmd run build:aws` in Windows PowerShell with Docker Desktop running. Upload `artifacts/aws/dms-app.zip` to the existing Elastic Beanstalk Node.js environment. See the [Elastic Beanstalk deployment guide](docs/deployment/aws-elastic-beanstalk.md).
+Run `npm.cmd run build:aws` in Windows PowerShell with Docker Desktop running. Each verified build writes an application ZIP, a separate host bootstrap archive, and their SHA256 files to a new directory under `artifacts/aws/`. Follow the owner SSM bootstrap and release checks before uploading the application ZIP. [Elastic Beanstalk deployment guide](docs/deployment/aws-elastic-beanstalk.md)
 
 ## Administrator user directory
 
@@ -110,8 +110,10 @@ The owner applied migrations 0002 and 0003 to the development database and appro
 Run the complete mocked suite offline from PowerShell.
 
 ```powershell
-$suite = rg --files src scripts -g '*.test.ts' -g '*.test.tsx'
-node --import tsx --import ./src/features/auth/server/session-test-setup.mjs --test $suite aws/patient-provisioning/index.test.mjs
+$suite = rg --files src scripts aws -g '*.test.ts' -g '*.test.tsx' -g '*.test.mjs' -g '!**/node_modules/**' |
+  Where-Object { $_ -notmatch 'report-api-client\.test\.ts$' }
+node --import tsx --import ./src/features/auth/server/session-test-setup.mjs --test $suite
+node --import tsx --import ./src/server/aws/report-api-client-test-setup.mjs --test src/server/aws/report-api-client.test.ts
 ```
 
 The R.8 and R.9 review ran 427 offline tests with zero failures or skips. The owner separately reported 44 passing live tests. Deployment checks are recorded in the [authentication sign-off](docs/authentication-sign-off.md).

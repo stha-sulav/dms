@@ -51,12 +51,13 @@ function request(path) {
 
 test("ZIP contains the required root files and no build configuration values", () => {
   assert.deepEqual(readdirSync(root).sort(), [
-    ".next", ".platform", "Procfile", "certificates", "node_modules", "package.json", "public", "server.js",
+    ".next", "Procfile", "certificates", "node_modules", "package.json", "public", "server.js",
   ]);
   assert.ok(readdirSync(".next/static").length > 0);
   assert.deepEqual(readdirSync("certificates"), [basename(caPath)]);
   for (const path of filesUnder(root)) {
-    if (path.startsWith(join(root, ".platform") + sep) || /\.(?:cjs|mjs|js|json|html|rsc|txt|body|css|map)$/.test(path)) {
+    assert.doesNotMatch(path, /(?:[/\\](?:\.platform|\.ebextensions)[/\\]|\.whl$)/);
+    if (/\.(?:cjs|mjs|js|json|html|rsc|txt|body|css|map)$/.test(path)) {
       const bytes = readFileSync(path);
       assert.ok(!bytes.includes("dms_build_only_marker"), `Build-only database value in ${path}`);
       assert.ok(!bytes.includes("127.0.0.1:5817"), `Build-only font URL in ${path}`);
@@ -107,13 +108,14 @@ test("Linux x64 Sharp and libvips resolve, link and encode a resized WebP", asyn
 
 before(async () => {
   const procfile = readFileSync("Procfile", "utf8");
-  assert.equal(procfile, `web: /usr/bin/env DMS_RDS_CA_FILE=${caPath} node server.js\n`);
-  const [, executable, ...args] = procfile.trim().split(" ");
-  child = spawn(executable, args, {
+  assert.equal(procfile, "web: /etc/dms-aws-isolation/start-web\n");
+  // This fixture exercises the packaged application without a live systemd/AWS boundary.
+  child = spawn(process.execPath, ["server.js"], {
     cwd: root,
     env: {
       PATH: process.env.PATH,
-      HOSTNAME: "0.0.0.0",
+      HOSTNAME: "127.0.0.1",
+      DMS_RDS_CA_FILE: caPath,
       PORT: "8080",
       NODE_ENV: "production",
       NEXT_TELEMETRY_DISABLED: "1",

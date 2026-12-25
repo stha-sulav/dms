@@ -17,11 +17,11 @@ import {
   isSidebarExpanded,
   SIDEBAR_PREFERENCE_COOKIE,
 } from "@/features/navigation/sidebar-preference";
-import { notificationPreviews } from "@/features/notifications/notification-previews";
+import { notificationPreview } from "@/features/notifications/notification-previews";
 import { readMyNotifications } from "@/features/notifications/server/notification-repository";
 import {
+  accountPhotoDisplay,
   ownedCognitoPhotoKey,
-  profilePhotoUrl,
 } from "@/features/users/server/profile-photo-display";
 import { reportServerError } from "@/server/report-server-error";
 import { ApplicationShell } from "@/shared/components/application-shell";
@@ -36,9 +36,9 @@ async function readHeaderNotifications(): Promise<HeaderNotificationsState> {
       status: "ready",
       items: result.rows
         .slice(0, HEADER_NOTIFICATION_LIMIT)
-        .map(({ id, type, createdAt, readAt }) => ({
+        .map(({ id, type, createdAt, readAt, deduplicationKey }) => ({
           id,
-          ...notificationPreviews[type],
+          ...notificationPreview(type, deduplicationKey),
           createdAt: createdAt.toISOString(),
           unread: !readAt,
         })),
@@ -56,15 +56,17 @@ async function AuthenticatedShell({ children }: { children: ReactNode }) {
       ? {
           fullName: access.user.fullName,
           email: access.identity.email,
-          photoUrl: await profilePhotoUrl(
-            access.user.id,
-            access.cognitoProfile
-              ? ownedCognitoPhotoKey(
-                  access.user.id,
-                  access.cognitoProfile.picture,
-                )
-              : access.user.photoObjectKey,
-          ),
+          photoUrl: (
+            await accountPhotoDisplay(
+              access.user.id,
+              access.cognitoProfile
+                ? ownedCognitoPhotoKey(
+                    access.user.id,
+                    access.cognitoProfile.picture,
+                  )
+                : access.user.photoObjectKey,
+            )
+          ).url,
           role: access.role,
         }
       : undefined;

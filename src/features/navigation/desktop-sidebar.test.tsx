@@ -53,6 +53,13 @@ for (const [role, workspace, dashboard, secondGroup] of workspaces) {
               icon: "activity",
               match: "exact",
             },
+            {
+              id: "my-reports",
+              label: "My Reports",
+              href: "/patient/reports",
+              icon: "chart",
+              match: "exact",
+            },
           ]
         : [];
     const adminItems =

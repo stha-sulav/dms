@@ -6,7 +6,7 @@ import { BrowserTime } from "@/shared/components/browser-time";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { Badge } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
-import { notificationPreviews } from "../notification-previews";
+import { notificationPreview } from "../notification-previews";
 import { notificationsPath } from "../notifications-path";
 import { readMyNotifications } from "../server/notification-repository";
 import { MarkNotificationReadForm } from "./mark-notification-read-form";
@@ -49,29 +49,45 @@ export async function NotificationInbox({
         />
       ) : (
         <ul className="space-y-3">
-          {result.rows.map(({ id, type, readAt, createdAt }) => {
-            const { title, message } = notificationPreviews[type];
-            return (
-              <li
-                key={id}
-                className={`rounded-xl border bg-card p-4 sm:p-6 ${readAt ? "" : "border-s-primary border-s-4"}`}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-dms-card-heading">{title}</h2>
-                  {!readAt && <Badge variant="secondary">Unread</Badge>}
-                </div>
-                <p className="mt-1 text-sm text-muted-foreground">{message}</p>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  <BrowserTime instant={createdAt.toISOString()} />
-                </p>
-                {!readAt && (
-                  <div className="mt-3">
-                    <MarkNotificationReadForm id={id} />
+          {result.rows.map(
+            ({ id, type, readAt, createdAt, deduplicationKey }) => {
+              const { title, message, href } = notificationPreview(
+                type,
+                deduplicationKey,
+              );
+              return (
+                <li
+                  key={id}
+                  className={`rounded-xl border bg-card p-4 sm:p-6 ${readAt ? "" : "border-s-primary border-s-4"}`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-dms-card-heading">{title}</h2>
+                    {!readAt && <Badge variant="secondary">Unread</Badge>}
                   </div>
-                )}
-              </li>
-            );
-          })}
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {message}
+                  </p>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    <BrowserTime instant={createdAt.toISOString()} />
+                  </p>
+                  {(href || !readAt) && (
+                    <div className="mt-3 flex flex-wrap items-start gap-2">
+                      {href && (
+                        <Button
+                          nativeButton={false}
+                          render={<Link href={href} prefetch={false} />}
+                          variant="outline"
+                        >
+                          View My Reports
+                        </Button>
+                      )}
+                      {!readAt && <MarkNotificationReadForm id={id} />}
+                    </div>
+                  )}
+                </li>
+              );
+            },
+          )}
         </ul>
       )}
       {(page > 1 || result.hasNext) && (

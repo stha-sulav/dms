@@ -14,19 +14,13 @@ The launcher copies the current `src/`, public images and fonts, and named confi
 
 The standalone smoke tests submit the production sign-in form for all four roles using synthetic Cognito and PostgreSQL fixtures. They check the authenticated dashboard and shared shell, role isolation, signed-out redirects, cookie deadlines, patient analytics, and runtime partial prefetching. The fixtures run in the verification stage outside the release bundle.
 
-The command exports these files after verification and prints the ZIP size and SHA-256 digest.
+The build validates and publishes a new `artifacts/aws/dms-release-*` directory. Existing artifacts stay in place.
 
-- `artifacts/aws/dms-app.zip`
-- `artifacts/aws/dms-app.zip.sha256`
+- `dms-app.zip` contains the standalone application, Linux dependencies, static files, public RDS CA bundle, and Procfile.
+- `dms-host-bootstrap.tar.gz` contains the root installers, credential broker, systemd units, Nginx configuration, HTTPS recovery scripts and OpenSSL-based recovery.
+- Each artifact has a separate `.sha256` file. Independently hash both artifacts on the owner build machine and retain the verified digests outside the release directory.
 
-Check the digest before uploading.
-
-```powershell
-$expected = (Get-Content .\artifacts\aws\dms-app.zip.sha256).Split(' ')[0]
-(Get-FileHash .\artifacts\aws\dms-app.zip -Algorithm SHA256).Hash -ieq $expected
-```
-
-The ZIP contains `server.js`, `package.json`, `Procfile`, `node_modules/`, `public/`, `.next/`, `.platform/`, and `certificates/` at its root. The build normalizes platform files to LF and sets executable permissions before creating the ZIP on Linux. Verification extracts the ZIP, checks its contents for credentials and private keys, checks the renewal units, and tests Nginx on loopback with a synthetic certificate. Beanstalk uses the supplied dependencies and starts the standalone server with its own `PORT`. The build rejects ZIPs over 500 MB. [Node.js dependencies](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/nodejs-platform-dependencies.html) · [Source bundle requirements](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/applications-sourcebundle.html)
+The Docker verification stage checks artifact separation, private-key exclusion, the host archive allowlist, and synthetic Nginx and application behavior. Beanstalk uses the supplied dependencies. [Node.js dependencies](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/nodejs-platform-dependencies.html)
 
 ## Check the existing environment
 
@@ -36,13 +30,57 @@ In the environment, open **Configuration**, then edit **Updates, monitoring, and
 
 | Source | Properties |
 | --- | --- |
-| Plain text | `AWS_REGION=us-east-1`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `AWS_STORAGE_BUCKET`, `HOSTNAME=0.0.0.0` |
+| Plain text | `AWS_REGION=us-east-1`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `AWS_STORAGE_BUCKET` |
 | Systems Manager Parameter Store | `DATABASE_URL`, `COGNITO_CLIENT_SECRET`, `AUTH_SESSION_SECRET` |
 | Platform | `PORT` |
 
-Use each existing Parameter Store parameter ARN as its environment secret source. `AUTH_SESSION_SECRET` must contain 64 hexadecimal characters. Refresh the application server after an owner-approved parameter rotation so Beanstalk reads the new values. No additional Beanstalk environment properties are required by this package. [Environment secrets](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/AWSHowTo.secrets.env-vars.html)
+Use each existing Parameter Store parameter ARN as its environment secret source. `AUTH_SESSION_SECRET` must contain 64 hexadecimal characters. Refresh the application server after an owner-approved parameter rotation so Beanstalk reads the new values. [Environment secrets](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/AWSHowTo.secrets.env-vars.html)
 
 The existing EC2 instance profile must allow `ssm:GetParameter` for the three parameter ARNs and `kms:Decrypt` for their customer-managed key if applicable. At runtime the application uses the default AWS credential chain. The role needs `s3:GetObject` and `s3:PutObject` for the private `profile-photos/` prefix and the existing Cognito permissions. Sign-in and public registration use `AdminListGroupsForUser`, `AdminGetUser`, and `AdminAddUserToGroup`. The admin directory also uses `ListUsers`, `AdminEnableUser`, and `AdminDisableUser`. Keep the existing confidential client and token-authorized operations. Ask the owner to verify Learner Lab permissions for the existing role. [Parameter permissions](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/AWSHowTo.secrets.IAM-permissions.html) · [Cognito permissions](../cognito-reconciliation-and-patient-setup.md#iam-and-live-verification) · [Profile photo permissions](../profile-pictures.md)
+
+### Report API
+
+For report requests, set the standard runtime property `REPORT_API_URL=https://68tp2c1el7.execute-api.us-east-1.amazonaws.com/reports` and reuse `AWS_REGION=us-east-1`. The client accepts this exact HTTPS route on the HTTP API's `$default` stage. Missing or invalid report configuration disables the report request before signing or sending it. The rest of the application can start and build without `REPORT_API_URL`.
+
+The Next.js server signs each POST for the `execute-api` service using the restricted `LabRole` session supplied to its AWS SDK. The role needs `execute-api:Invoke` for `arn:aws:execute-api:us-east-1:<account-id>:68tp2c1el7/$default/POST/reports`. See the [AWS credential isolation runbook](aws-credential-isolation.md).
+
+### A5 temporary report verifier
+
+Build the companion ZIP from the project root in PowerShell with Node.js 26 and the locked development dependencies already installed.
+
+```powershell
+node .\scripts\deployment\build-report-dry-run.mjs
+if ($LASTEXITCODE -ne 0) { throw 'Report verifier build failed' }
+node --test .\scripts\deployment\verify-report-dry-run.test.mjs
+if ($LASTEXITCODE -ne 0) { throw 'Report verifier tests failed' }
+Compress-Archive -LiteralPath .\artifacts\aws\report-dry-run\verify-report-dry-run.cjs -DestinationPath .\artifacts\aws\dms-report-dry-run.zip -Force
+```
+
+The ZIP contains a Node.js entry point with the A4 client, config parser and signing dependencies bundled together. It runs alongside the existing standalone deployment. Keep using `dms-app.zip` as the Elastic Beanstalk application source bundle.
+
+After owner approval, confirm that the request Lambda still has `LIVE=false` and the SQS event source mapping is disabled. Use an approved shell account that already has permission to read the restricted cache. Place `dms-report-dry-run.zip` in that account's home directory. With Node.js 26 on the instance's `PATH`, run the following in Bash.
+
+```bash
+(
+  set -eu
+  verify_node="$(command -v node)"
+  verify_dir="$(mktemp -d "$HOME/dms-report-dry-run.XXXXXXXX")"
+  unzip -q "$HOME/dms-report-dry-run.zip" -d "$verify_dir"
+  report_region="$(sudo /opt/elasticbeanstalk/bin/get-config environment -k AWS_REGION)"
+  report_url="$(sudo /opt/elasticbeanstalk/bin/get-config environment -k REPORT_API_URL)"
+  env -i PATH=/usr/bin:/bin HOME="$verify_dir" \
+    AWS_CONFIG_FILE=/etc/dms-aws-isolation/sdk-config AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+    AWS_PROFILE=dms-web AWS_EC2_METADATA_DISABLED=true \
+    AWS_REGION="$report_region" REPORT_API_URL="$report_url" \
+    "$verify_node" "$verify_dir/verify-report-dry-run.cjs" --run
+)
+```
+
+The command requires access to the instance, permission to read those two Beanstalk properties with `get-config`, permission to read the restricted credential cache, and HTTPS access to API Gateway. It checks the restricted session's report permission. Use the application workflow under `web.service` to verify the actual service boundary.
+
+The verifier generates two synthetic lowercase UUIDs and makes one signed POST after configuration and signing succeed. It exits 0 and prints `PASS HTTP 200 DRY_RUN range=7 days writes=0 messages=0` only after the A4 client validates the response. Other outcomes exit 1 with a sanitized failure. Record the execution time in UTC for CloudWatch correlation. If the outcome is unknown, check CloudWatch before rerunning. A live response or a response indicating a write or message is a failed check.
+
+After recording the result, remove the transferred ZIP and the specific `dms-report-dry-run.*` directory created by the command. Locally, the owner can remove the generated ZIP and the intermediate `artifacts/aws/report-dry-run/` directory.
 
 ### RDS TLS
 
@@ -50,81 +88,34 @@ Keep the private RDS endpoint as the hostname in `DATABASE_URL` and use `sslmode
 
 ### HTTPS on the single instance
 
-The package uses the existing Elastic IP `32.194.100.19`, Certbot lineage of the same name, and standalone upstream at `127.0.0.1:8080`. Keep TCP 80 and 443 reachable as currently configured and keep TCP 8080 private. Configure any HTTP liveness probe to use `GET /api/health`. Nginx serves that exact path and `/.well-known/acme-challenge/` on HTTP. Other HTTP requests receive a 308 to the fixed IP over HTTPS when the listener is configured. When the certificate or matching key is missing, unreadable, or expired at deployment, Nginx loads without TLS and returns 503 for those requests. The application receives authentication traffic through HTTPS with the trusted host and scheme set by Nginx. [Elastic Beanstalk reverse proxy](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/platforms-linux-extend.proxy.html) · [Platform hooks](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/platforms-linux-extend.hooks.html)
+The package uses the existing Elastic IP `32.194.100.19`, persistent self-signed certificate with the IP SAN, and standalone upstream at `127.0.0.1:8080`. Keep TCP 80 and 443 reachable as currently configured and keep TCP 8080 private. Configure any HTTP liveness probe to use `GET /api/health`. Nginx serves that exact path on HTTP. Other HTTP requests receive a 308 to the fixed IP over HTTPS when the listener is configured. When the certificate or matching key is missing, unreadable, or expired at deployment, Nginx loads without TLS and returns 503 for those requests. The application receives authentication traffic through HTTPS with the trusted host and scheme set by Nginx. [Elastic Beanstalk reverse proxy](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/platforms-linux-extend.proxy.html) · [Platform hooks](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/platforms-linux-extend.hooks.html)
 
-Before the first upload, save the existing manual HTTPS and HTTP ACME configurations on the instance for rollback. The bundle supplies `dms-https.conf` at the same Nginx path and adds the ACME location to Beanstalk's port 80 server. Confirm the lineage uses the webroot authenticator with `/var/www/certbot` and check for an existing timer, cron entry, or saved Certbot hooks for this lineage. Keep one renewal schedule for it and avoid hooks that stop Nginx or independently reload it. The new service owns renewal for this IP and checks three times a day. Its deploy hook tests Nginx before reloading it following a successful renewal. [Certbot renewal behavior](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates)
-
-```bash
-sudo install -m 0600 /etc/nginx/conf.d/dms-https.conf /root/dms-https-before-package.conf
-command -v openssl flock
-sudo nginx -t
-sudo /opt/certbot/bin/certbot certificates
-sudo systemctl list-timers --all
-```
-
-### Nginx proxy buffers
-
-The deployment ZIP includes `.platform/nginx/conf.d/dms-proxy-buffers.conf`. Beanstalk loads it at Nginx's `http` scope. It sets `proxy_buffer_size 32k`, `proxy_buffers 8 32k`, and `proxy_busy_buffers_size 64k` to accommodate large sign-in response headers. The HTTPS location keeps `proxy_buffering off` for streaming responses. The ZIP verification checks the extracted file, checks that each setting appears once in the loaded configuration, and passes over 20 KiB of synthetic `Set-Cookie` headers through HTTPS.
-
-Before uploading the first bundle with this change, locate the manual buffer settings with the `nginx -T` check below. Back up any separate manual configuration and remove its three buffer directives before deployment. If the manual settings are already in `/etc/nginx/conf.d/dms-proxy-buffers.conf`, the bundle supplies the same path. Keep the three settings in that single drop-in to avoid duplicate directives or overrides.
+Use the [HTTPS recovery runbook](https-recovery.md) for the existing recovery secret and first-issuance rules.
 
 ## Upload and verify
 
-1. In the AWS Console, select **US East (N. Virginia)** → **Elastic Beanstalk** → **Environments** → **Dms-app-env**. Record the current application version for rollback if it appears in the version list.
-2. Choose **Upload and deploy**. Select `dms-app.zip`, enter a unique version label such as `dms-standalone-2026-12-22-1`, and choose **Deploy**. Wait for the deploy event to complete and the environment to return to healthy.
-3. On the instance, check that Nginx and the timer are ready and place a temporary, public ACME test token. In the `nginx -T` output, confirm each of the three buffer directives appears once with the values above, under `dms-proxy-buffers.conf`, and that the HTTPS listener includes `proxy_buffering off`.
+1. Before cutover, verify the target AL2023 Node.js platform honors the Procfile on application and configuration deployments. The only app entry point is `/etc/dms-aws-isolation/start-web`. Without the protected launcher, the start command fails. With the launcher present, the host drop-in and broker must pass before Node starts. Verify that Beanstalk retains a reachable instance for SSM after a blocked start and cannot roll back to an ungated release. AWS documents the Procfile launch phase. Exact rollback and replacement behavior still requires live verification. [Beanstalk deployment workflow](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/platforms-linux-extend.workflow.html)
+2. Confirm the instance ID in the Beanstalk environment and that SSM reaches that exact instance. Quiesce the old app and legacy certificate job before cutover. Keep public authentication unavailable until the new release passes checks. Run the [owner SSM bootstrap](#owner-ssm-bootstrap) before starting the app. On an existing prepared host, upload only the independently verified app ZIP and verify the web unit still uses the host launcher. Stop if Beanstalk removes or overrides the DMS Nginx includes during deployment, or if any privileged dispatch uses the app directory.
+3. Use synthetic data to verify the running `web.service` cannot reach IMDS or read private keys, and that its restricted session denies recovery-secret access. Verify the root-owned launcher, drop-in, broker and Nginx include metadata, and confirm Nginx loads the DMS includes once. Confirm loopback application health and the public HTTP health exception. Ordinary HTTP must stay unavailable pending TLS.
+4. After the live checks pass, the owner can enable recovery and confirm valid HTTPS, the fixed HTTP redirect, and synthetic sign-in after trusting the verified public certificate on the demonstration client. Repeat the startup and Nginx checks after a configuration update or reboot. An earlier application version is eligible for rollback only if it uses the protected host launcher and passes the same checks.
 
-   ```bash
-   sudo nginx -t
-   sudo nginx -T 2>&1 | grep -E '^# configuration file |^[[:space:]]*proxy_(buffer_size|buffers|busy_buffers_size|buffering)[[:space:]]'
-   sudo systemctl is-active nginx dms-https-renew.timer
-   sudo systemctl list-timers --all dms-https-renew.timer
-   printf 'dms-acme-probe\n' | sudo install -m 0644 /dev/stdin /var/www/certbot/.well-known/acme-challenge/dms-acme-probe
-   ```
+### Owner SSM bootstrap
 
-4. From Windows PowerShell, expect a 308 with a fixed `Location: https://32.194.100.19/login?probe=1`, 200 with `{"status":"ok"}` on both health checks, and 200 with `dms-acme-probe` for the challenge. Remove the temporary challenge file from the instance after verification.
+Use the reviewed `scripts/deployment/eb-host-bootstrap.py` from trusted owner input, delivered through the existing SSM access. Provide the host archive through an owner-approved transfer into a protected root-only directory such as `/root/dms-release`. Supply the expected digest from the owner's independent verification record.
 
-   ```powershell
-   curl.exe -sS -D - -o NUL -H "Host: untrusted.invalid" "http://32.194.100.19/login?probe=1"
-   curl.exe -fsS http://32.194.100.19/api/health
-   curl.exe -fsS https://32.194.100.19/api/health
-   curl.exe -fsS http://32.194.100.19/.well-known/acme-challenge/dms-acme-probe
-   ```
+```bash
+/usr/bin/python3 -I -B /root/dms-release/eb-host-bootstrap.py /root/dms-release/dms-host-bootstrap.tar.gz OWNER_VERIFIED_SHA256
+```
 
-5. Open `https://32.194.100.19`. Verify registration, sign-in, refresh, sign-out, and role dashboards with approved synthetic accounts. Verify a read-only RDS-backed view, private profile photo upload and display, and that a signed-out request leads back to login.
+The bootstrap verifies the payload before extraction, installs from protected staging, and checks the Nginx configuration. After a successful run, have Beanstalk start the approved version, or start the verified generated `web.service` if it already points to that version. The renewal job stays gated until the owner [approves recovery](https-recovery.md#build-deploy-and-bootstrap). Keep shell tracing disabled and collect status and metadata only.
 
 ## Replacement instance or Learner Lab restart
 
-1. Confirm the new or restarted instance still owns `32.194.100.19`, can answer the HTTP ACME probe from outside the instance, and has the current bundle deployed. Keep authentication on hold until trusted HTTPS passes. The application ZIP and prebuild hooks carry no Certbot installation, certificate, private key, account key, or renewal state.
-2. If needed, reinstall the existing supported Certbot 5.12.1 distribution at `/opt/certbot/bin/certbot` using the approved host setup. Use Certbot 5.4 or later for IP webroot support. If restoring a valid certificate, restore the owner's encrypted Certbot backup directly to the host. Restore the full `/etc/letsencrypt` state with root ownership, restricted private files, and the original `live/` symlinks. Keep that backup separate from the source, deployment ZIP, and logs. [Let's Encrypt IP certificate requirements](https://letsencrypt.org/2026/03/11/shorter-certs-certbot)
-3. If the saved lineage is present but expired or nearing expiry, run `sudo systemctl start dms-https-renew.service` after restoring the webroot and connectivity. If there is no recoverable lineage, set `ACME_EMAIL` to the owner's operational contact on the instance and perform this one-time live issuance there. Use the exact lineage name and keep the port 80 probe available.
+1. Confirm the new instance belongs to the Beanstalk environment, uses the approved application-only version, is reachable through SSM, and owns Elastic IP `32.194.100.19`. A fresh instance has no trusted launcher and must keep the application stopped. Check Beanstalk events for failed starts and rollback before proceeding.
+2. Run the same verified bootstrap through SSM for the new instance, then start the approved app through its protected launcher. Confirm the DMS Nginx includes are loaded, HTTP health responds, and normal HTTP requests receive 503 pending TLS.
+3. Verify credential and key isolation from the running web service. Enable HTTPS recovery after that check, confirm a valid backup restores without generating a new key, then confirm trusted HTTPS, the HTTP redirect and application health. A missing or unusable backup requires the [existing owner recovery procedure](https-recovery.md#initial-generation-and-explicit-replacement).
 
-   ```bash
-   sudo /opt/certbot/bin/certbot certonly --non-interactive --agree-tos \
-     --email "${ACME_EMAIL:?Set ACME_EMAIL}" --cert-name 32.194.100.19 \
-     --preferred-profile shortlived --webroot --webroot-path /var/www/certbot \
-     --ip-address 32.194.100.19
-   ```
-
-4. Activate the certificate, confirm the timer, and repeat the upload verification checks. On restart after a lab shutdown, check the renewal journal and certificate expiry promptly. IP certificates last roughly six days. The timer catches up on missed schedules after boot, subject to network access and the existing Certbot lineage. Use the service for a due renewal and check its journal. If Nginx was stopped, run `sudo /etc/dms-eb-https/configure`, then `sudo nginx -t && sudo systemctl start nginx` before attempting renewal so the HTTP webroot is served.
-
-   ```bash
-   sudo /etc/dms-eb-https/configure reload
-   sudo systemctl enable --now dms-https-renew.timer
-   sudo systemctl list-timers --all dms-https-renew.timer
-   sudo journalctl -u dms-https-renew.service -n 30 --no-pager
-   sudo openssl x509 -in /etc/letsencrypt/live/32.194.100.19/fullchain.pem -noout -enddate
-   ```
-
-## Rollback and redeploy
-
-Open **Elastic Beanstalk** → **Applications** → **dms-app** → **Application versions**. Select the previous known-good version, choose **Actions** → **Deploy**, and select **Dms-app-env**. Check events and health again. An application rollback changes the app version. Database changes are managed separately by the owner.
-
-Prefer an earlier version that includes this HTTPS packaging. If the previous bundle predates it, the owner must restore the saved manual Nginx configuration and its associated HTTP ACME and HTTPS enforcement rules before resuming public authentication. Validate with `sudo nginx -t`, reload Nginx, and repeat the HTTP and HTTPS checks.
-
-If the rollback bundle predates the proxy buffer drop-in, check the loaded settings before testing sign-in. Restore the documented drop-in if the settings are absent, then validate and reload Nginx.
-
-For a later release, rerun `npm.cmd run build:aws`, check its checksum, and upload the newly generated ZIP with a new version label. The command updates the two app files after a successful build. It leaves migration packages alone. [Deploying application versions](https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/using-features.deploy-existing-version.html)
+Manual intervention and temporary downtime are expected on natural replacement. If Beanstalk cannot hold a blocked replacement long enough for SSM, or restores an unprotected application version, deployment remains blocked.
 
 ## Troubleshooting and cleanup
 
@@ -133,11 +124,11 @@ For a later release, rerun `npm.cmd run build:aws`, check its checksum, and uplo
 | Docker or Buildx unavailable | Start Docker Desktop, check `docker version` and `docker buildx version`, and confirm the server runs Linux containers. |
 | Public download fails | Check access to the public inputs listed above. The app build itself runs offline. If `src/app/layout.tsx` changes Google font families or weights, update the matching query list in `aws-build-inputs.mjs`. |
 | ZIP or Sharp check fails | Read the failed build step. It checks extraction, x86-64 ELF headers, shared libraries, and an actual WebP resize before publishing. |
-| Login returns 502 and Nginx reports `upstream sent too big header` | Verify that the deployed ZIP contains `dms-proxy-buffers.conf` and use the upload verification commands to check the active settings and look for overrides. |
+| Login returns 502 and Nginx reports `upstream sent too big header` | Confirm the host-installed `dms-proxy-buffers.conf` is loaded once and check for overrides. |
 | Beanstalk returns 502 | Check **Events** and request logs under **Logs**. Confirm `HOSTNAME`, platform `PORT`, and the Procfile. |
 | RDS connection fails | Check private connectivity, the RDS DNS name, the bundled CA, and the `DATABASE_URL` parameter mapping. Avoid printing credentials in logs. |
 | Login or renew fails | Check HTTPS, forwarded host and scheme, supplied environment settings, Cognito app-client settings, and instance-role permissions. |
 
 Buildx manages its intermediate build containers. The launcher removes its own temporary staging directory after each normal run and keeps the build cache for future runs. To inspect the sanitized input with no Docker run, use `npm.cmd run build:aws -- --prepare-only`. It prints and retains the staging path. After inspection, or after an interrupted build, remove only the specific `.dms-aws-build-*` directory created by that invocation.
 
-If a forced stop left `artifacts/aws/.dms-app-publish-lock`, remove that empty directory once you confirm no build is publishing. Rerun the build and check the ZIP digest before uploading.
+Each build publishes to a new release directory. Use only a complete release with independently verified digests for both artifacts.

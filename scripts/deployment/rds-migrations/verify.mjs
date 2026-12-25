@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
-import { isDeepStrictEqual } from "node:util";
-import { inspectCatalog, inspectTables } from "./catalog.mjs";
+import { inspectTables } from "./catalog.mjs";
+import { verifyCatalog } from "./catalog-baselines.mjs";
 import {
   checkIdentity,
   checkPrivileges,
@@ -32,6 +31,12 @@ try {
           );
         }
         await checkPrivileges(client, identity, history);
+        if (history.applied.length >= 9) {
+          await verifyCatalog(client, history.applied.length);
+          console.log(
+            "PASS preflight catalog matches the applied migration baseline.",
+          );
+        }
         console.log(
           `PASS preflight. ${identity.tls} with verified CA and hostname. Database and role match.`,
         );
@@ -53,20 +58,7 @@ try {
         throw new DeploymentError(
           `${history.pending.length} registered migrations are pending.`,
         );
-      const expected = JSON.parse(
-        readFileSync(
-          new URL("./expected-catalog.json", import.meta.url),
-          "utf8",
-        ),
-      );
-      const actual = await inspectCatalog(client);
-      const differences = Object.keys(actual).filter(
-        (name) => !isDeepStrictEqual(actual[name], expected[name]),
-      );
-      if (differences.length)
-        throw new DeploymentError(
-          `Catalog differs from the verified baseline: ${differences.join(", ")}.`,
-        );
+      const actual = await verifyCatalog(client, history.applied.length);
 
       const foreignKeys = actual.constraints.filter(
         ({ kind }) => kind === "f",

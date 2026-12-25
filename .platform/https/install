@@ -4,8 +4,8 @@ set -euo pipefail
 source_dir="$(dirname -- "$0")"
 state=/etc/dms-eb-https
 
-install -d -m 0755 "$state" "$state/available" /var/www/certbot/.well-known/acme-challenge
-install -m 0644 "$source_dir"/listener.conf "$source_dir"/redirect.inc "$state/available/"
-install -m 0755 "$source_dir/configure" "$state/configure"
-install -m 0644 "$source_dir"/dms-https-renew.{service,timer} /etc/systemd/system/
-"$state/configure"
+umask 077
+install -d -o root -g root -m 0700 "$state" "$state/private" "$state/private/tmp"
+install -o root -g root -m 0644 "$source_dir"/listener.conf "$source_dir"/redirect.inc "$source_dir"/recovery.py "$source_dir"/lineage.py "$state/"
+install -o root -g root -m 0755 "$source_dir"/configure "$source_dir"/run "$state/"
+install -o root -g root -m 0644 "$source_dir"/dms-https-renew.{service,timer} /etc/systemd/system/

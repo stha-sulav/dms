@@ -29,8 +29,11 @@ COPY --from=npm-download /npm-cache /npm-cache
 RUN --network=none npm ci --include=dev --include=optional --offline --no-audit --no-fund --cache /npm-cache
 COPY next.config.ts tsconfig.json biome.json Procfile ./
 COPY src ./src
+COPY aws/task2-shared ./aws/task2-shared
+COPY aws/dms-report-read/index.mjs ./aws/dms-report-read/index.mjs
 COPY public ./public
 COPY scripts/deployment ./scripts/deployment
+RUN --network=none node --test scripts/deployment/test-eb-aws-sdk.mjs
 RUN --network=none npm run typecheck \
     && ./node_modules/.bin/biome check --vcs-enabled=false --formatter-enabled=false --assist-enabled=false src/app/api/health/route.ts src/db/database-url.ts src/db/database-url.test.ts src/db/index.ts scripts/deployment/*.mjs package.json
 RUN --network=none node --import tsx --import ./src/features/auth/server/session-test-setup.mjs --test \
@@ -46,13 +49,15 @@ COPY --from=public-inputs /inputs/.build-inputs/google-fonts.cjs ./.build-inputs
 RUN --network=none node scripts/deployment/aws-build-inputs.mjs build
 
 FROM runtime-base AS package
-RUN dnf install -y findutils sed zip && dnf clean all
+RUN dnf install -y findutils gzip sed tar zip && dnf clean all
 WORKDIR /bundle
 COPY --from=build /app/.next/standalone/ ./
 COPY --from=build /app/.next/static/ ./.next/static/
 COPY --from=build /app/public/ ./public/
 COPY --from=build /app/Procfile /tmp/Procfile
-COPY .platform/ ./.platform/
+COPY .platform/aws-isolation/ /host/.platform/aws-isolation/
+COPY .platform/https/ /host/.platform/https/
+COPY .platform/nginx/ /host/.platform/nginx/
 COPY --from=public-inputs /inputs/.build-inputs/us-east-1-bundle.pem ./certificates/us-east-1-bundle.pem
 # Include the complete Linux Sharp packages even when Next's trace is incomplete.
 COPY --from=build /app/node_modules/sharp/ ./node_modules/sharp/
@@ -62,25 +67,37 @@ COPY --from=build /app/node_modules/@img/colour/ ./node_modules/@img/colour/
 COPY --from=build /app/node_modules/detect-libc/ ./node_modules/detect-libc/
 COPY --from=build /app/node_modules/semver/ ./node_modules/semver/
 RUN --network=none tr -d '\r' < /tmp/Procfile > Procfile \
-    && find .platform -type f -exec sed -i 's/\r$//' {} + \
-    && chmod 0755 .platform/https/configure .platform/https/install \
-        .platform/hooks/*/*.sh .platform/confighooks/*/*.sh \
     && mkdir /out \
     && zip -q -r -y /out/dms-app.zip . \
     && test "$(stat -c %s /out/dms-app.zip)" -le 500000000 \
-    && cd /out && sha256sum dms-app.zip > dms-app.zip.sha256
+    && find /host/.platform -type f -exec sed -i 's/\r$//' {} + \
+    && tar --format=pax --mode='u=rwX,go=rX,go-w' -czf /out/dms-host-bootstrap.tar.gz -C /host .platform \
+    && cd /out && sha256sum dms-app.zip > dms-app.zip.sha256 \
+    && sha256sum dms-host-bootstrap.tar.gz > dms-host-bootstrap.tar.gz.sha256
 
 FROM runtime-base AS verify
-RUN dnf install -y nginx openssl systemd unzip util-linux && dnf clean all
+RUN dnf install -y findutils nginx openssl sed systemd unzip util-linux && dnf clean all
 WORKDIR /release
 COPY --from=package /out/ /out/
 COPY scripts/deployment/verify-aws-app.mjs /tmp/verify-aws-app.mjs
 COPY scripts/deployment/dashboard-smoke-fixtures.mjs scripts/deployment/verify-authenticated-dashboards.mjs /tmp/
 COPY scripts/deployment/verify-eb-https.mjs /tmp/verify-eb-https.mjs
+COPY scripts/deployment/test-eb-https-recovery.py /tmp/test-eb-https-recovery.py
+COPY scripts/deployment/test-eb-aws-isolation.py /tmp/test-eb-aws-isolation.py
+COPY scripts/deployment/eb-host-bootstrap.py scripts/deployment/test-eb-host-bootstrap.py /tmp/
+# Legacy hook fixtures still exercise the old trust checks. They are outside both releases.
+COPY .platform/ /legacy-fixture/.platform/
+RUN --network=none find /legacy-fixture/.platform -type f -exec sed -i 's/\r$//' {} +
 RUN --network=none cd /out && sha256sum -c dms-app.zip.sha256 \
-    && unzip -tq dms-app.zip && unzip -q dms-app.zip -d /release \
-    && chown -hR 1000:1000 /release
-RUN --network=none node /tmp/verify-eb-https.mjs
+    && sha256sum -c dms-host-bootstrap.tar.gz.sha256 \
+    && unzip -tq dms-app.zip && unzip -q dms-app.zip -d /release
+RUN --network=none mkdir -m 0700 /host \
+    && python3 -B -c 'import runpy; from pathlib import Path; m=runpy.run_path("/tmp/eb-host-bootstrap.py"); p=Path("/out/dms-host-bootstrap.tar.gz"); m["unpack"](m["verify_payload"](p, Path(str(p)+".sha256").read_text().split()[0]), Path("/host"))' \
+    && python3 -B /tmp/test-eb-host-bootstrap.py -v \
+    && cd /host && node /tmp/verify-eb-https.mjs
+RUN --network=none python3 -B /tmp/test-eb-aws-isolation.py -v
+RUN --network=none /usr/bin/python3 -B /tmp/test-eb-https-recovery.py
+RUN --network=none chown -hR 1000:1000 /release
 USER 1000:1000
 RUN --network=none node /tmp/verify-aws-app.mjs
 RUN --network=none node /tmp/verify-authenticated-dashboards.mjs

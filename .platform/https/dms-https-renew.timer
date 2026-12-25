@@ -1,5 +1,5 @@
 [Unit]
-Description=Check the DMS IP certificate for renewal three times daily
+Description=Check the DMS self-signed IP certificate and backup three times daily
 
 [Timer]
 OnCalendar=*-*-* 00/8:00:00 UTC

@@ -34,6 +34,7 @@ import PatientDashboardPage from "@/app/(dashboard)/patient/dashboard/page";
 import PatientExercisePage from "@/app/(dashboard)/patient/exercise/page";
 import PatientGlucosePage from "@/app/(dashboard)/patient/glucose/page";
 import PatientMealsPage from "@/app/(dashboard)/patient/meals/page";
+import { GET as downloadReport } from "@/app/api/reports/[reportId]/download/route";
 import { glucoseReadings } from "@/db/schema/glucose-readings";
 import { AccountDetails } from "@/features/auth/components/account-details";
 import { loginSchema } from "@/features/auth/schemas/login-schema";
@@ -74,6 +75,7 @@ import {
   submitGlucoseDeletion,
   submitGlucoseReading,
 } from "@/features/glucose/server/glucose-actions";
+import { submitGlucoseReport } from "@/features/glucose/server/glucose-report";
 import { readRecentGlucose } from "@/features/glucose/server/glucose-repository";
 import { MealForm } from "@/features/meals/components/meal-form";
 import { MealHistory } from "@/features/meals/components/meal-history";
@@ -96,6 +98,8 @@ import {
   getOwnOnboardingState,
   getOwnPatientProfile,
 } from "@/features/patients/server/patient-profile-service";
+import { MyReports } from "@/features/reports/components/my-reports";
+import { listMyReports } from "@/features/reports/server/patient-reports";
 import { submitProfile } from "@/features/users/server/profile-actions";
 import { createCognitoTokenVerifier } from "@/server/auth/cognito-tokens";
 import {
@@ -3318,6 +3322,7 @@ for (const [role, path, workspace] of dashboardRoutes) {
                 "/patient/glucose",
                 "/patient/meals",
                 "/patient/exercise",
+                "/patient/reports",
                 "/patient/care-team",
                 "/patient/prescriptions",
                 "/patient/diet-plans",
@@ -5287,6 +5292,7 @@ test("recent glucose history applies ownership, order and limit on each page loa
       "/patient/glucose",
     );
     assert.match(markup, /Record now/);
+    assert.match(markup, /Generate Report/);
     assert.match(markup, /123\.45 mg\/dL/);
     assert.match(markup, /After a meal/);
     assert.match(markup, /dateTime="2026-12-16T08:00:00\.000Z"/);
@@ -5312,6 +5318,502 @@ test("glucose history distinguishes empty and failed reads", async () => {
     /Recent readings couldn't be loaded|Recent readings couldn&#x27;t be loaded/,
   );
   assert.doesNotMatch(markup, /Unexpected query|no glucose readings yet/);
+});
+
+const reportDay = "2026-12-24";
+const reportEndpoint =
+  "https://68tp2c1el7.execute-api.us-east-1.amazonaws.com/reports";
+
+function mockReportAccount() {
+  adminGetUser.mock.mockImplementation(async () => ({
+    Username: "synthetic-user",
+    Enabled: true,
+    UserAttributes: [{ Name: "sub", Value: sub }],
+  }));
+}
+
+function mockReportProfile() {
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    assert.equal(
+      text,
+      'select "id" from "patient_profiles" where "patient_profiles"."user_id" = $1',
+    );
+    assert.deepEqual(params, [applicationUser.id]);
+    return { rows: [[patientProfileId]] };
+  });
+}
+
+test("glucose reports require a current patient session and a valid origin", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.error(),
+  );
+  const submit = () => submitGlucoseReport(applicationUser.id, reportDay);
+  assert.equal((await submit()).status, "error");
+
+  for (const [role, path] of dashboardRoutes.slice(1)) {
+    tokenRole = role;
+    await signIn(authResult(), path);
+    assert.equal((await submit()).status, "error");
+  }
+
+  useCognitoRole("PATIENT");
+  await signIn();
+  mockReportAccount();
+  requestHeaders.delete("origin");
+  assert.equal((await submit()).status, "error");
+  requestHeaders.set("origin", "https://example.test");
+  disableAccount();
+  assert.equal((await submit()).status, "error");
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("glucose reports reject another account's form and require an owned profile", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.error(),
+  );
+  await signIn();
+  mockReportAccount();
+
+  assert.equal(
+    (await submitGlucoseReport(otherProviderId, reportDay)).status,
+    "error",
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+  queryUsers.mock.mockImplementationOnce(async (_query, params) => {
+    assert.deepEqual(params, [applicationUser.id]);
+    return { rows: [] };
+  });
+  assert.match(
+    JSON.stringify(await submitGlucoseReport(applicationUser.id, reportDay)),
+    /patient profile is unavailable/,
+  );
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("glucose reports coalesce concurrent requests and preserve the ID on replay", async (t) => {
+  await signIn();
+  mockReportAccount();
+  mockReportProfile();
+  const requestBodies: { patientId: string; reportId: string }[] = [];
+  const posted = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async (...[, init]: Parameters<typeof globalThis.fetch>) => {
+      const body = JSON.parse(String(init?.body));
+      requestBodies.push(body);
+      posted.resolve();
+      await release.promise;
+      return Response.json(
+        { reportId: body.reportId, status: "Processing" },
+        { status: 202 },
+      );
+    },
+  );
+  process.env.REPORT_API_URL = reportEndpoint;
+  const submit = () => submitGlucoseReport(applicationUser.id, reportDay);
+  const first = submit();
+  // A response before the POST is signaled should fail without hanging.
+  assert.equal(
+    await Promise.race([
+      posted.promise.then(() => "posted"),
+      first.then(() => "returned"),
+    ]),
+    "posted",
+  );
+  const secondLookup = Promise.withResolvers<void>();
+  queryUsers.mock.mockImplementationOnce(async (_query, params) => {
+    assert.deepEqual(params, [applicationUser.id]);
+    setImmediate(secondLookup.resolve);
+    return { rows: [[patientProfileId]] };
+  });
+  const second = submit();
+  assert.equal(
+    await Promise.race([
+      secondLookup.promise.then(() => "joined"),
+      second.then(() => "returned"),
+    ]),
+    "joined",
+  );
+  release.resolve();
+
+  assert.deepEqual(await Promise.all([first, second]), [
+    { status: "processing" },
+    { status: "processing" },
+  ]);
+  assert.equal(fetch.mock.callCount(), 1);
+  const [{ reportId }] = requestBodies;
+  assert.match(
+    reportId,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+  assert.deepEqual(requestBodies, [{ patientId: patientProfileId, reportId }]);
+  await submit();
+  assert.deepEqual(requestBodies[1], requestBodies[0]);
+  await submitGlucoseReport(applicationUser.id, "2026-12-25");
+  assert.notEqual(requestBodies[2].reportId, reportId);
+
+  // A distinct session-resolved application user gets their own lookup and ID.
+  findUserByCognitoSub.mock.mockImplementationOnce(async () => ({
+    ...applicationUser,
+    id: otherProviderId,
+  }));
+  queryUsers.mock.mockImplementationOnce(async (_query, params) => {
+    assert.deepEqual(params, [otherProviderId]);
+    return { rows: [[otherProfileId]] };
+  });
+  assert.equal(
+    (await submitGlucoseReport(otherProviderId, reportDay)).status,
+    "processing",
+  );
+  assert.equal(requestBodies[3].patientId, otherProfileId);
+  assert.notEqual(requestBodies[3].reportId, reportId);
+});
+
+test("glucose report API failures stay safe and ambiguous responses retry with the same ID", async (t) => {
+  await signIn();
+  mockReportAccount();
+  mockReportProfile();
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("Synthetic private transport detail");
+  });
+  const submit = () => submitGlucoseReport(applicationUser.id, reportDay);
+  delete process.env.REPORT_API_URL;
+  assert.equal((await submit()).status, "error");
+  assert.equal(fetch.mock.callCount(), 0);
+
+  process.env.REPORT_API_URL = reportEndpoint;
+  for (const response of [
+    undefined,
+    Response.json(
+      { error: "Synthetic private upstream detail" },
+      { status: 503 },
+    ),
+    Response.json(
+      { status: "Processing", reportId: otherProfileId },
+      { status: 202 },
+    ),
+  ]) {
+    if (response) fetch.mock.mockImplementationOnce(async () => response);
+    const result = await submit();
+    assert.equal(result.status, "unknown");
+    assert.doesNotMatch(JSON.stringify(result), /private|83ad194e/);
+  }
+  assert.equal(fetch.mock.callCount(), 3);
+  const bodies = fetch.mock.calls.map(({ arguments: [, init] }) => init?.body);
+  assert.equal(new Set(bodies).size, 1);
+
+  fetch.mock.mockImplementationOnce(
+    async () => new Response(null, { status: 403 }),
+  );
+  assert.equal((await submit()).status, "error");
+
+  const rangeStart = "2026-12-17T17:50:00.000Z";
+  const rangeEnd = "2026-12-24T17:50:00.000Z";
+  fetch.mock.mockImplementationOnce(async () =>
+    Response.json({
+      mode: "DRY_RUN",
+      rangeStart,
+      rangeEnd,
+      writes: 0,
+      messages: 0,
+    }),
+  );
+  assert.deepEqual(await submit(), { status: "dry-run", rangeStart, rangeEnd });
+});
+
+const readyReportId = "660e8400-e29b-81d4-a716-446655440007";
+const pendingReportId = "660e8400-e29b-81d4-a716-446655440008";
+const failedReportId = "660e8400-e29b-81d4-a716-446655440009";
+const readyReportKey = `task2/reports/${patientProfileId}/${readyReportId}.csv`;
+
+function storedReport(
+  reportId = readyReportId,
+  status = "Ready",
+  fields: Record<
+    string,
+    { S: string } | { N: string } | { BOOL: boolean }
+  > = {},
+) {
+  return {
+    patientId: { S: patientProfileId },
+    reportId: { S: reportId },
+    status: { S: status },
+    rangeStart: { S: "2026-12-17T17:50:00.000Z" },
+    rangeEnd: { S: "2026-12-24T17:50:00.000Z" },
+    createdAt: { S: "2026-12-24T17:50:00.000Z" },
+    ...(status === "Ready" && {
+      rowCount: { N: "0" },
+      fileKey: { S: readyReportKey },
+    }),
+    ...fields,
+  };
+}
+
+function requestReportDownload(reportId = readyReportId) {
+  return downloadReport(
+    new Request(
+      `https://example.test/api/reports/${encodeURIComponent(reportId)}/download?patientId=${otherProfileId}&fileKey=profile-photos%2Ffake.webp`,
+    ),
+    { params: Promise.resolve({ reportId }) },
+  );
+}
+
+test("My Reports requires an enabled patient for listing and downloading", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.error(),
+  );
+  assert.equal((await listMyReports()).status, "unauthenticated");
+  const signedOut = await requestReportDownload();
+  assert.equal(signedOut.status, 401);
+  assert.match(signedOut.headers.get("cache-control") ?? "", /no-store/);
+  tokenRole = "DOCTOR";
+  await signIn(authResult(), "/doctor/dashboard");
+  mockReportAccount();
+  assert.equal((await listMyReports()).status, "forbidden");
+  assert.equal((await requestReportDownload()).status, 403);
+  tokenRole = "PATIENT";
+  await signIn();
+  disableAccount();
+  assert.notEqual((await listMyReports()).status, "listed");
+  assert.notEqual((await requestReportDownload()).status, 303);
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+async function reportGateway(t: import("node:test").TestContext) {
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { createReportReadHandler } = await import(
+    "../../../../aws/dms-report-read/index.mjs"
+  );
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  process.env.TASK2_REPORT_READS_ENABLED = "true";
+  process.env.TASK2_ASSERTION_PRIVATE_KEY_B64 = privateKey
+    .export({ type: "pkcs8", format: "der" })
+    .toString("base64");
+  process.env.TASK2_ASSERTION_KEY_ID = "synthetic";
+  process.env.REPORT_API_URL = reportEndpoint;
+  t.after(() => {
+    for (const key of [
+      "TASK2_REPORT_READS_ENABLED",
+      "TASK2_ASSERTION_PRIVATE_KEY_B64",
+      "TASK2_ASSERTION_KEY_ID",
+      "REPORT_API_URL",
+    ])
+      delete process.env[key];
+  });
+  await signIn();
+  mockReportAccount();
+  mockReportProfile();
+  const storage = {
+    query: mock.fn(async (_input: object): Promise<object> => ({ Items: [] })),
+    get: mock.fn(
+      async (_input: object): Promise<object> => ({ Item: storedReport() }),
+    ),
+    head: mock.fn(async (_input: object): Promise<object | null> => ({})),
+    sign: mock.fn(async (_input: object) => ({
+      url: `https://dms-app-storage.s3.us-east-1.amazonaws.com/${readyReportKey}?X-Amz-Expires=60&X-Amz-Signature=${"0".repeat(64)}&response-cache-control=private%2C+no-store&response-content-disposition=attachment`,
+      expiresAt: "2026-12-24T17:51:00.000Z",
+    })),
+  };
+  const gateway = createReportReadHandler(storage, {
+    TASK2_API_ENABLED: "true",
+    APP_ROLE_ARN: "arn:aws:iam::000000000000:role/Synthetic",
+    TASK2_ASSERTION_PUBLIC_KEYS: JSON.stringify({
+      synthetic: publicKey.export({ type: "spki", format: "pem" }),
+    }),
+  });
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async (...[url, init]: Parameters<typeof globalThis.fetch>) => {
+      const target = new URL(String(url));
+      const headers = new Headers(init?.headers);
+      assert.equal(target.origin, new URL(reportEndpoint).origin);
+      assert.match(
+        headers.get("authorization") ?? "",
+        /\/execute-api\/aws4_request/,
+      );
+      assert.equal(init?.cache, "no-store");
+      assert.equal(init?.redirect, "manual");
+      const result = await gateway({
+        routeKey: `POST ${target.pathname}`,
+        rawPath: target.pathname,
+        headers: Object.fromEntries(headers),
+        body: init?.body,
+        requestContext: {
+          http: { method: "POST" },
+          authorizer: {
+            iam: {
+              userArn: "arn:aws:sts::000000000000:assumed-role/Synthetic/test",
+            },
+          },
+        },
+      });
+      return new Response(result.body, {
+        status: result.statusCode,
+        headers: result.headers,
+      });
+    },
+  );
+  return { storage, fetch };
+}
+
+test("My Reports queries only the session profile and displays all report states", async (t) => {
+  const { storage, fetch } = await reportGateway(t);
+  storage.query.mock.mockImplementationOnce(async (input) => {
+    assert.deepEqual(input, {
+      TableName: "dms-report-requests",
+      ConsistentRead: true,
+      Limit: 20,
+      KeyConditionExpression: "patientId = :owner",
+      ExpressionAttributeValues: { ":owner": { S: patientProfileId } },
+      ExclusiveStartKey: {
+        patientId: { S: patientProfileId },
+        reportId: { S: failedReportId },
+      },
+    });
+    return {
+      Items: [
+        storedReport(),
+        storedReport(pendingReportId, "Processing"),
+        storedReport(failedReportId, "Failed"),
+      ],
+      LastEvaluatedKey: {
+        patientId: { S: patientProfileId },
+        reportId: { S: pendingReportId },
+      },
+    };
+  });
+  const markup = renderWithAppRouter(
+    await MyReports({
+      searchParams: Promise.resolve({ after: failedReportId }),
+    }),
+  );
+  for (const status of ["Processing", "Ready", "Failed"])
+    assert.match(markup, new RegExp(`>${status}<`));
+  for (const text of [
+    "Reporting period",
+    "Created",
+    "<dd>0</dd>",
+    "Refresh reports",
+    "Next page",
+  ])
+    assert.ok(markup.includes(text));
+  assert.equal(markup.match(/Download CSV/g)?.length, 1);
+  assert.ok(markup.includes(`/api/reports/${readyReportId}/download`));
+  assert.doesNotMatch(markup, /task2\/reports\/|X-Amz-Signature/);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("My Reports handles empty results and rejects records or cursors from another patient", async (t) => {
+  const { storage } = await reportGateway(t);
+  const empty = renderWithAppRouter(
+    await MyReports({ searchParams: Promise.resolve({}) }),
+  );
+  assert.match(empty, /You have no glucose reports yet/);
+  storage.query.mock.mockImplementationOnce(async () => ({
+    Items: [
+      storedReport(readyReportId, "Ready", {
+        patientId: { S: otherProfileId },
+      }),
+    ],
+  }));
+  assert.equal((await listMyReports()).status, "unavailable");
+  storage.query.mock.mockImplementationOnce(async () => ({
+    Items: [],
+    LastEvaluatedKey: {
+      patientId: { S: otherProfileId },
+      reportId: { S: readyReportId },
+    },
+  }));
+  assert.equal((await listMyReports()).status, "unavailable");
+});
+
+test("My Reports downloads only the verified Ready object with a 60-second private redirect", async (t) => {
+  const { storage } = await reportGateway(t);
+  const result = await requestReportDownload();
+  assert.equal(result.status, 303);
+  assert.equal(result.headers.get("cache-control"), "private, no-store");
+  assert.equal(result.headers.get("referrer-policy"), "no-referrer");
+  const url = new URL(result.headers.get("location") ?? "");
+  assert.equal(
+    url.origin,
+    "https://dms-app-storage.s3.us-east-1.amazonaws.com",
+  );
+  assert.equal(url.pathname, `/${readyReportKey}`);
+  assert.equal(url.searchParams.get("X-Amz-Expires"), "60");
+  assert.equal(
+    url.searchParams.get("response-cache-control"),
+    "private, no-store",
+  );
+  assert.match(
+    url.searchParams.get("response-content-disposition") ?? "",
+    /^attachment/,
+  );
+  assert.deepEqual(storage.get.mock.calls[0].arguments[0], {
+    TableName: "dms-report-requests",
+    ConsistentRead: true,
+    Key: { patientId: { S: patientProfileId }, reportId: { S: readyReportId } },
+  });
+  assert.deepEqual(storage.head.mock.calls[0].arguments[0], {
+    Bucket: "dms-app-storage",
+    Key: readyReportKey,
+  });
+});
+
+test("My Reports refuses malformed, non-Ready, cross-patient and unrelated report downloads", async (t) => {
+  const { storage, fetch } = await reportGateway(t);
+  assert.equal(
+    (await requestReportDownload("../profile-photos/demo.webp")).status,
+    404,
+  );
+  assert.equal(fetch.mock.callCount(), 0);
+  for (const Item of [
+    undefined,
+    storedReport(readyReportId, "Processing"),
+    storedReport(readyReportId, "Failed"),
+    storedReport(readyReportId, "Ready", { demo: { BOOL: true } }),
+    storedReport(pendingReportId),
+    storedReport(readyReportId, "Ready", { patientId: { S: otherProfileId } }),
+    ...[
+      "profile-photos/fake.webp",
+      `task2/reports/${otherProfileId}/${readyReportId}.csv`,
+      `task2/reports/${patientProfileId}/../${readyReportId}.csv`,
+      `${readyReportKey}?extra=1`,
+    ].map((fileKey) =>
+      storedReport(readyReportId, "Ready", { fileKey: { S: fileKey } }),
+    ),
+  ]) {
+    storage.get.mock.mockImplementationOnce(async () => ({ Item }));
+    const response = await requestReportDownload();
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+  }
+  assert.equal(storage.head.mock.callCount(), 0);
+  assert.equal(storage.sign.mock.callCount(), 0);
+});
+
+test("My Reports fails closed on DynamoDB denial, S3 denial and missing objects", async (t) => {
+  const { storage } = await reportGateway(t);
+  const fail = async () => {
+    throw new Error("Synthetic sensitive AWS detail");
+  };
+  storage.query.mock.mockImplementationOnce(fail);
+  storage.get.mock.mockImplementationOnce(fail);
+  assert.equal((await listMyReports()).status, "unavailable");
+  const rejected = await requestReportDownload();
+  assert.equal(rejected.status, 503);
+  assert.doesNotMatch(await rejected.text(), /sensitive/);
+  storage.head.mock.mockImplementationOnce(async () => null);
+  assert.equal((await requestReportDownload()).status, 404);
+  storage.head.mock.mockImplementationOnce(fail);
+  assert.equal((await requestReportDownload()).status, 503);
+  assert.equal(storage.sign.mock.callCount(), 0);
 });
 
 const ownedGlucoseId = "6af52cdd-f41c-4d1f-8b15-1c54b34309c3";

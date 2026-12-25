@@ -15,10 +15,14 @@ import type { ProfilePhotoState } from "../server/profile-photo-actions";
 export function ProfilePhotoForm({
   url,
   hasPhoto,
+  hasPendingPhoto,
+  lastUploadFailed,
   saveAction,
 }: {
   url?: string;
   hasPhoto: boolean;
+  hasPendingPhoto?: boolean;
+  lastUploadFailed?: boolean;
   saveAction: (
     state: ProfilePhotoState,
     data: FormData,
@@ -83,7 +87,7 @@ export function ProfilePhotoForm({
           {hasPhoto ? "Replace picture" : "Upload picture"}
         </Button>
       </form>
-      {hasPhoto && (
+      {(hasPhoto || hasPendingPhoto) && (
         <form action={action}>
           <input type="hidden" name="intent" value="remove" />
           <Button
@@ -92,12 +96,37 @@ export function ProfilePhotoForm({
             type="submit"
             variant="ghost"
           >
-            Remove picture
+            {hasPhoto ? "Remove picture" : "Cancel upload"}
+          </Button>
+        </form>
+      )}
+      {(hasPendingPhoto || state.status === "processing") && (
+        <form action={action}>
+          <input type="hidden" name="intent" value="check" />
+          <Button disabled={pending} type="submit" variant="outline" size="sm">
+            Check picture status
           </Button>
         </form>
       )}
       <div aria-live="polite" className="max-w-56 text-xs">
         {pending && <output className="block">Updating picture…</output>}
+        {!pending && !fileError && state.status === "processing" && (
+          <output className="block">{state.message}</output>
+        )}
+        {!pending &&
+          !fileError &&
+          state.status === "idle" &&
+          hasPendingPhoto && (
+            <output className="block">Your picture is processing.</output>
+          )}
+        {!pending &&
+          !fileError &&
+          state.status === "idle" &&
+          lastUploadFailed && (
+            <p className="text-destructive">
+              The previous upload did not finish. Choose a picture to try again.
+            </p>
+          )}
         {!pending && fileError && (
           <p className="text-destructive" role="alert">
             {fileError}

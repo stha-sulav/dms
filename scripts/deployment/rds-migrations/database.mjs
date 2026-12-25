@@ -174,17 +174,16 @@ export async function checkIdentity(client) {
   return identity;
 }
 
-export function loadMigrations() {
+export function loadMigrations(config = migrationConfig) {
   const journal = JSON.parse(
-    readFileSync(
-      new URL("./drizzle/meta/_journal.json", import.meta.url),
-      "utf8",
-    ),
+    readFileSync(`${config.migrationsFolder}/meta/_journal.json`, "utf8"),
   );
-  const files = readMigrationFiles(migrationConfig);
+  const files = readMigrationFiles(config);
   if (
     journal.dialect !== "postgresql" ||
-    files.length !== 9 ||
+    files.length !== 10 ||
+    journal.entries[8]?.tag !== "0009_public_patient_provisioning" ||
+    journal.entries[9]?.tag !== "0010_profile_photo_uploads" ||
     files.some(
       (file, i) =>
         !Number.isSafeInteger(file.folderMillis) ||
@@ -258,7 +257,8 @@ export async function checkPrivileges(client, identity, history) {
   }
   const {
     rows: [access],
-  } = await client.query(`
+  } = await client.query(
+    `
     SELECT has_database_privilege(current_database(), 'CREATE') AS create_schema,
            has_schema_privilege('public', 'USAGE') AND has_schema_privilege('public', 'CREATE') AS public_schema,
            has_language_privilege('plpgsql', 'USAGE') AS plpgsql,
@@ -268,8 +268,13 @@ export async function checkPrivileges(client, identity, history) {
            CASE WHEN to_regclass('drizzle.__drizzle_migrations') IS NOT NULL THEN
              has_table_privilege('drizzle.__drizzle_migrations', 'INSERT')
              AND coalesce(has_sequence_privilege(pg_get_serial_sequence('drizzle.__drizzle_migrations', 'id'), 'USAGE'), false)
-           ELSE true END AS ledger
-  `);
+           ELSE true END AS ledger,
+           CASE WHEN $1 AND to_regclass('public.users') IS NOT NULL THEN
+             has_column_privilege('public.users', 'id', 'REFERENCES')
+           ELSE true END AS photo_user_reference
+  `,
+    [history.pending.some(({ tag }) => tag === "0010_profile_photo_uploads")],
+  );
   const missing = Object.keys(access).filter((role) => !access[role]);
   if (missing.length) {
     throw new DeploymentError(

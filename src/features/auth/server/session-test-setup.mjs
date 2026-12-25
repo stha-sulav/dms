@@ -328,7 +328,9 @@ registerHooks({
       (specifier === "aws-jwt-verify/jwk" &&
         context.parentURL !== import.meta.url) ||
       (specifier === "@aws-sdk/credential-provider-node" &&
-        context.parentURL?.endsWith("/profile-photo-storage.ts")) ||
+        (context.parentURL?.endsWith("/profile-photo-storage.ts") ||
+          context.parentURL?.endsWith("/report-api-client.ts") ||
+          context.parentURL?.endsWith("/task2-api.ts"))) ||
       ["@/db", "@/server/aws/cognito-client", "next/headers"].includes(
         specifier,
       ) ||

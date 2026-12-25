@@ -29,7 +29,9 @@ export async function changeProfilePhoto(
 export async function withProfilePhotoOwner<T>(
   id: string,
   sub: string,
-  operation: () => Promise<T>,
+  operation: (
+    tx: Parameters<Parameters<typeof import("@/db").db.transaction>[0]>[0],
+  ) => Promise<T>,
 ) {
   const { db } = await import("@/db");
   return db.transaction(async (tx) => {
@@ -38,6 +40,6 @@ export async function withProfilePhotoOwner<T>(
       .from(users)
       .where(and(eq(users.id, id), eq(users.cognitoSub, sub)))
       .for("update");
-    return owner ? operation() : undefined;
+    return owner ? operation(tx) : undefined;
   });
 }

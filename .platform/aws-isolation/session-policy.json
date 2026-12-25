@@ -1,0 +1,59 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "cognito-idp:AdminAddUserToGroup",
+        "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminDisableUser",
+        "cognito-idp:AdminEnableUser",
+        "cognito-idp:AdminGetUser",
+        "cognito-idp:AdminListGroupsForUser",
+        "cognito-idp:ListUsers"
+      ],
+      "Resource": "arn:aws:cognito-idp:us-east-1:018872551527:userpool/us-east-1_YqvbMAMv9"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::dms-app-storage/profile-photos/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "execute-api:Invoke",
+      "Resource": "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/reports"
+    },
+    {
+      "Effect": "Deny",
+      "NotAction": [
+        "cognito-idp:AdminAddUserToGroup",
+        "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminDisableUser",
+        "cognito-idp:AdminEnableUser",
+        "cognito-idp:AdminGetUser",
+        "cognito-idp:AdminListGroupsForUser",
+        "cognito-idp:ListUsers",
+        "s3:GetObject",
+        "s3:PutObject",
+        "execute-api:Invoke"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Effect": "Deny",
+      "Action": "cognito-idp:*",
+      "NotResource": "arn:aws:cognito-idp:us-east-1:018872551527:userpool/us-east-1_YqvbMAMv9"
+    },
+    {
+      "Effect": "Deny",
+      "Action": "s3:*",
+      "NotResource": "arn:aws:s3:::dms-app-storage/profile-photos/*"
+    },
+    {
+      "Effect": "Deny",
+      "Action": "execute-api:*",
+      "NotResource": "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/reports"
+    }
+  ]
+}

@@ -1,0 +1,1431 @@
+{
+  "tables": [
+    {
+      "name": "care_assignments"
+    },
+    {
+      "name": "diet_plan_items"
+    },
+    {
+      "name": "diet_plans"
+    },
+    {
+      "name": "educational_articles"
+    },
+    {
+      "name": "exercise_logs"
+    },
+    {
+      "name": "glucose_readings"
+    },
+    {
+      "name": "meal_logs"
+    },
+    {
+      "name": "medical_notes"
+    },
+    {
+      "name": "medication_logs"
+    },
+    {
+      "name": "notifications"
+    },
+    {
+      "name": "patient_profiles"
+    },
+    {
+      "name": "prescriptions"
+    },
+    {
+      "name": "professional_provisioning_operations"
+    },
+    {
+      "name": "professional_verification_contexts"
+    },
+    {
+      "name": "profile_photo_state"
+    },
+    {
+      "name": "profile_photo_uploads"
+    },
+    {
+      "name": "public_patient_provisioning"
+    },
+    {
+      "name": "users"
+    }
+  ],
+  "enums": [
+    {
+      "name": "article_status",
+      "labels": ["DRAFT", "PUBLISHED", "ARCHIVED"]
+    },
+    {
+      "name": "assignment_status",
+      "labels": ["PENDING", "ACTIVE", "REVOKED"]
+    },
+    {
+      "name": "care_scope",
+      "labels": ["MEDICAL", "NUTRITION"]
+    },
+    {
+      "name": "diabetes_type",
+      "labels": [
+        "TYPE_1",
+        "TYPE_2",
+        "GESTATIONAL",
+        "PREDIABETES",
+        "OTHER",
+        "UNKNOWN"
+      ]
+    },
+    {
+      "name": "diet_plan_status",
+      "labels": ["DRAFT", "ACTIVE", "COMPLETED", "CANCELLED"]
+    },
+    {
+      "name": "exercise_intensity",
+      "labels": ["LOW", "MODERATE", "HIGH"]
+    },
+    {
+      "name": "glucose_context",
+      "labels": ["FASTING", "BEFORE_MEAL", "AFTER_MEAL", "BEDTIME", "RANDOM"]
+    },
+    {
+      "name": "meal_type",
+      "labels": ["BREAKFAST", "LUNCH", "DINNER", "SNACK"]
+    },
+    {
+      "name": "medication_status",
+      "labels": ["TAKEN", "MISSED", "SKIPPED"]
+    },
+    {
+      "name": "notification_status",
+      "labels": ["PENDING", "SENT", "FAILED"]
+    },
+    {
+      "name": "notification_type",
+      "labels": [
+        "GLUCOSE_ALERT",
+        "MEDICATION_REMINDER",
+        "DIET_PLAN_UPDATE",
+        "MEDICAL_FEEDBACK",
+        "SYSTEM"
+      ]
+    },
+    {
+      "name": "prescription_status",
+      "labels": ["ACTIVE", "COMPLETED", "CANCELLED"]
+    }
+  ],
+  "constraints": [
+    {
+      "table": "care_assignments",
+      "name": "care_assignments_patient_id_patient_profiles_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (patient_id) REFERENCES patient_profiles(id)"
+    },
+    {
+      "table": "care_assignments",
+      "name": "care_assignments_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "care_assignments",
+      "name": "care_assignments_provider_id_users_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (provider_id) REFERENCES users(id)"
+    },
+    {
+      "table": "care_assignments",
+      "name": "chk_care_assignments_revocation_date",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((revoked_at IS NULL) OR (revoked_at >= assigned_at)))"
+    },
+    {
+      "table": "care_assignments",
+      "name": "chk_care_assignments_revocation_status",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((((status = 'REVOKED'::assignment_status) AND (revoked_at IS NOT NULL)) OR ((status <> 'REVOKED'::assignment_status) AND (revoked_at IS NULL))))"
+    },
+    {
+      "table": "diet_plan_items",
+      "name": "chk_diet_plan_items_calories",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((calories >= (0)::numeric))"
+    },
+    {
+      "table": "diet_plan_items",
+      "name": "chk_diet_plan_items_carbs",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((carbohydrates_g >= (0)::numeric))"
+    },
+    {
+      "table": "diet_plan_items",
+      "name": "chk_diet_plan_items_day",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((day_number > 0))"
+    },
+    {
+      "table": "diet_plan_items",
+      "name": "chk_diet_plan_items_fat",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((fat_g >= (0)::numeric))"
+    },
+    {
+      "table": "diet_plan_items",
+      "name": "chk_diet_plan_items_food_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((food_name)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "diet_plan_items",
+      "name": "chk_diet_plan_items_protein",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((protein_g >= (0)::numeric))"
+    },
+    {
+      "table": "diet_plan_items",
+      "name": "diet_plan_items_diet_plan_id_diet_plans_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (diet_plan_id) REFERENCES diet_plans(id)"
+    },
+    {
+      "table": "diet_plan_items",
+      "name": "diet_plan_items_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "diet_plans",
+      "name": "chk_diet_plans_calories",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((daily_calorie_target > (0)::numeric))"
+    },
+    {
+      "table": "diet_plans",
+      "name": "chk_diet_plans_carbs",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((daily_carb_target_g >= (0)::numeric))"
+    },
+    {
+      "table": "diet_plans",
+      "name": "chk_diet_plans_dates",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((end_date IS NULL) OR (end_date >= start_date)))"
+    },
+    {
+      "table": "diet_plans",
+      "name": "chk_diet_plans_title_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((title)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "diet_plans",
+      "name": "diet_plans_nutritionist_id_users_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (nutritionist_id) REFERENCES users(id)"
+    },
+    {
+      "table": "diet_plans",
+      "name": "diet_plans_patient_id_patient_profiles_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (patient_id) REFERENCES patient_profiles(id)"
+    },
+    {
+      "table": "diet_plans",
+      "name": "diet_plans_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "educational_articles",
+      "name": "chk_educational_articles_category_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((category)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "educational_articles",
+      "name": "chk_educational_articles_content_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((content ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "educational_articles",
+      "name": "chk_educational_articles_published_at",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((status <> 'PUBLISHED'::article_status) OR (published_at IS NOT NULL)))"
+    },
+    {
+      "table": "educational_articles",
+      "name": "chk_educational_articles_slug_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((slug)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "educational_articles",
+      "name": "chk_educational_articles_title_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((title)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "educational_articles",
+      "name": "educational_articles_author_id_users_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (author_id) REFERENCES users(id)"
+    },
+    {
+      "table": "educational_articles",
+      "name": "educational_articles_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "educational_articles",
+      "name": "educational_articles_slug_unique",
+      "kind": "u",
+      "valid": true,
+      "definition": "UNIQUE (slug)"
+    },
+    {
+      "table": "exercise_logs",
+      "name": "chk_exercise_logs_activity_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((activity_name)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "exercise_logs",
+      "name": "chk_exercise_logs_calories",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((calories_burned >= (0)::numeric))"
+    },
+    {
+      "table": "exercise_logs",
+      "name": "chk_exercise_logs_duration",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((duration_minutes > 0))"
+    },
+    {
+      "table": "exercise_logs",
+      "name": "exercise_logs_patient_id_patient_profiles_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (patient_id) REFERENCES patient_profiles(id)"
+    },
+    {
+      "table": "exercise_logs",
+      "name": "exercise_logs_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "glucose_readings",
+      "name": "chk_glucose_readings_positive",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((glucose_mg_dl > (0)::numeric))"
+    },
+    {
+      "table": "glucose_readings",
+      "name": "glucose_readings_patient_id_patient_profiles_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (patient_id) REFERENCES patient_profiles(id)"
+    },
+    {
+      "table": "glucose_readings",
+      "name": "glucose_readings_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "meal_logs",
+      "name": "chk_meal_logs_calories",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((calories >= (0)::numeric))"
+    },
+    {
+      "table": "meal_logs",
+      "name": "chk_meal_logs_carbs",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((carbohydrates_g >= (0)::numeric))"
+    },
+    {
+      "table": "meal_logs",
+      "name": "chk_meal_logs_fat",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((fat_g >= (0)::numeric))"
+    },
+    {
+      "table": "meal_logs",
+      "name": "chk_meal_logs_food_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((food_name)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "meal_logs",
+      "name": "chk_meal_logs_protein",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((protein_g >= (0)::numeric))"
+    },
+    {
+      "table": "meal_logs",
+      "name": "meal_logs_patient_id_patient_profiles_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (patient_id) REFERENCES patient_profiles(id)"
+    },
+    {
+      "table": "meal_logs",
+      "name": "meal_logs_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "medical_notes",
+      "name": "chk_medical_notes_content_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((content ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "medical_notes",
+      "name": "chk_medical_notes_title_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((title)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "medical_notes",
+      "name": "medical_notes_patient_id_patient_profiles_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (patient_id) REFERENCES patient_profiles(id)"
+    },
+    {
+      "table": "medical_notes",
+      "name": "medical_notes_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "medical_notes",
+      "name": "medical_notes_provider_id_users_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (provider_id) REFERENCES users(id)"
+    },
+    {
+      "table": "medication_logs",
+      "name": "chk_medication_logs_taken_at",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((((status = 'TAKEN'::medication_status) AND (taken_at IS NOT NULL)) OR ((status <> 'TAKEN'::medication_status) AND (taken_at IS NULL))))"
+    },
+    {
+      "table": "medication_logs",
+      "name": "medication_logs_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "medication_logs",
+      "name": "medication_logs_prescription_id_prescriptions_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (prescription_id) REFERENCES prescriptions(id)"
+    },
+    {
+      "table": "medication_logs",
+      "name": "medication_logs_prescription_id_scheduled_at_key",
+      "kind": "u",
+      "valid": true,
+      "definition": "UNIQUE (prescription_id, scheduled_at)"
+    },
+    {
+      "table": "notifications",
+      "name": "chk_notifications_message_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((message ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "notifications",
+      "name": "chk_notifications_sent_at",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((status <> 'SENT'::notification_status) OR (sent_at IS NOT NULL)))"
+    },
+    {
+      "table": "notifications",
+      "name": "chk_notifications_title_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((title)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "notifications",
+      "name": "notifications_deduplication_key_unique",
+      "kind": "u",
+      "valid": true,
+      "definition": "UNIQUE (deduplication_key)"
+    },
+    {
+      "table": "notifications",
+      "name": "notifications_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "notifications",
+      "name": "notifications_user_id_users_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (user_id) REFERENCES users(id)"
+    },
+    {
+      "table": "patient_profiles",
+      "name": "chk_patient_profiles_contact_number",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((contact_number)::text ~ '^[+][1-9][0-9]{6,14}$'::text))"
+    },
+    {
+      "table": "patient_profiles",
+      "name": "chk_patient_profiles_glucose_targets",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((((target_glucose_min IS NULL) AND (target_glucose_max IS NULL)) OR ((target_glucose_min IS NOT NULL) AND (target_glucose_max IS NOT NULL) AND (target_glucose_min > (0)::numeric) AND (target_glucose_max > target_glucose_min))))"
+    },
+    {
+      "table": "patient_profiles",
+      "name": "chk_patient_profiles_height_positive",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((height_cm > (0)::numeric))"
+    },
+    {
+      "table": "patient_profiles",
+      "name": "chk_patient_profiles_weight_positive",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((weight_kg > (0)::numeric))"
+    },
+    {
+      "table": "patient_profiles",
+      "name": "patient_profiles_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "patient_profiles",
+      "name": "patient_profiles_user_id_unique",
+      "kind": "u",
+      "valid": true,
+      "definition": "UNIQUE (user_id)"
+    },
+    {
+      "table": "patient_profiles",
+      "name": "patient_profiles_user_id_users_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (user_id) REFERENCES users(id)"
+    },
+    {
+      "table": "prescriptions",
+      "name": "chk_prescriptions_dates",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((end_date IS NULL) OR (end_date >= start_date)))"
+    },
+    {
+      "table": "prescriptions",
+      "name": "chk_prescriptions_dosage_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((dosage)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "prescriptions",
+      "name": "chk_prescriptions_frequency_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((frequency)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "prescriptions",
+      "name": "chk_prescriptions_medication_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((medication_name)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "prescriptions",
+      "name": "chk_prescriptions_reminder_times",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((array_position(reminder_times, NULL::time without time zone) IS NULL))"
+    },
+    {
+      "table": "prescriptions",
+      "name": "prescriptions_doctor_id_users_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (doctor_id) REFERENCES users(id)"
+    },
+    {
+      "table": "prescriptions",
+      "name": "prescriptions_patient_id_patient_profiles_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (patient_id) REFERENCES patient_profiles(id)"
+    },
+    {
+      "table": "prescriptions",
+      "name": "prescriptions_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "chk_professional_claim",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((claim_id IS NULL) = (claim_expires_at IS NULL)))"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "chk_professional_completion",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((((stage = 'INVITATION_ACCEPTED'::text) = (completed_at IS NOT NULL)) AND ((completed_at IS NULL) OR (last_invitation_attempt_at IS NOT NULL))))"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "chk_professional_email",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((((normalized_email)::text = lower(btrim((normalized_email)::text))) AND (POSITION(('@'::text) IN (normalized_email)) > 1)))"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "chk_professional_identity",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((((stage = 'RESERVED'::text) AND (cognito_sub IS NULL) AND (cognito_username IS NULL) AND (requested_full_name IS NOT NULL) AND (btrim((requested_full_name)::text) <> ''::text)) OR ((stage <> 'RESERVED'::text) AND (cognito_sub IS NOT NULL) AND (cognito_username IS NOT NULL) AND (requested_full_name IS NULL))))"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "chk_professional_pending_write",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((pending_write IS NULL) OR ((pending_write = 'create'::text) AND (stage = 'RESERVED'::text)) OR ((pending_write = 'group'::text) AND (stage = 'ACCOUNT_CREATED'::text)) OR ((pending_write = 'invite'::text) AND (stage = ANY (ARRAY['READY_TO_INVITE'::text, 'INVITATION_ACCEPTED'::text])) AND (last_invitation_attempt_at IS NOT NULL))))"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "chk_professional_role",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((requested_role = ANY (ARRAY['DOCTOR'::text, 'NUTRITIONIST'::text])))"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "chk_professional_stage",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((stage = ANY (ARRAY['RESERVED'::text, 'ACCOUNT_CREATED'::text, 'GROUP_ASSIGNED'::text, 'READY_TO_INVITE'::text, 'INVITATION_ACCEPTED'::text])))"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "professional_provisioning_operations_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "professional_provisioning_operations_requested_by_users_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (requested_by) REFERENCES users(id)"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "uq_professional_pool_email",
+      "kind": "u",
+      "valid": true,
+      "definition": "UNIQUE (user_pool_id, normalized_email)"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "uq_professional_pool_subject",
+      "kind": "u",
+      "valid": true,
+      "definition": "UNIQUE (user_pool_id, cognito_sub)"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "uq_professional_pool_username",
+      "kind": "u",
+      "valid": true,
+      "definition": "UNIQUE (user_pool_id, cognito_username)"
+    },
+    {
+      "table": "professional_verification_contexts",
+      "name": "chk_professional_verification_credentials",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((handle_digest IS NULL) = (encrypted_tokens IS NULL)))"
+    },
+    {
+      "table": "professional_verification_contexts",
+      "name": "professional_verification_contexts_handle_digest_unique",
+      "kind": "u",
+      "valid": true,
+      "definition": "UNIQUE (handle_digest)"
+    },
+    {
+      "table": "professional_verification_contexts",
+      "name": "professional_verification_contexts_id_professional_provisioning",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (id) REFERENCES professional_provisioning_operations(id)"
+    },
+    {
+      "table": "professional_verification_contexts",
+      "name": "professional_verification_contexts_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "profile_photo_state",
+      "name": "chk_photo_state_generation",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((generation > 0))"
+    },
+    {
+      "table": "profile_photo_state",
+      "name": "chk_photo_state_mode",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((((mode)::text = ANY ((ARRAY['LEGACY'::character varying, 'RESIZED'::character varying, 'CLEARED'::character varying])::text[])) AND (((mode)::text = 'RESIZED'::text) = (active_upload_id IS NOT NULL))))"
+    },
+    {
+      "table": "profile_photo_state",
+      "name": "profile_photo_state_active_owner_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (user_id, active_upload_id) REFERENCES profile_photo_uploads(user_id, id)"
+    },
+    {
+      "table": "profile_photo_state",
+      "name": "profile_photo_state_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (user_id)"
+    },
+    {
+      "table": "profile_photo_state",
+      "name": "profile_photo_state_user_id_users_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (user_id) REFERENCES users(id)"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "chk_photo_upload_format",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((format)::text = ANY ((ARRAY['jpg'::character varying, 'png'::character varying, 'webp'::character varying])::text[])))"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "chk_photo_upload_generation",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((generation > 0))"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "chk_photo_upload_sha256",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((sha256)::text ~ '^[a-f0-9]{64}$'::text))"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "chk_photo_upload_source",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK ((((status)::text <> ALL ((ARRAY['PROCESSING'::character varying, 'PROMOTED'::character varying])::text[])) OR (source_etag IS NOT NULL)))"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "chk_photo_upload_status",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((status)::text = ANY ((ARRAY['STAGING'::character varying, 'PROCESSING'::character varying, 'PROMOTED'::character varying, 'SUPERSEDED'::character varying, 'CANCELLED'::character varying, 'FAILED'::character varying, 'EXPIRED'::character varying])::text[])))"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "profile_photo_upload_generation_unique",
+      "kind": "u",
+      "valid": true,
+      "definition": "UNIQUE (user_id, generation)"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "profile_photo_upload_owner_id_unique",
+      "kind": "u",
+      "valid": true,
+      "definition": "UNIQUE (user_id, id)"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "profile_photo_uploads_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "profile_photo_uploads_user_id_users_id_fk",
+      "kind": "f",
+      "valid": true,
+      "definition": "FOREIGN KEY (user_id) REFERENCES users(id)"
+    },
+    {
+      "table": "public_patient_provisioning",
+      "name": "public_patient_provisioning_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (user_pool_id, cognito_sub)"
+    },
+    {
+      "table": "users",
+      "name": "chk_users_full_name_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((full_name)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "users",
+      "name": "chk_users_timezone_not_blank",
+      "kind": "c",
+      "valid": true,
+      "definition": "CHECK (((timezone)::text ~ '[^[:space:]]'::text))"
+    },
+    {
+      "table": "users",
+      "name": "users_cognito_sub_unique",
+      "kind": "u",
+      "valid": true,
+      "definition": "UNIQUE (cognito_sub)"
+    },
+    {
+      "table": "users",
+      "name": "users_pkey",
+      "kind": "p",
+      "valid": true,
+      "definition": "PRIMARY KEY (id)"
+    }
+  ],
+  "indexes": [
+    {
+      "table": "care_assignments",
+      "name": "care_assignments_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX care_assignments_pkey ON public.care_assignments USING btree (id)"
+    },
+    {
+      "table": "care_assignments",
+      "name": "idx_care_patient_status",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_care_patient_status ON public.care_assignments USING btree (patient_id, status)"
+    },
+    {
+      "table": "care_assignments",
+      "name": "idx_care_provider_status",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_care_provider_status ON public.care_assignments USING btree (provider_id, status)"
+    },
+    {
+      "table": "care_assignments",
+      "name": "uq_care_current_assignment",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX uq_care_current_assignment ON public.care_assignments USING btree (patient_id, provider_id) WHERE (status = ANY (ARRAY['PENDING'::assignment_status, 'ACTIVE'::assignment_status]))"
+    },
+    {
+      "table": "diet_plan_items",
+      "name": "diet_plan_items_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX diet_plan_items_pkey ON public.diet_plan_items USING btree (id)"
+    },
+    {
+      "table": "diet_plan_items",
+      "name": "idx_diet_items_plan_day",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_diet_items_plan_day ON public.diet_plan_items USING btree (diet_plan_id, day_number)"
+    },
+    {
+      "table": "diet_plans",
+      "name": "diet_plans_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX diet_plans_pkey ON public.diet_plans USING btree (id)"
+    },
+    {
+      "table": "diet_plans",
+      "name": "idx_diet_nutritionist",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_diet_nutritionist ON public.diet_plans USING btree (nutritionist_id)"
+    },
+    {
+      "table": "diet_plans",
+      "name": "idx_diet_patient_status",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_diet_patient_status ON public.diet_plans USING btree (patient_id, status)"
+    },
+    {
+      "table": "educational_articles",
+      "name": "educational_articles_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX educational_articles_pkey ON public.educational_articles USING btree (id)"
+    },
+    {
+      "table": "educational_articles",
+      "name": "educational_articles_slug_unique",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX educational_articles_slug_unique ON public.educational_articles USING btree (slug)"
+    },
+    {
+      "table": "educational_articles",
+      "name": "idx_articles_author",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_articles_author ON public.educational_articles USING btree (author_id)"
+    },
+    {
+      "table": "educational_articles",
+      "name": "idx_articles_published",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_articles_published ON public.educational_articles USING btree (published_at DESC NULLS LAST) WHERE (status = 'PUBLISHED'::article_status)"
+    },
+    {
+      "table": "exercise_logs",
+      "name": "exercise_logs_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX exercise_logs_pkey ON public.exercise_logs USING btree (id)"
+    },
+    {
+      "table": "exercise_logs",
+      "name": "idx_exercise_patient_time",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_exercise_patient_time ON public.exercise_logs USING btree (patient_id, performed_at DESC NULLS LAST)"
+    },
+    {
+      "table": "glucose_readings",
+      "name": "glucose_readings_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX glucose_readings_pkey ON public.glucose_readings USING btree (id)"
+    },
+    {
+      "table": "glucose_readings",
+      "name": "idx_glucose_patient_time",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_glucose_patient_time ON public.glucose_readings USING btree (patient_id, measured_at DESC NULLS LAST)"
+    },
+    {
+      "table": "meal_logs",
+      "name": "idx_meals_patient_time",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_meals_patient_time ON public.meal_logs USING btree (patient_id, consumed_at DESC NULLS LAST)"
+    },
+    {
+      "table": "meal_logs",
+      "name": "meal_logs_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX meal_logs_pkey ON public.meal_logs USING btree (id)"
+    },
+    {
+      "table": "medical_notes",
+      "name": "idx_notes_patient_time",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_notes_patient_time ON public.medical_notes USING btree (patient_id, created_at DESC NULLS LAST)"
+    },
+    {
+      "table": "medical_notes",
+      "name": "idx_notes_provider",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_notes_provider ON public.medical_notes USING btree (provider_id)"
+    },
+    {
+      "table": "medical_notes",
+      "name": "medical_notes_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX medical_notes_pkey ON public.medical_notes USING btree (id)"
+    },
+    {
+      "table": "medication_logs",
+      "name": "idx_medication_scheduled_status",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_medication_scheduled_status ON public.medication_logs USING btree (scheduled_at, status)"
+    },
+    {
+      "table": "medication_logs",
+      "name": "medication_logs_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX medication_logs_pkey ON public.medication_logs USING btree (id)"
+    },
+    {
+      "table": "medication_logs",
+      "name": "medication_logs_prescription_id_scheduled_at_key",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX medication_logs_prescription_id_scheduled_at_key ON public.medication_logs USING btree (prescription_id, scheduled_at)"
+    },
+    {
+      "table": "notifications",
+      "name": "idx_notifications_pending",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_notifications_pending ON public.notifications USING btree (scheduled_at) WHERE (status = 'PENDING'::notification_status)"
+    },
+    {
+      "table": "notifications",
+      "name": "idx_notifications_unread",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_notifications_unread ON public.notifications USING btree (user_id, created_at DESC NULLS LAST) WHERE (read_at IS NULL)"
+    },
+    {
+      "table": "notifications",
+      "name": "idx_notifications_user_time",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_notifications_user_time ON public.notifications USING btree (user_id, created_at DESC NULLS LAST)"
+    },
+    {
+      "table": "notifications",
+      "name": "notifications_deduplication_key_unique",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX notifications_deduplication_key_unique ON public.notifications USING btree (deduplication_key)"
+    },
+    {
+      "table": "notifications",
+      "name": "notifications_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX notifications_pkey ON public.notifications USING btree (id)"
+    },
+    {
+      "table": "patient_profiles",
+      "name": "patient_profiles_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX patient_profiles_pkey ON public.patient_profiles USING btree (id)"
+    },
+    {
+      "table": "patient_profiles",
+      "name": "patient_profiles_user_id_unique",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX patient_profiles_user_id_unique ON public.patient_profiles USING btree (user_id)"
+    },
+    {
+      "table": "prescriptions",
+      "name": "idx_prescriptions_doctor",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_prescriptions_doctor ON public.prescriptions USING btree (doctor_id)"
+    },
+    {
+      "table": "prescriptions",
+      "name": "idx_prescriptions_patient_status",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_prescriptions_patient_status ON public.prescriptions USING btree (patient_id, status)"
+    },
+    {
+      "table": "prescriptions",
+      "name": "prescriptions_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX prescriptions_pkey ON public.prescriptions USING btree (id)"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "professional_provisioning_operations_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX professional_provisioning_operations_pkey ON public.professional_provisioning_operations USING btree (id)"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "uq_professional_pool_email",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX uq_professional_pool_email ON public.professional_provisioning_operations USING btree (user_pool_id, normalized_email)"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "uq_professional_pool_subject",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX uq_professional_pool_subject ON public.professional_provisioning_operations USING btree (user_pool_id, cognito_sub)"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "uq_professional_pool_username",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX uq_professional_pool_username ON public.professional_provisioning_operations USING btree (user_pool_id, cognito_username)"
+    },
+    {
+      "table": "professional_verification_contexts",
+      "name": "professional_verification_contexts_handle_digest_unique",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX professional_verification_contexts_handle_digest_unique ON public.professional_verification_contexts USING btree (handle_digest)"
+    },
+    {
+      "table": "professional_verification_contexts",
+      "name": "professional_verification_contexts_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX professional_verification_contexts_pkey ON public.professional_verification_contexts USING btree (id)"
+    },
+    {
+      "table": "profile_photo_state",
+      "name": "profile_photo_state_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX profile_photo_state_pkey ON public.profile_photo_state USING btree (user_id)"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "idx_profile_photo_upload_expiry",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE INDEX idx_profile_photo_upload_expiry ON public.profile_photo_uploads USING btree (status, expires_at)"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "profile_photo_upload_generation_unique",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX profile_photo_upload_generation_unique ON public.profile_photo_uploads USING btree (user_id, generation)"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "profile_photo_upload_owner_id_unique",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX profile_photo_upload_owner_id_unique ON public.profile_photo_uploads USING btree (user_id, id)"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "profile_photo_uploads_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX profile_photo_uploads_pkey ON public.profile_photo_uploads USING btree (id)"
+    },
+    {
+      "table": "public_patient_provisioning",
+      "name": "public_patient_provisioning_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX public_patient_provisioning_pkey ON public.public_patient_provisioning USING btree (user_pool_id, cognito_sub)"
+    },
+    {
+      "table": "users",
+      "name": "users_cognito_sub_unique",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX users_cognito_sub_unique ON public.users USING btree (cognito_sub)"
+    },
+    {
+      "table": "users",
+      "name": "users_pkey",
+      "valid": true,
+      "ready": true,
+      "definition": "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)"
+    }
+  ],
+  "triggers": [
+    {
+      "table": "care_assignments",
+      "name": "trg_care_assignments_new_scope",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_care_assignments_new_scope BEFORE INSERT ON public.care_assignments FOR EACH ROW EXECUTE FUNCTION require_new_care_assignment_scope()"
+    },
+    {
+      "table": "diet_plans",
+      "name": "trg_updated_at",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_updated_at BEFORE UPDATE ON public.diet_plans FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "table": "educational_articles",
+      "name": "trg_updated_at",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_updated_at BEFORE UPDATE ON public.educational_articles FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "table": "exercise_logs",
+      "name": "trg_updated_at",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_updated_at BEFORE UPDATE ON public.exercise_logs FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "table": "glucose_readings",
+      "name": "trg_updated_at",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_updated_at BEFORE UPDATE ON public.glucose_readings FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "table": "meal_logs",
+      "name": "trg_updated_at",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_updated_at BEFORE UPDATE ON public.meal_logs FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "table": "medical_notes",
+      "name": "trg_updated_at",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_updated_at BEFORE UPDATE ON public.medical_notes FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "table": "medication_logs",
+      "name": "trg_updated_at",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_updated_at BEFORE UPDATE ON public.medication_logs FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "table": "patient_profiles",
+      "name": "trg_updated_at",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_updated_at BEFORE UPDATE ON public.patient_profiles FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "table": "prescriptions",
+      "name": "trg_updated_at",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_updated_at BEFORE UPDATE ON public.prescriptions FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "trg_professional_transition",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_professional_transition BEFORE INSERT OR UPDATE ON public.professional_provisioning_operations FOR EACH ROW EXECUTE FUNCTION prevent_invalid_professional_transition()"
+    },
+    {
+      "table": "professional_provisioning_operations",
+      "name": "trg_updated_at",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_updated_at BEFORE UPDATE ON public.professional_provisioning_operations FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+    },
+    {
+      "table": "users",
+      "name": "trg_updated_at",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_updated_at BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+    }
+  ],
+  "provisioningColumns": [
+    {
+      "name": "cognito_sub",
+      "type": "uuid",
+      "required": true,
+      "default": null
+    },
+    {
+      "name": "completed_at",
+      "type": "timestamp with time zone",
+      "required": true,
+      "default": "now()"
+    },
+    {
+      "name": "user_pool_id",
+      "type": "text",
+      "required": true,
+      "default": null
+    }
+  ],
+  "photoColumns": [
+    {
+      "table": "profile_photo_state",
+      "name": "active_upload_id",
+      "type": "uuid",
+      "required": false,
+      "default": null
+    },
+    {
+      "table": "profile_photo_state",
+      "name": "generation",
+      "type": "bigint",
+      "required": true,
+      "default": null
+    },
+    {
+      "table": "profile_photo_state",
+      "name": "mode",
+      "type": "character varying(8)",
+      "required": true,
+      "default": null
+    },
+    {
+      "table": "profile_photo_state",
+      "name": "user_id",
+      "type": "uuid",
+      "required": true,
+      "default": null
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "required": true,
+      "default": "now()"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "expires_at",
+      "type": "timestamp with time zone",
+      "required": true,
+      "default": null
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "format",
+      "type": "character varying(4)",
+      "required": true,
+      "default": null
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "generation",
+      "type": "bigint",
+      "required": true,
+      "default": null
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "id",
+      "type": "uuid",
+      "required": true,
+      "default": null
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "sha256",
+      "type": "character varying(64)",
+      "required": true,
+      "default": null
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "source_etag",
+      "type": "character varying(64)",
+      "required": false,
+      "default": null
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "source_version",
+      "type": "character varying(1024)",
+      "required": false,
+      "default": null
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "status",
+      "type": "character varying(12)",
+      "required": true,
+      "default": null
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "required": true,
+      "default": "now()"
+    },
+    {
+      "table": "profile_photo_uploads",
+      "name": "user_id",
+      "type": "uuid",
+      "required": true,
+      "default": null
+    }
+  ]
+}

@@ -1,27 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-state=/etc/dms-eb-https
-lineage=/etc/letsencrypt/live/32.194.100.19
-certificate="$lineage/fullchain.pem"
-key="$lineage/privkey.pem"
-
-exec 9>"$state/configure.lock"
-flock 9
-
-if [[ -s "$certificate" && -s "$key" ]] &&
-    openssl x509 -in "$certificate" -noout -checkend 0 >/dev/null 2>&1 &&
-    certificate_public_key="$(openssl x509 -in "$certificate" -noout -pubkey 2>/dev/null)" &&
-    private_key_public_part="$(openssl pkey -in "$key" -passin pass: -pubout 2>/dev/null)" &&
-    [[ "$certificate_public_key" == "$private_key_public_part" ]]; then
-    ln -sfnT available "$state/active"
-else
-    # An exact link removal makes both Nginx wildcard includes empty.
-    rm -f -- "$state/active"
-    echo "DMS HTTPS certificate and key are unavailable or unusable. Public HTTP will return 503."
-fi
-
+nginx -t
 if [[ "${1:-}" == reload ]]; then
-    nginx -t
     systemctl reload nginx
 fi

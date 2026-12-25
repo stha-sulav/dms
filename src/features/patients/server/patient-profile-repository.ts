@@ -51,6 +51,15 @@ export async function readPatientProfile(userId: string) {
   return row ? toHealthProfile(row) : undefined;
 }
 
+export async function readPatientProfileId(userId: string) {
+  const { db } = await import("@/db");
+  const [row] = await db
+    .select({ id: patientProfiles.id })
+    .from(patientProfiles)
+    .where(eq(patientProfiles.userId, userId));
+  return row?.id;
+}
+
 export async function readPatientDiagnosisDate(userId: string) {
   const { db } = await import("@/db");
   const [row] = await db

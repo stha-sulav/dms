@@ -1,0 +1,211 @@
+#!/usr/bin/python3
+"""Validate an EB release and install its root credential isolation or HTTPS files."""
+
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+
+STATE = Path("/etc/dms-aws-isolation")
+UNITS = Path("/etc/systemd/system")
+DROPIN = "90-dms-aws-isolation.conf"
+SYSTEMCTL = "/usr/bin/systemctl"
+WEB_UNIT = "web.service"
+
+
+class UnsafeInstallation(Exception):
+    pass
+
+
+def require(condition, path):
+    if not condition:
+        raise UnsafeInstallation(f"unsafe ownership, type, links or permissions: {path}")
+
+
+def protected(info, path):
+    require(info.st_uid == info.st_gid == 0 and not info.st_mode & 0o022, path)
+
+
+def trusted_directory(path):
+    require(path.is_absolute() and ".." not in path.parts, path)
+    for entry in (*reversed(path.parents), path):
+        info = entry.lstat()
+        require(stat.S_ISDIR(info.st_mode), entry)
+        protected(info, entry)
+
+
+def trusted_file(info, path):
+    protected(info, path)
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, path)
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def ensure_directory(path, exact_mode=False):
+    trusted_directory(path.parent)
+    created = False
+    try:
+        path.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    else:
+        created = True
+        sync_directory(path.parent)
+    trusted_directory(path)
+    if (created or exact_mode) and stat.S_IMODE(path.stat().st_mode) != 0o755:
+        path.chmod(0o755)
+        sync_directory(path)
+
+
+def verify_platform(platform):
+    trusted_directory(platform)
+    # Validate each directory before enumerating its children. Protected
+    # ancestors and entries prevent unprivileged rename and write races.
+    for entry in platform.iterdir():
+        info = entry.lstat()
+        protected(info, entry)
+        if stat.S_ISDIR(info.st_mode):
+            verify_platform(entry)
+        else:
+            trusted_file(info, entry)
+
+
+def read_file(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        trusted_file(info, path)
+        return stream.read(), stat.S_IMODE(info.st_mode)
+
+
+def optional_read(path):
+    try:
+        return read_file(path)
+    except FileNotFoundError:
+        return None
+
+
+def publish(path, data, mode):
+    if optional_read(path) == (data, mode):
+        return
+    fd, temporary = tempfile.mkstemp(prefix=".dms-install.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fchown(stream.fileno(), 0, 0)
+            os.fchmod(stream.fileno(), mode)
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        sync_directory(path.parent)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def systemctl(*args, capture=False):
+    return subprocess.run(
+        [SYSTEMCTL, *args], check=True, capture_output=capture, text=True,
+        env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"},
+    ).stdout
+
+
+def stop_web():
+    # A never-created EB unit reports inactive. Avoid a stop job in that case.
+    query = ("show", "--property=ActiveState", "--value", WEB_UNIT)
+    if systemctl(*query, capture=True).strip() != "inactive":
+        systemctl("stop", WEB_UNIT)
+    status = systemctl(*query, capture=True).strip()
+    if status == "failed":
+        systemctl("reset-failed", WEB_UNIT)
+        status = systemctl(*query, capture=True).strip()
+    require(status == "inactive", WEB_UNIT)
+
+
+def close_gate(ready):
+    if optional_read(ready) is not None:
+        ready.unlink()
+        sync_directory(ready.parent)
+
+
+def install_locked(payload, dropins, ready):
+    stop_web()
+    close_gate(ready)
+    try:
+        ensure_directory(dropins)
+        # Load a closed startup gate before replacing any broker files.
+        publish(*payload[0])
+        systemctl("daemon-reload")
+        loaded = systemctl("show", "--property=DropInPaths", "--value", WEB_UNIT, capture=True)
+        require(str(dropins / DROPIN) in loaded.split(), dropins / DROPIN)
+        for item in payload[1:]:
+            publish(*item)
+        subprocess.run([str(ready.parent / "activate")], check=True,
+                       env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"})
+        # EB owns the next start and the unit still runs both isolation checks.
+        publish(ready, b"installed\n", 0o644)
+    except BaseException:
+        try:
+            close_gate(ready)
+        finally:
+            stop_web()
+        raise
+
+
+def install(release):
+    os.umask(0o077)
+    dropins = UNITS / (WEB_UNIT + ".d")
+    platform = release / ".platform"
+    source = platform / "aws-isolation"
+    ready = STATE / "ready"
+
+    stop_web()
+    verify_platform(platform)
+    targets = [
+        (dropins / DROPIN, 0o644),
+        (STATE / "broker.py", 0o644),
+        (STATE / "sdk-config", 0o644),
+        (STATE / "session-policy.json", 0o644),
+        (STATE / "activate", 0o755),
+        (STATE / "start-web", 0o755),
+        (UNITS / "dms-aws-credential-refresh.service", 0o644),
+        (UNITS / "dms-aws-credential-refresh.timer", 0o644),
+    ]
+    payload = [(target, read_file(source / target.name)[0], mode) for target, mode in targets]
+    import fcntl
+
+    ensure_directory(STATE, exact_mode=True)
+    lock = STATE / "install.lock"
+    fd = os.open(lock, os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        trusted_file(info, lock)
+        require(stat.S_IMODE(info.st_mode) == 0o600, lock)
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        install_locked(payload, dropins, ready)
+
+
+if __name__ == "__main__":
+    try:
+        if os.geteuid() != 0 or len(sys.argv) != 3 or sys.argv[1] not in ("install", "install-https"):
+            raise UnsafeInstallation("expected a root installation from an absolute protected release path")
+        action, release = sys.argv[1], Path(sys.argv[2])
+        if action == "install":
+            install(release)
+        else:
+            platform = release / ".platform"
+            verify_platform(platform)
+            subprocess.run(
+                ["/bin/bash", str(platform / "https/install")], check=True,
+                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"},
+            )
+    except (UnsafeInstallation, OSError, subprocess.SubprocessError) as error:
+        print(f"DMS platform installation failed: {error}", file=sys.stderr)
+        sys.exit(1)

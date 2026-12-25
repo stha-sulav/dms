@@ -9,7 +9,6 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
-  rmdirSync,
   rmSync,
 } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
@@ -33,17 +32,37 @@ const deploymentFiles = [
   "verify-authenticated-dashboards.mjs",
   "verify-aws-app.mjs",
   "verify-eb-https.mjs",
+  "test-eb-https-recovery.py",
+  "test-eb-aws-isolation.py",
+  "test-eb-aws-sdk.mjs",
+  "eb-host-bootstrap.py",
+  "test-eb-host-bootstrap.py",
 ];
 const platformFiles = [
+  "aws-isolation/90-dms-aws-isolation.conf",
+  "aws-isolation/activate",
+  "aws-isolation/broker.py",
+  "aws-isolation/dms-aws-credential-refresh.service",
+  "aws-isolation/dms-aws-credential-refresh.timer",
+  "aws-isolation/install",
+  "aws-isolation/sdk-config",
+  "aws-isolation/session-policy.json",
+  "aws-isolation/start-web",
+  "confighooks/predeploy/00-dms-aws-isolation.sh",
+  "confighooks/postdeploy/10-dms-https-renewal.sh",
   "confighooks/prebuild/10-dms-https.sh",
   "hooks/prebuild/10-dms-https.sh",
+  "hooks/predeploy/00-dms-aws-isolation.sh",
   "hooks/postdeploy/10-dms-https-renewal.sh",
   "https/configure",
   "https/dms-https-renew.service",
   "https/dms-https-renew.timer",
   "https/install",
+  "https/lineage.py",
   "https/listener.conf",
+  "https/recovery.py",
   "https/redirect.inc",
+  "https/run",
   "nginx/conf.d/dms-https.conf",
   "nginx/conf.d/dms-proxy-buffers.conf",
   "nginx/conf.d/elasticbeanstalk/dms-http.conf",
@@ -92,6 +111,17 @@ function prepareContext(context) {
   copyTree(join(root, "src"), join(context, "src"), sourceExtensions);
   copyTree(join(root, "public"), join(context, "public"), publicExtensions);
 
+  directory(join(root, "aws"));
+  const task2Sources = ["task2-shared/assertions.mjs", "task2-shared/photo-image.mjs", "task2-shared/endpoint.mjs", "dms-report-read/index.mjs"];
+  for (const relative of task2Sources) {
+    const [folder, name] = relative.split("/");
+    const source = join(root, "aws", folder);
+    const target = join(context, "aws", folder);
+    directory(source);
+    mkdirSync(target, { recursive: true });
+    copyFile(join(source, name), join(target, name));
+  }
+
   const scripts = join(root, "scripts");
   const deployment = join(scripts, "deployment");
   directory(scripts);
@@ -132,31 +162,33 @@ function dockerCli(context) {
 }
 
 async function publish(output) {
-  const name = "dms-app.zip";
-  const zip = join(output, name);
-  const checksum = `${zip}.sha256`;
-  const { size } = regularFile(zip);
-  regularFile(checksum);
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(zip)) hash.update(chunk);
-  const digest = hash.digest("hex");
-  if (readFileSync(checksum, "utf8") !== `${digest}  ${name}\n` || size > 500_000_000) {
-    throw new Error("Exported ZIP failed the checksum or size check.");
+  const releases = [];
+  for (const [name, limit] of [["dms-app.zip", 500_000_000], ["dms-host-bootstrap.tar.gz", 64 * 1024 * 1024]]) {
+    const file = join(output, name);
+    const checksum = `${file}.sha256`;
+    const { size } = regularFile(file);
+    regularFile(checksum);
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(file)) hash.update(chunk);
+    const digest = hash.digest("hex");
+    if (readFileSync(checksum, "utf8") !== `${digest}  ${name}\n` || size > limit) {
+      throw new Error(`${name} failed the checksum or size check.`);
+    }
+    releases.push({ name, file, checksum, size, digest });
   }
 
   const artifacts = join(root, "artifacts");
-  const destination = join(artifacts, "aws");
+  const aws = join(artifacts, "aws");
   directory(artifacts, true);
-  directory(destination, true);
-  const lock = join(destination, ".dms-app-publish-lock");
-  mkdirSync(lock);
-  try {
-    for (const file of [zip, checksum]) regularFile(join(destination, basename(file)), true);
-    for (const file of [zip, checksum]) renameSync(file, join(destination, basename(file)));
-  } finally {
-    rmdirSync(lock);
+  directory(aws, true);
+  // Publish each verified pair in a new directory and preserve earlier releases.
+  const destination = mkdtempSync(join(aws, "dms-release-"));
+  for (const release of releases) {
+    for (const file of [release.file, release.checksum]) {
+      renameSync(file, join(destination, basename(file)));
+    }
+    console.log(`${join(destination, release.name)} (${release.size} bytes)\nSHA-256 ${release.digest}`);
   }
-  console.log(`${join(destination, name)} (${size} bytes)\nSHA-256 ${digest}`);
 }
 
 async function main() {

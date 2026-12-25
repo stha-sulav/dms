@@ -27,6 +27,7 @@ export async function readMyNotifications(page: number) {
       type: notifications.type,
       createdAt: notifications.createdAt,
       readAt: notifications.readAt,
+      deduplicationKey: notifications.deduplicationKey,
     })
     .from(notifications)
     .where(deliveredTo(access.user.id))

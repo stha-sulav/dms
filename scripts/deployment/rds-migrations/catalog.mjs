@@ -29,6 +29,16 @@ const queries = {
     WHERE attrelid = to_regclass('public.public_patient_provisioning')
       AND attnum > 0 AND NOT attisdropped
     ORDER BY attname COLLATE "C"`,
+  photoColumns: `SELECT c.relname AS "table", attname AS name,
+      format_type(atttypid, atttypmod) AS type, attnotnull AS required,
+      pg_get_expr(adbin, adrelid) AS default
+    FROM pg_catalog.pg_attribute AS a
+    JOIN pg_catalog.pg_class AS c ON c.oid = attrelid
+    LEFT JOIN pg_catalog.pg_attrdef AS d ON adrelid = attrelid AND adnum = attnum
+    WHERE c.relnamespace = 'public'::regnamespace
+      AND c.relname IN ('profile_photo_state', 'profile_photo_uploads')
+      AND attnum > 0 AND NOT attisdropped
+    ORDER BY c.relname COLLATE "C", attname COLLATE "C"`,
 };
 
 export async function inspectTables(client) {

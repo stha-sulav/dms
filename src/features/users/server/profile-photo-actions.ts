@@ -11,8 +11,19 @@ import {
   ProfilePhotoStorageError,
   putProfilePhoto,
 } from "@/server/aws/profile-photo-storage";
+import {
+  asyncPhotoStateEnabled,
+  asyncPhotoWritesEnabled,
+} from "@/server/aws/task2-api";
 import { cognitoProfileEnabled } from "@/server/config/profile-config";
+import { reportServerError } from "@/server/report-server-error";
 import { pictureReference } from "../profile-picture-reference";
+import { readPhotoState } from "./async-photo-repository";
+import {
+  checkAsyncPhoto,
+  clearAsyncPhoto,
+  startAsyncPhoto,
+} from "./async-photo-workflow";
 import { readCognitoProfile, updateCognitoProfile } from "./cognito-profile";
 import { ownedCognitoPhotoKey } from "./profile-photo-display";
 import { normalizeProfilePhoto } from "./profile-photo-image";
@@ -23,7 +34,7 @@ import {
 
 export type ProfilePhotoState =
   | { status: "idle" }
-  | { status: "saved" | "error"; message: string };
+  | { status: "saved" | "error" | "processing"; message: string };
 
 type PhotoStage =
   | "validate-image"
@@ -44,6 +55,44 @@ export async function submitProfilePhoto(
     message: "Could not update your profile picture. Try again.",
   } as const;
   if (!(await hasActionOrigin())) return couldNotSave;
+  const intents = form.getAll("intent");
+  const [intent] = intents;
+  if (intents.length !== 1) return couldNotSave;
+  if (asyncPhotoStateEnabled()) {
+    try {
+      const access = await getPermissionAccess("profile:manage-own", {
+        requireEnabled: true,
+      });
+      if (
+        access.status !== "allowed" ||
+        access.identity.sub !== expectedSubject
+      )
+        return couldNotSave;
+      const userId = access.user.id;
+      if (asyncPhotoWritesEnabled()) {
+        const files = form.getAll("photo");
+        const result =
+          intent === "remove"
+            ? await clearAsyncPhoto(userId, expectedSubject)
+            : intent === "check"
+              ? await checkAsyncPhoto(userId, expectedSubject)
+              : intent === "save" && files.length === 1
+                ? await startAsyncPhoto(userId, expectedSubject, files[0])
+                : couldNotSave;
+        refresh();
+        return result;
+      }
+      if (await readPhotoState(userId))
+        return {
+          status: "error",
+          message: "Picture updates are temporarily paused.",
+        };
+    } catch (error) {
+      reportServerError("Asynchronous profile picture update failed", error);
+      return couldNotSave;
+    }
+  }
+  if (intent !== "save" && intent !== "remove") return couldNotSave;
   const enabled = cognitoProfileEnabled();
   const editor = enabled
     ? await getCognitoProfileEditor(expectedSubject)
@@ -61,11 +110,6 @@ export async function submitProfilePhoto(
       status: "error",
       message: "Could not verify your session. Reload Account and try again.",
     };
-
-  const intents = form.getAll("intent");
-  const [intent] = intents;
-  if (intents.length !== 1 || (intent !== "save" && intent !== "remove"))
-    return couldNotSave;
 
   let stage: PhotoStage = "validate-image";
   try {

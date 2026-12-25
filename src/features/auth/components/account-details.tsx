@@ -6,6 +6,7 @@ import { getPermissionAccess } from "@/features/authorization/server/authorizati
 import { PhoneProfileForm } from "@/features/users/components/phone-profile-form";
 import { ProfileForm } from "@/features/users/components/profile-form";
 import { ProfilePhotoForm } from "@/features/users/components/profile-photo-form";
+import { readPhotoState } from "@/features/users/server/async-photo-repository";
 import { hasPendingPhoneChange } from "@/features/users/server/phone-change-state";
 import {
   type PhoneProfileState,
@@ -20,10 +21,12 @@ import {
   submitProfilePhoto,
 } from "@/features/users/server/profile-photo-actions";
 import {
+  accountPhotoDisplay,
   ownedCognitoPhotoKey,
-  profilePhotoUrl,
 } from "@/features/users/server/profile-photo-display";
+import { asyncPhotoWritesEnabled } from "@/server/aws/task2-api";
 import { cognitoPhoneEnabled } from "@/server/config/profile-config";
+import { reportServerError } from "@/server/report-server-error";
 
 export async function AccountDetails() {
   const access = await getPermissionAccess("account:view-own");
@@ -35,7 +38,14 @@ export async function AccountDetails() {
   const photoKey = cognito
     ? ownedCognitoPhotoKey(access.user.id, cognito.picture)
     : (access.user.photoObjectKey ?? null);
-  const photoUrl = await profilePhotoUrl(access.user.id, photoKey);
+  const photo = await accountPhotoDisplay(access.user.id, photoKey);
+  const pendingPhoto = asyncPhotoWritesEnabled()
+    ? await readPhotoState(access.user.id).catch((error) => {
+        reportServerError("Could not load pending profile picture", error);
+        return undefined;
+      })
+    : undefined;
+  const photoStatus = pendingPhoto?.latest?.status;
   const pendingPhone = cognito
     ? await hasPendingPhoneChange(
         profileSubject,
@@ -74,8 +84,18 @@ export async function AccountDetails() {
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 flex-col items-center gap-5 text-center sm:flex-row sm:items-center sm:text-start">
             <ProfilePhotoForm
-              url={photoUrl}
-              hasPhoto={Boolean(cognito?.picture || photoKey)}
+              url={photo.url}
+              hasPhoto={
+                photo.override
+                  ? photo.hasPhoto
+                  : Boolean(cognito?.picture || photoKey)
+              }
+              hasPendingPhoto={
+                photoStatus === "STAGING" || photoStatus === "PROCESSING"
+              }
+              lastUploadFailed={
+                photoStatus === "FAILED" || photoStatus === "EXPIRED"
+              }
               saveAction={savePhotoAction}
             />
             <div className="min-w-0">

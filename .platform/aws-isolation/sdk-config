@@ -1,0 +1,2 @@
+[profile dms-web]
+credential_process = /usr/bin/python3 -I -B /etc/dms-aws-isolation/broker.py credential-process

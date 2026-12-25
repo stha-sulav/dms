@@ -1,0 +1,6 @@
+#!/bin/bash
+set -euo pipefail
+
+/usr/bin/systemctl daemon-reload
+/usr/bin/systemctl start dms-aws-credential-refresh.service
+/usr/bin/systemctl enable --now dms-aws-credential-refresh.timer

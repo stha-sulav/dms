@@ -394,11 +394,14 @@ function mockPostgres() {
             Number(params[3] ?? 0),
             Number(params[3] ?? 0) + Number(params[2]),
           )
-          .map(({ id, createdAt, readAt }) => [
+          .map(({ id, createdAt, readAt, key }) => [
             id,
-            "DIET_PLAN_UPDATE",
+            key.startsWith("diet-plan-published:")
+              ? "DIET_PLAN_UPDATE"
+              : "SYSTEM",
             createdAt,
             readAt,
+            key,
           ]),
       };
     }
@@ -973,4 +976,39 @@ test("the inbox and read action isolate recipients and retain the original read 
   assert.equal((await readMyNotifications(1)).status, "unauthenticated");
   assert.ok((await mark(other.id)).message);
   assert.equal(other.readAt, null);
+});
+
+test("the report-ready inbox links only the recipient to My Reports and keeps read state", async () => {
+  const reportNotice = {
+    id: uuid(500),
+    userId: patientA.id,
+    key: `report-ready:${profileA}:${uuid(501)}`,
+    status: "SENT",
+    createdAt: version,
+    readAt: null,
+  };
+  storage.notices.push(reportNotice, {
+    ...reportNotice,
+    id: uuid(502),
+    userId: patientB.id,
+    key: "system-notice",
+  });
+  const inbox = async () =>
+    renderToStaticMarkup(await NotificationInbox({ searchParams }));
+  await signIn(patientA);
+  const unread = await inbox();
+  assert.match(unread, /Your report is ready/);
+  assert.match(unread, /href="\/patient\/reports"/);
+  assert.match(unread, />Unread</);
+  assert.doesNotMatch(unread, /report-ready:|500.*501/);
+  const form = new FormData();
+  form.set("id", reportNotice.id);
+  await markNotificationRead({ message: "" }, form);
+  const read = await inbox();
+  assert.match(read, /href="\/patient\/reports"/);
+  assert.doesNotMatch(read, />Unread</);
+  await signIn(patientB);
+  const other = await inbox();
+  assert.match(other, /System notification/);
+  assert.doesNotMatch(other, /Your report is ready|\/patient\/reports/);
 });

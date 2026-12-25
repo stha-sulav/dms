@@ -15,6 +15,7 @@ export type HeaderNotification = {
   id: string;
   title: string;
   message: string;
+  href?: `/${string}`;
   createdAt: string;
   unread: boolean;
 };
@@ -109,6 +110,15 @@ export function HeaderNotifications({
                   <p className="mt-0.5 text-muted-foreground text-xs">
                     <BrowserTime instant={item.createdAt} />
                   </p>
+                  {item.href && (
+                    <Link
+                      className="mt-1 inline-block font-medium text-primary text-xs underline"
+                      href={item.href}
+                      prefetch={false}
+                    >
+                      View My Reports
+                    </Link>
+                  )}
                 </div>
               </li>
             ))}

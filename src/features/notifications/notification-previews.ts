@@ -1,4 +1,5 @@
 import type { Notification } from "@/db/schema/notifications";
+import { myReportsPath } from "@/features/reports/report-path";
 
 // Keep stored free text out of the inbox, including rows created by other producers.
 export const notificationPreviews = {
@@ -23,3 +24,16 @@ export const notificationPreviews = {
     message: "You have an application update.",
   },
 } satisfies Record<Notification["type"], { title: string; message: string }>;
+
+export function notificationPreview(
+  type: Notification["type"],
+  deduplicationKey: string | null,
+): { title: string; message: string; href?: typeof myReportsPath } {
+  if (type === "SYSTEM" && deduplicationKey?.startsWith("report-ready:"))
+    return {
+      title: "Your report is ready",
+      message: "Open My Reports to download your seven-day report.",
+      href: myReportsPath,
+    };
+  return notificationPreviews[type];
+}

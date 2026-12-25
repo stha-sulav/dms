@@ -8,6 +8,13 @@
 !biome.json
 !src/
 !src/**
+!aws/
+!aws/task2-shared/
+!aws/task2-shared/assertions.mjs
+!aws/task2-shared/endpoint.mjs
+!aws/task2-shared/photo-image.mjs
+!aws/dms-report-read/
+!aws/dms-report-read/index.mjs
 !public/
 !public/**
 !scripts/
@@ -18,6 +25,11 @@
 !scripts/deployment/dashboard-smoke-fixtures.mjs
 !scripts/deployment/verify-authenticated-dashboards.mjs
 !scripts/deployment/verify-eb-https.mjs
+!scripts/deployment/test-eb-https-recovery.py
+!scripts/deployment/test-eb-aws-isolation.py
+!scripts/deployment/test-eb-aws-sdk.mjs
+!scripts/deployment/eb-host-bootstrap.py
+!scripts/deployment/test-eb-host-bootstrap.py
 !.platform/
 !.platform/**
 

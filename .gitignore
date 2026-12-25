@@ -2,6 +2,7 @@
 
 # dependencies
 /node_modules
+/*/**/node_modules
 /.pnp
 .pnp.*
 .yarn/*
@@ -19,8 +20,13 @@
 
 # production
 /build
-/artifacts/aws/
-/.dms-aws-build-*/
+
+# local release archives, verification evidence, and extracted Lambda layer
+/artifacts/
+/aws/dms-postgres-layer/
+
+# local database backups
+*.dump
 
 # misc
 .DS_Store
@@ -44,3 +50,4 @@ yarn-error.log*
 next-env.d.ts
 
 .dms-*
+tsx-cache-*
