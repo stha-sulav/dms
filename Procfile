@@ -1,1 +1,1 @@
-web: /etc/dms-aws-isolation/start-web
+web: node server.js

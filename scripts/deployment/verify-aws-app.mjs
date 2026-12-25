@@ -12,9 +12,24 @@ import { after, before, test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 
 const root = process.cwd();
+const protectedRelease = process.argv[2] === "--protected";
 const require = createRequire(join(root, "server.js"));
 const caPath = "certificates/us-east-1-bundle.pem";
-const origin = "http://127.0.0.1:8080";
+const port = protectedRelease ? "8080" : "5027";
+const origin = `http://127.0.0.1:${port}`;
+const proxyPath = join(root, ".platform/nginx/conf.d/dms-proxy-buffers.conf");
+const runtimeConfig = join(root, ".ebextensions/dms-runtime.config");
+const standardConfig = new Set([
+  proxyPath,
+  runtimeConfig,
+  ...[
+    "hooks/prebuild/10-dms-install-tls.sh",
+    "confighooks/prebuild/10-dms-install-tls.sh",
+    "nginx/conf.d/10-dms-tls.conf",
+    "nginx/conf.d/elasticbeanstalk/10-dms-http.conf",
+    "standard-https/install.py",
+  ].map((name) => join(root, ".platform", name)),
+]);
 const protectedPaths = [
   "/patient/dashboard",
   "/doctor/dashboard",
@@ -28,7 +43,7 @@ function* filesUnder(directory) {
     const path = join(directory, entry.name);
     assert.doesNotMatch(
       entry.name,
-      /^(\.env(?:\..*)?|\.git|\.aws|\.npmrc|credentials|\.build-inputs)$|\.(?:key|p12|pfx|dump|backup)$/i,
+      /^(\.env(?:\..*)?|\.git|\.aws|\.npmrc|credentials|\.build-inputs|secret-payload\.json)$|\.(?:key|p12|pfx|dump|backup)$/i,
       `Unexpected file in ZIP: ${path}`,
     );
     if (/\.(?:pem|crt)$/i.test(entry.name)) assert.equal(path, join(root, caPath));
@@ -42,20 +57,35 @@ function* filesUnder(directory) {
   }
 }
 
-function request(path) {
+function request(path, method = "GET") {
   return fetch(new URL(path, origin), {
+    method,
     redirect: "manual",
     signal: AbortSignal.timeout(5000),
   });
 }
 
 test("ZIP contains the required root files and no build configuration values", () => {
-  assert.deepEqual(readdirSync(root).sort(), [
+  const expected = [
     ".next", "Procfile", "certificates", "node_modules", "package.json", "public", "server.js",
-  ]);
+  ];
+  if (!protectedRelease) {
+    expected.push(".ebextensions", ".platform");
+    const config = readFileSync(runtimeConfig, "utf8");
+    assert.match(config, /^ {4}HOSTNAME: "127\.0\.0\.1"$/m);
+    assert.match(config, /^ {4}PORT: "8080"$/m);
+    assert.ok(config.includes(`DMS_RDS_CA_FILE: "${caPath}"`));
+    assert.ok(readFileSync(proxyPath, "utf8").includes("proxy_buffer_size 32k;"));
+    for (const path of standardConfig) {
+      const source = readFileSync(path, "utf8");
+      assert.doesNotMatch(source, /\r|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----\n[A-Za-z0-9+/]{40}/);
+    }
+  }
+  assert.deepEqual(readdirSync(root).sort(), expected.sort());
   assert.ok(readdirSync(".next/static").length > 0);
   assert.deepEqual(readdirSync("certificates"), [basename(caPath)]);
   for (const path of filesUnder(root)) {
+    if (!protectedRelease && standardConfig.has(path)) continue;
     assert.doesNotMatch(path, /(?:[/\\](?:\.platform|\.ebextensions)[/\\]|\.whl$)/);
     if (/\.(?:cjs|mjs|js|json|html|rsc|txt|body|css|map)$/.test(path)) {
       const bytes = readFileSync(path);
@@ -73,7 +103,9 @@ test("the RDS bundle contains readable CA certificates", () => {
   for (const certificate of certificates) assert.ok(new X509Certificate(certificate).ca);
 });
 
-test("Linux x64 Sharp and libvips resolve, link and encode a resized WebP", async () => {
+test("Linux x64 Sharp and libvips resolve, link and encode a resized WebP", {
+  skip: process.platform !== "linux" ? "Requires a Linux x64 runtime" : false,
+}, async () => {
   assert.equal(process.platform, "linux");
   assert.equal(process.arch, "x64");
   assert.equal(process.version, "v26.14.0");
@@ -108,18 +140,21 @@ test("Linux x64 Sharp and libvips resolve, link and encode a resized WebP", asyn
 
 before(async () => {
   const procfile = readFileSync("Procfile", "utf8");
-  assert.equal(procfile, "web: /etc/dms-aws-isolation/start-web\n");
-  // This fixture exercises the packaged application without a live systemd/AWS boundary.
-  child = spawn(process.execPath, ["server.js"], {
+  assert.equal(procfile, protectedRelease
+    ? "web: /etc/dms-aws-isolation/start-web\n"
+    : "web: node server.js\n");
+  const args = protectedRelease ? ["server.js"] : procfile.trim().split(" ").slice(2);
+  child = spawn(process.execPath, args, {
     cwd: root,
     env: {
       PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
       HOSTNAME: "127.0.0.1",
       DMS_RDS_CA_FILE: caPath,
-      PORT: "8080",
+      AWS_EC2_METADATA_DISABLED: "true",
+      PORT: port,
       NODE_ENV: "production",
       NEXT_TELEMETRY_DISABLED: "1",
-      AWS_EC2_METADATA_DISABLED: "true",
       DATABASE_URL: "postgresql://synthetic@127.0.0.1:1/runtime_smoke?sslmode=verify-full",
     },
     stdio: "inherit",
@@ -134,7 +169,7 @@ before(async () => {
       await setTimeout(250);
     }
   }
-  throw new Error("Standalone server did not respond on PORT=8080.");
+  throw new Error(`Standalone server did not respond on PORT=${port}.`);
 });
 
 after(() => child?.kill());
@@ -144,6 +179,8 @@ test("health responds with uncached minimal JSON", async () => {
   assert.equal(response.status, 200);
   assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/);
   assert.deepEqual(await response.json(), { status: "ok" });
+  assert.equal((await request("/api/health", "HEAD")).status, 200);
+  assert.equal((await request("/api/health", "POST")).status, 405);
 });
 
 test("home, login and registration serve HTML, scripts, CSS, images and fonts", async () => {

@@ -3,12 +3,13 @@
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 import errno
+import hashlib
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from io import StringIO
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import socket
 import stat
@@ -201,14 +202,14 @@ class BrokerTests(unittest.TestCase):
         self.assertLessEqual(broker.ALTERNATE_ENV, unset)
         for directive in (
             "Wants=dms-aws-credential-refresh.service dms-aws-credential-refresh.timer",
-            "After=dms-aws-credential-refresh.service", "ExecStartPre=+:", "verify-cgroup", "verify-web",
+            "After=dms-aws-credential-refresh.service nginx.service", "ExecStartPre=+:", "activate-web", "verify-web",
             "NoNewPrivileges=yes", "CapabilityBoundingSet=", "AmbientCapabilities=", "Delegate=no",
             "IPAddressDeny=169.254.169.254/32", "IPAddressDeny=fd00:ec2::254/128",
             "/run/dbus/system_bus_socket", "/run/gssproxy.sock", "/run/gssproxy.default.sock", "/var/lib/amazon/ssm/ipc",
         ):
             self.assertIn(directive, dropin)
         self.assertNotRegex(dropin, r"(?m)^(Requires|BindsTo|PartOf)=")
-        self.assertLess(dropin.index("/ready"), dropin.index("verify-cgroup"))
+        self.assertLess(dropin.index("/ready"), dropin.index("activate-web"))
         service = (SOURCE / "dms-aws-credential-refresh.service").read_text(encoding="ascii")
         self.assertNotIn("web.service", service)
         self.assertIn("Type=oneshot", service)
@@ -231,6 +232,101 @@ class BrokerTests(unittest.TestCase):
             self.assertTrue((PLATFORM / scope / "prebuild" / "10-dms-https.sh").is_file())
             self.assertTrue((PLATFORM / scope / "postdeploy" / "10-dms-https-renewal.sh").is_file())
         self.assertEqual(*hooks)
+
+
+class PersistentHostTests(unittest.TestCase):
+    def unit(self, **overrides):
+        settings = {
+            "LoadState": "loaded",
+            "NeedDaemonReload": "no",
+            "DropInPaths": "/usr/lib/systemd/system/web.service.d/90-dms-aws-isolation.conf",
+            "FragmentPath": "/etc/systemd/system/web.service",
+            "NoNewPrivileges": "yes",
+            "ExecStart": "{ path=/bin/sh ; argv[]=/bin/sh -c /etc/dms-aws-isolation/start-web ; ignore_errors=no ; }",
+        }
+        return settings | overrides
+
+    def test_persistent_dropin_survives_replacement_of_eb_main_unit(self):
+        expected = [("/bin/sh -c /etc/dms-aws-isolation/start-web",)]
+        for path in ("/etc/systemd/system/web.service", "/run/systemd/system/web.service"):
+            with patch.object(broker, "Path", PurePosixPath), \
+                    patch.object(broker, "PERSISTENT_UNITS", PurePosixPath("/usr/lib/systemd/system")), \
+                    patch.object(broker, "unit_properties", return_value=self.unit(FragmentPath=path)), \
+                    patch.object(broker, "trusted_directory"), patch.object(broker, "read_protected"):
+                broker.guarded_unit("web.service", "90-dms-aws-isolation.conf",
+                                    {"NoNewPrivileges": "yes"}, {"ExecStart": expected})
+
+    def test_missing_conflicting_or_ineffective_dropins_are_rejected(self):
+        for overrides in (
+            {"DropInPaths": ""},
+            {"DropInPaths": "/etc/systemd/system/web.service.d/90-dms-aws-isolation.conf"},
+            {"DropInPaths": self.unit()["DropInPaths"] + " /etc/systemd/system/web.service.d/99-override.conf"},
+            {"NeedDaemonReload": "yes"},
+            {"NoNewPrivileges": "no"},
+            {"ExecStart": "{ path=/bin/sh ; argv[]=/bin/sh -c /etc/dms-aws-isolation/start-web ; ignore_errors=yes ; }"},
+            {"ExecStart": "{ path=/bin/sh ; argv[]=/bin/sh -c node server.js ; ignore_errors=no ; }"},
+            {"ExecStartPost": "{ path=/usr/bin/true ; argv[]=/usr/bin/true ; ignore_errors=no ; }"},
+        ):
+            with self.subTest(overrides=overrides), patch.object(broker, "Path", PurePosixPath), \
+                    patch.object(broker, "PERSISTENT_UNITS", PurePosixPath("/usr/lib/systemd/system")), \
+                    patch.object(broker, "unit_properties", return_value=self.unit(**overrides)), \
+                    patch.object(broker, "trusted_directory"), patch.object(broker, "read_protected"), \
+                    self.assertRaises(broker.Rejected):
+                broker.guarded_unit("web.service", "90-dms-aws-isolation.conf", {"NoNewPrivileges": "yes"},
+                                    {"ExecStart": [("/bin/sh -c /etc/dms-aws-isolation/start-web",)]})
+
+    def test_proxy_verification_uses_only_the_protected_proxy_tree_and_checks_hashes(self):
+        approved = b"reviewed config\n"
+        manifest = broker.encoded({
+            name: hashlib.sha256(approved).hexdigest() for name in broker.PROXY_FILES
+        }).encode("ascii")
+        directory = broker.CONFIG / "proxy"
+        files = {directory / name: approved for name in broker.PROXY_FILES}
+        files[directory / "sha256.json"] = manifest
+        with patch.object(broker, "trusted_directory"), \
+                patch.object(broker, "read_protected", side_effect=lambda path, *_: files[path]) as read:
+            broker.verify_proxy_files()
+            self.assertEqual({args.args[0] for args in read.call_args_list}, set(files))
+            files[directory / "dms-http.conf"] = b"unsafe replacement\n"
+            with self.assertRaises(broker.Rejected):
+                broker.verify_proxy_files()
+
+    def test_tls_selector_requires_separate_owner_approval(self):
+        info = SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_uid=0, st_gid=0)
+        with patch.object(broker, "trusted_directory"), \
+                patch.object(Path, "lstat", return_value=info), \
+                patch.object(broker.os, "readlink", return_value="generation-12345678"), \
+                patch.object(broker, "read_protected", side_effect=FileNotFoundError) as read:
+            with self.assertRaises(FileNotFoundError):
+                broker.verify_tls_inputs()
+            read.assert_called_once_with(broker.HTTPS_CONFIG / "private/recovery-approved", 0o600, 0)
+
+    def test_installed_file_metadata_fails_closed_for_unsafe_ownership_modes_and_links(self):
+        expected = {"st_mode": stat.S_IFREG | 0o644, "st_uid": 0, "st_gid": 0, "st_nlink": 1}
+        for damage in ({"st_uid": 123}, {"st_gid": 123}, {"st_mode": stat.S_IFREG | 0o664},
+                       {"st_nlink": 2}, {"st_mode": stat.S_IFLNK | 0o644}):
+            with self.subTest(damage=damage), self.assertRaises(installer.UnsafeInstallation):
+                installer.trusted_file(SimpleNamespace(**(expected | damage)), Path("/root/file"))
+
+    def test_proxy_reload_validates_first_and_propagates_validation_or_signal_failure(self):
+        tested = [broker.NGINX, "-c", str(broker.CONFIG / "proxy/nginx.conf"), "-t"]
+        signal = [*tested[:-1], "-s", "reload"]
+        for failed, expected in ((tested, [tested]), (signal, [tested, signal]), (None, [tested, signal])):
+            def run(argv, **_):
+                if argv == failed:
+                    raise subprocess.CalledProcessError(1, argv)
+            with self.subTest(failed=failed), patch.object(broker.os, "geteuid", create=True, return_value=0), \
+                    patch.object(broker, "read_protected", return_value=b"installed\n"), \
+                    patch.object(broker, "verify_static_files"), \
+                    patch.object(broker, "verify_nginx_unit"), patch.object(broker, "verify_nginx_master"), \
+                    patch.object(broker, "verify_proxy_files"), patch.object(broker, "verify_tls_inputs"), \
+                    patch.object(broker.subprocess, "run", side_effect=run) as command:
+                if failed:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        broker.verify_nginx(reload=True)
+                else:
+                    broker.verify_nginx(reload=True)
+                self.assertEqual([args.args[0] for args in command.call_args_list], expected)
 
 
 class InstallerTests(unittest.TestCase):

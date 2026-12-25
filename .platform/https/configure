@@ -1,7 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-nginx -t
-if [[ "${1:-}" == reload ]]; then
-    systemctl reload nginx
+if [[ "${1:-}" == reload && $# == 1 ]]; then
+    # The managed unit validates the same protected file before signaling its master.
+    exec /usr/bin/systemctl reload nginx.service
 fi
+[[ $# == 0 ]]
+exec /usr/bin/python3 -I -B /etc/dms-aws-isolation/broker.py verify-nginx

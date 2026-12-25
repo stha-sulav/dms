@@ -31,6 +31,9 @@ const deploymentFiles = [
   "dashboard-smoke-fixtures.mjs",
   "verify-authenticated-dashboards.mjs",
   "verify-aws-app.mjs",
+];
+const protectedDeploymentFiles = [
+  "Procfile.protected",
   "verify-eb-https.mjs",
   "test-eb-https-recovery.py",
   "test-eb-aws-isolation.py",
@@ -38,7 +41,15 @@ const deploymentFiles = [
   "eb-host-bootstrap.py",
   "test-eb-host-bootstrap.py",
 ];
-const platformFiles = [
+const proxyBuffers = "nginx/conf.d/dms-proxy-buffers.conf";
+const standardTlsFiles = [
+  "hooks/prebuild/10-dms-install-tls.sh",
+  "confighooks/prebuild/10-dms-install-tls.sh",
+  "nginx/conf.d/10-dms-tls.conf",
+  "nginx/conf.d/elasticbeanstalk/10-dms-http.conf",
+  "standard-https/install.py",
+];
+const protectedPlatformFiles = [
   "aws-isolation/90-dms-aws-isolation.conf",
   "aws-isolation/activate",
   "aws-isolation/broker.py",
@@ -63,8 +74,9 @@ const platformFiles = [
   "https/recovery.py",
   "https/redirect.inc",
   "https/run",
+  "nginx/90-dms-proxy.conf",
+  "nginx/nginx.conf",
   "nginx/conf.d/dms-https.conf",
-  "nginx/conf.d/dms-proxy-buffers.conf",
   "nginx/conf.d/elasticbeanstalk/dms-http.conf",
 ];
 const sourceExtensions = new Set([".ts", ".tsx", ".mjs", ".css", ".ico"]);
@@ -105,14 +117,27 @@ function copyTree(source, target, extensions) {
   }
 }
 
-function prepareContext(context) {
+function prepareContext(context, protectedRelease) {
   mkdirSync(context);
   for (const name of rootFiles) copyFile(join(root, name), join(context, name));
+  if (!protectedRelease) {
+    const configDirectory = ".ebextensions";
+    directory(join(root, configDirectory));
+    mkdirSync(join(context, configDirectory));
+    const config = join(configDirectory, "dms-runtime.config");
+    copyFile(join(root, config), join(context, config));
+  }
   copyTree(join(root, "src"), join(context, "src"), sourceExtensions);
   copyTree(join(root, "public"), join(context, "public"), publicExtensions);
 
   directory(join(root, "aws"));
-  const task2Sources = ["task2-shared/assertions.mjs", "task2-shared/photo-image.mjs", "task2-shared/endpoint.mjs", "dms-report-read/index.mjs"];
+  const task2Sources = [
+    "task2-shared/assertions.mjs",
+    "task2-shared/endpoint.mjs",
+    "task2-shared/object-existence.mjs",
+    "task2-shared/photo-image.mjs",
+    "dms-report-read/index.mjs",
+  ];
   for (const relative of task2Sources) {
     const [folder, name] = relative.split("/");
     const source = join(root, "aws", folder);
@@ -128,8 +153,18 @@ function prepareContext(context) {
   directory(deployment);
   const target = join(context, "scripts", "deployment");
   mkdirSync(target, { recursive: true });
-  for (const name of deploymentFiles) copyFile(join(deployment, name), join(target, name));
+  const scriptsToCopy = protectedRelease ? [...deploymentFiles, ...protectedDeploymentFiles] : deploymentFiles;
+  for (const name of scriptsToCopy) copyFile(join(deployment, name), join(target, name));
 
+  const platformFiles = protectedRelease ? [proxyBuffers, ...protectedPlatformFiles] : [proxyBuffers];
+  if (!protectedRelease) {
+    for (const name of standardTlsFiles) {
+      const relative = join("scripts", "deployment", "standard-https", ".platform", ...name.split("/"));
+      const destination = join(context, relative);
+      mkdirSync(dirname(destination), { recursive: true });
+      copyFile(join(root, relative), destination);
+    }
+  }
   for (const name of platformFiles) {
     const segments = [".platform", ...name.split("/")];
     const filename = segments.pop();
@@ -161,9 +196,11 @@ function dockerCli(context) {
   throw new Error("Docker CLI was not found. Start Docker Desktop and check its installation or PATH.");
 }
 
-async function publish(output) {
+async function publish(output, protectedRelease) {
   const releases = [];
-  for (const [name, limit] of [["dms-app.zip", 500_000_000], ["dms-host-bootstrap.tar.gz", 64 * 1024 * 1024]]) {
+  const expected = [["dms-app.zip", 500_000_000]];
+  if (protectedRelease) expected.push(["dms-host-bootstrap.tar.gz", 64 * 1024 * 1024]);
+  for (const [name, limit] of expected) {
     const file = join(output, name);
     const checksum = `${file}.sha256`;
     const { size } = regularFile(file);
@@ -181,8 +218,7 @@ async function publish(output) {
   const aws = join(artifacts, "aws");
   directory(artifacts, true);
   directory(aws, true);
-  // Publish each verified pair in a new directory and preserve earlier releases.
-  const destination = mkdtempSync(join(aws, "dms-release-"));
+  const destination = mkdtempSync(join(aws, protectedRelease ? "dms-release-" : "dms-standard-"));
   for (const release of releases) {
     for (const file of [release.file, release.checksum]) {
       renameSync(file, join(destination, basename(file)));
@@ -193,16 +229,17 @@ async function publish(output) {
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length && (args.length !== 1 || args[0] !== "--prepare-only")) {
-    throw new Error("Usage: npm run build:aws [-- --prepare-only]");
+  if (args.some((arg) => arg !== "--prepare-only" && arg !== "--protected") || new Set(args).size !== args.length) {
+    throw new Error("Usage: npm run build:aws [-- [--prepare-only] [--protected]]");
   }
-  const prepareOnly = args.length === 1;
+  const prepareOnly = args.includes("--prepare-only");
+  const protectedRelease = args.includes("--protected");
   directory(root);
   const temp = mkdtempSync(join(root, ".dms-aws-build-"));
   let keep = false;
   try {
     const context = join(temp, "context");
-    prepareContext(context);
+    prepareContext(context, protectedRelease);
     if (prepareOnly) {
       keep = true;
       console.log(context);
@@ -214,10 +251,10 @@ async function main() {
     mkdirSync(output);
     execFileSync(docker, [
       "buildx", "build", "--platform", "linux/amd64", "--progress", "plain",
-      "--target", "artifact", "--output", `type=local,dest=${output}`,
+      "--target", protectedRelease ? "artifact-protected" : "artifact", "--output", `type=local,dest=${output}`,
       "--file", join(context, "Dockerfile.aws"), context,
     ], { cwd: context, stdio: "inherit" });
-    await publish(output);
+    await publish(output, protectedRelease);
   } finally {
     // The path comes from mkdtemp under the project, and the build context never includes it.
     if (!keep && dirname(temp) === dirname(join(root, "child")) && basename(temp).startsWith(".dms-aws-build-")) {

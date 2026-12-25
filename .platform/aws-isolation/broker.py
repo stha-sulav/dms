@@ -19,6 +19,14 @@ import time
 import uuid
 
 CONFIG = Path("/etc/dms-aws-isolation")
+PERSISTENT_UNITS = Path("/usr/lib/systemd/system")
+PROXY_FILES = ("nginx.conf", "dms-https.conf", "dms-proxy-buffers.conf", "dms-http.conf")
+HTTPS_CONFIG = Path("/etc/dms-eb-https")
+HTTPS_RUNTIME = Path("/run/dms-eb-https")
+NGINX = "/usr/sbin/nginx"
+PYTHON = "/usr/bin/python3 -I -B /etc/dms-aws-isolation/broker.py"
+LAUNCHER = "/etc/dms-aws-isolation/start-web"
+SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 RUNTIME = Path("/run/dms-aws-credentials")
 IMDS = "169.254.169.254"
 IMDS6 = "fd00:ec2::254"
@@ -271,18 +279,187 @@ class BpfQuery(ctypes.Structure):
                 ("attach_flags", ctypes.c_uint32), ("ids", ctypes.c_uint64), ("count", ctypes.c_uint32)]
 
 
-def verify_cgroup():
-    require(os.geteuid() == 0)
-    rules = subprocess.run(
-        ["/usr/bin/systemctl", "--no-pager", "show", "-p", "IPAddressAllow", "-p", "IPAddressDeny",
-         "-p", "TriggeredBy", "web.service"],
-        env={"PATH": "/usr/bin:/bin", "LANG": "C"}, capture_output=True, check=True, timeout=5,
-    ).stdout.decode("ascii")
-    properties = dict(line.split("=", 1) for line in rules.splitlines())
-    require(properties.get("IPAddressAllow") == "")
+def unit_properties(unit, names):
+    result = subprocess.run(
+        ["/usr/bin/systemctl", "--no-pager", "show", "--all",
+         *(f"--property={name}" for name in names), unit],
+        env=SYSTEM_ENV, capture_output=True, check=True, timeout=5,
+    )
+    return dict(line.split("=", 1) for line in result.stdout.decode("ascii").splitlines())
+
+
+def guarded_unit(unit, dropin, settings, commands, additional=()):
+    properties = unit_properties(unit, (
+        "LoadState", "NeedDaemonReload", "DropInPaths", "FragmentPath",
+        "ExecCondition", "ExecStartPost", *settings, *commands, *additional,
+    ))
+    require(properties.get("LoadState") == "loaded")
+    require(properties.get("NeedDaemonReload") == "no")
+    expected = [str(PERSISTENT_UNITS / (unit + ".d") / dropin)] if dropin else []
+    require(properties.get("DropInPaths", "").split() == expected)
+    fragment = Path(properties["FragmentPath"])
+    require(fragment.is_absolute())
+    trusted_directory(fragment.parent)
+    read_protected(fragment, 0o644, 0)
+    require(not properties.get("ExecCondition") and not properties.get("ExecStartPost"))
+    for name, value in settings.items():
+        require(properties.get(name) == value)
+    for name, alternatives in commands.items():
+        # Accept only one of the reviewed argv sequences. Do not print unit properties.
+        value = properties.get(name, "")
+        entries = re.findall(r"\{ path=(\S+) ; argv\[\]=(.*?) ; ignore_errors=(\w+) ;", value)
+        require(value.count("{ path=") == len(entries))
+        require(all(path == argv.split(" ", 1)[0] and ignored == "no" for path, argv, ignored in entries))
+        require(tuple(argv for _, argv, _ in entries) in alternatives)
+    return properties
+
+
+def verify_web_unit():
+    properties = guarded_unit("web.service", "90-dms-aws-isolation.conf", {
+        "User": "webapp", "NoNewPrivileges": "yes", "CapabilityBoundingSet": "",
+        "AmbientCapabilities": "", "Delegate": "no", "ProtectControlGroups": "yes",
+        "RestrictNamespaces": "yes", "PrivateTmp": "yes", "LimitCORE": "0",
+        "KillMode": "control-group", "StandardInput": "null", "FileDescriptorStoreMax": "0",
+        "IPAddressAllow": "", "Restart": "on-failure", "RestartUSec": "30s",
+    }, {
+        "ExecStart": [(LAUNCHER,), (f"/bin/sh -c {LAUNCHER}",), (f"/bin/bash -c {LAUNCHER}",)],
+        "ExecStartPre": [("/usr/bin/test -f /etc/dms-aws-isolation/ready",
+                          f"{PYTHON} activate-web", f"{PYTHON} verify-web")],
+    }, ("IPAddressDeny", "TriggeredBy", "InaccessiblePaths", "Environment", "UnsetEnvironment"))
     require(not any(unit.endswith(".socket") for unit in properties["TriggeredBy"].split()))
     denied = {ipaddress.ip_network(value) for value in properties["IPAddressDeny"].split()}
     require({ipaddress.ip_network(IMDS), ipaddress.ip_network(IMDS6)} <= denied)
+    paths = {path.lstrip("-") for path in properties["InaccessiblePaths"].split()}
+    require({
+        "/run/dbus/system_bus_socket", "/run/gssproxy.sock", "/run/gssproxy.default.sock",
+        "/var/lib/amazon/ssm/ipc", "/run/amazon/ssm", "/run/systemd/private", "/run/user",
+        "/run/docker.sock", "/run/containerd/containerd.sock", "/run/podman/podman.sock",
+        "/var/lib/docker", "/var/lib/containerd", "/var/lib/containers",
+        "/etc/dms-eb-https", "/run/dms-eb-https", "/etc/letsencrypt",
+    } <= paths)
+    require({f"{key}={value}" for key, value in EXPECTED_ENV.items()} <= set(properties["Environment"].split()))
+    require(ALTERNATE_ENV <= set(properties["UnsetEnvironment"].split()))
+
+
+def verify_proxy_files():
+    directory = CONFIG / "proxy"
+    trusted_directory(directory, 0o755, 0)
+    hashes = parse_json(read_protected(directory / "sha256.json", 0o644, 0))
+    require(set(hashes) == set(PROXY_FILES))
+    for name in PROXY_FILES:
+        data = read_protected(directory / name, 0o644, 0)
+        require(data and len(data) <= MAX_BYTES and hashlib.sha256(data).hexdigest() == hashes[name])
+
+
+def verify_tls_inputs():
+    try:
+        trusted_directory(HTTPS_RUNTIME, 0o700, 0)
+    except FileNotFoundError:
+        return
+    active = HTTPS_RUNTIME / "active"
+    try:
+        info = active.lstat()
+    except FileNotFoundError:
+        return
+    require(stat.S_ISLNK(info.st_mode) and info.st_uid == info.st_gid == 0)
+    target = os.readlink(active)
+    require(re.fullmatch(r"generation-[a-z0-9_]{8}", target))
+    generation = HTTPS_RUNTIME / target
+    trusted_directory(generation, 0o700, 0)
+    trusted_directory(HTTPS_CONFIG / "private", 0o700, 0)
+    require(read_protected(HTTPS_CONFIG / "private/recovery-approved", 0o600, 0) == b"")
+    require({entry.name for entry in generation.iterdir()} ==
+            {"listener.conf", "redirect.inc", "fullchain.pem", "privkey.pem"})
+    for name in ("listener.conf", "redirect.inc"):
+        require(read_protected(generation / name, 0o600, 0) ==
+                read_protected(HTTPS_CONFIG / name, 0o644, 0))
+    for name in ("fullchain.pem", "privkey.pem"):
+        os.close(open_protected(generation / name, os.O_RDONLY, 0o600, 0))
+
+
+def verify_nginx_unit():
+    config = CONFIG / "proxy/nginx.conf"
+    guarded_unit("nginx.service", "90-dms-proxy.conf", {
+        "Type": "forking", "User": "root", "Group": "root",
+        "PIDFile": "/run/dms-nginx/nginx.pid", "RuntimeDirectory": "dms-nginx",
+        "RuntimeDirectoryMode": "0755", "UMask": "0022",
+    }, {
+        "ExecStartPre": [(f"{PYTHON} verify-nginx",)],
+        "ExecStart": [(f"{NGINX} -c {config}",)],
+        "ExecReload": [(f"{PYTHON} reload-nginx",)],
+        "ExecStop": [("/usr/bin/kill -s QUIT $MAINPID",)],
+    })
+
+
+def verify_static_units():
+    require(os.geteuid() == 0)
+    verify_nginx_unit()
+    for name in ("dms-aws-credential-refresh.service", "dms-aws-credential-refresh.timer",
+                 "dms-https-renew.service", "dms-https-renew.timer"):
+        guarded_unit(name, None, {"FragmentPath": f"/etc/systemd/system/{name}"}, {})
+
+
+def verify_units():
+    verify_static_units()
+    verify_web_unit()
+
+
+def verify_static_files():
+    def verify_files(directory, entries):
+        trusted_directory(directory)
+        for name, digest in entries.items():
+            mode = 0o755 if name in ("start-web", "activate", "run", "configure") else 0o644
+            data = read_protected(directory / name, mode, 0)
+            require(hashlib.sha256(data).hexdigest() == digest)
+
+    files = parse_json(read_protected(CONFIG / "static-sha256.json", 0o644, 0))
+    expected = {
+        CONFIG: {"activate", "broker.py", "sdk-config", "session-policy.json", "start-web"},
+        CONFIG / "proxy": {*PROXY_FILES, "sha256.json"},
+        HTTPS_CONFIG: {"configure", "run", "listener.conf", "redirect.inc", "recovery.py", "lineage.py"},
+        Path("/etc/systemd/system"): {
+            "dms-aws-credential-refresh.service", "dms-aws-credential-refresh.timer",
+            "dms-https-renew.service", "dms-https-renew.timer",
+        },
+        PERSISTENT_UNITS / "web.service.d": {"90-dms-aws-isolation.conf"},
+        PERSISTENT_UNITS / "nginx.service.d": {"90-dms-proxy.conf"},
+    }
+    require(set(files) == {str(directory / name) for directory, names in expected.items() for name in names})
+    for directory, names in expected.items():
+        verify_files(directory, {name: files[str(directory / name)] for name in names})
+
+
+def verify_nginx(reload=False):
+    require(os.geteuid() == 0)
+    require(read_protected(CONFIG / "ready", 0o644, 0) == b"installed\n")
+    verify_static_files()
+    verify_nginx_unit()
+    verify_proxy_files()
+    verify_tls_inputs()
+    command = [NGINX, "-c", str(CONFIG / "proxy/nginx.conf")]
+    subprocess.run([*command, "-t"], check=True, capture_output=True, env=SYSTEM_ENV, timeout=8)
+    if reload:
+        verify_nginx_master()
+        subprocess.run([*command, "-s", "reload"], check=True, capture_output=True, env=SYSTEM_ENV, timeout=8)
+
+
+def verify_nginx_master():
+    properties = unit_properties("nginx.service", ("ActiveState", "MainPID"))
+    require(properties.get("ActiveState") == "active")
+    pid = properties.get("MainPID", "")
+    require(re.fullmatch(r"[1-9][0-9]*", pid))
+    with Path(f"/proc/{pid}/cmdline").open("rb") as stream:
+        argv = stream.read(MAX_BYTES).rstrip(b"\0")
+    expected = f"{NGINX} -c {CONFIG / 'proxy/nginx.conf'}".encode("ascii")
+    require(argv in (expected.replace(b" ", b"\0"), b"nginx: master process " + expected))
+    runtime = Path("/run/dms-nginx")
+    trusted_directory(runtime, 0o755, 0)
+    require(read_protected(runtime / "nginx.pid", 0o644, 0).strip() == pid.encode("ascii"))
+
+
+def verify_cgroup():
+    require(os.geteuid() == 0)
+    verify_web_unit()
     group = Path("/proc/self/cgroup").read_text(encoding="ascii").strip()
     require(re.fullmatch(r"0::(?:/[A-Za-z0-9_.@-]+)*/web\.service", group))
     group_dir = Path("/sys/fs/cgroup") / group.removeprefix("0::/")
@@ -297,6 +474,13 @@ def verify_cgroup():
             require(syscall(syscall_number, 16, ctypes.byref(query), ctypes.sizeof(query)) == 0 and query.count > 0)
     finally:
         os.close(fd)
+
+
+def verify_host():
+    verify_units()
+    verify_nginx()
+    verify_nginx_master()
+    credentials_for_app(RUNTIME, app_user().pw_gid, time.time(), load_policy())
 
 
 def verify_packet_filter(family, address, optional_route=False):
@@ -325,11 +509,7 @@ def verify_web():
     require(read_protected(CONFIG / "ready", 0o644, 0) == b"installed\n")
     require(re.fullmatch(r"0::(?:/[A-Za-z0-9_.@-]+)*/web\.service",
                          Path("/proc/self/cgroup").read_text(encoding="ascii").strip()))
-    nginx = Path("/etc/nginx/conf.d")
-    for name in ("dms-https.conf", "dms-proxy-buffers.conf", "elasticbeanstalk/dms-http.conf"):
-        target = nginx / name
-        trusted_directory(target.parent)
-        require(read_protected(target, 0o644, 0))
+    verify_proxy_files()
     config = read_protected(CONFIG / "sdk-config", 0o644, 0)
     require(config == b"[profile dms-web]\ncredential_process = /usr/bin/python3 -I -B /etc/dms-aws-isolation/broker.py credential-process\n")
     verify_packet_filter(socket.AF_INET, IMDS)
@@ -370,8 +550,23 @@ def main(args):
             print(encoded(credentials_for_app(RUNTIME, app_user().pw_gid, time.time(), load_policy())))
         elif mode == "verify-cgroup":
             verify_cgroup()
+        elif mode == "activate-web":
+            verify_host()
+            verify_cgroup()
         elif mode == "verify-web":
             verify_web()
+        elif mode == "verify-host":
+            verify_host()
+        elif mode == "verify-static":
+            verify_static_files()
+            verify_static_units()
+        elif mode == "verify-nginx":
+            verify_nginx()
+        elif mode == "reload-nginx":
+            verify_nginx(reload=True)
+        elif mode == "verify-units":
+            verify_static_files()
+            verify_units()
         else:
             raise Rejected()
     except Exception:
@@ -381,7 +576,13 @@ def main(args):
             "refresh": "restricted session refresh failed",
             "credential-process": "restricted session unavailable",
             "verify-cgroup": "kernel cgroup IP filters unavailable",
+            "activate-web": "web startup security verification failed",
+            "verify-static": "static host verification failed",
             "verify-web": "web credential or metadata isolation check failed",
+            "verify-host": "installed host controls or restricted session verification failed",
+            "verify-nginx": "protected Nginx configuration validation failed",
+            "reload-nginx": "protected Nginx reload failed",
+            "verify-units": "host unit verification failed",
         }.get(mode, "invalid invocation")
         print(f"DMS AWS isolation: {label}.", file=sys.stderr)
         return 1

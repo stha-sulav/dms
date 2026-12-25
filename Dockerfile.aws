@@ -27,13 +27,19 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY --from=npm-download /npm-cache /npm-cache
 RUN --network=none npm ci --include=dev --include=optional --offline --no-audit --no-fund --cache /npm-cache
-COPY next.config.ts tsconfig.json biome.json Procfile ./
+COPY next.config.ts tsconfig.json biome.json ./
 COPY src ./src
 COPY aws/task2-shared ./aws/task2-shared
 COPY aws/dms-report-read/index.mjs ./aws/dms-report-read/index.mjs
+RUN --network=none node --input-type=module -e '\
+    import assert from "node:assert/strict"; \
+    import { createReportReadHandler, handler } from "./aws/dms-report-read/index.mjs"; \
+    import { inspectPhoto, photoKeys } from "./aws/task2-shared/photo-image.mjs"; \
+    for (const fn of [createReportReadHandler, handler, inspectPhoto, photoKeys]) { \
+      assert.equal(typeof fn, "function"); \
+    }'
 COPY public ./public
 COPY scripts/deployment ./scripts/deployment
-RUN --network=none node --test scripts/deployment/test-eb-aws-sdk.mjs
 RUN --network=none npm run typecheck \
     && ./node_modules/.bin/biome check --vcs-enabled=false --formatter-enabled=false --assist-enabled=false src/app/api/health/route.ts src/db/database-url.ts src/db/database-url.test.ts src/db/index.ts scripts/deployment/*.mjs package.json
 RUN --network=none node --import tsx --import ./src/features/auth/server/session-test-setup.mjs --test \
@@ -48,16 +54,12 @@ COPY --from=public-inputs /inputs/.build-inputs/fonts ./.build-inputs/fonts
 COPY --from=public-inputs /inputs/.build-inputs/google-fonts.cjs ./.build-inputs/google-fonts.cjs
 RUN --network=none node scripts/deployment/aws-build-inputs.mjs build
 
-FROM runtime-base AS package
-RUN dnf install -y findutils gzip sed tar zip && dnf clean all
+FROM runtime-base AS bundle
+RUN dnf install -y zip && dnf clean all
 WORKDIR /bundle
 COPY --from=build /app/.next/standalone/ ./
 COPY --from=build /app/.next/static/ ./.next/static/
 COPY --from=build /app/public/ ./public/
-COPY --from=build /app/Procfile /tmp/Procfile
-COPY .platform/aws-isolation/ /host/.platform/aws-isolation/
-COPY .platform/https/ /host/.platform/https/
-COPY .platform/nginx/ /host/.platform/nginx/
 COPY --from=public-inputs /inputs/.build-inputs/us-east-1-bundle.pem ./certificates/us-east-1-bundle.pem
 # Include the complete Linux Sharp packages even when Next's trace is incomplete.
 COPY --from=build /app/node_modules/sharp/ ./node_modules/sharp/
@@ -66,6 +68,37 @@ COPY --from=build /app/node_modules/@img/sharp-libvips-linux-x64/ ./node_modules
 COPY --from=build /app/node_modules/@img/colour/ ./node_modules/@img/colour/
 COPY --from=build /app/node_modules/detect-libc/ ./node_modules/detect-libc/
 COPY --from=build /app/node_modules/semver/ ./node_modules/semver/
+
+FROM bundle AS package-standard
+COPY Procfile /tmp/Procfile
+COPY .ebextensions/dms-runtime.config /tmp/dms-runtime.config
+COPY .platform/nginx/conf.d/dms-proxy-buffers.conf /tmp/dms-proxy-buffers.conf
+COPY scripts/deployment/standard-https/.platform/hooks/prebuild/10-dms-install-tls.sh .platform/hooks/prebuild/
+COPY scripts/deployment/standard-https/.platform/confighooks/prebuild/10-dms-install-tls.sh .platform/confighooks/prebuild/
+COPY scripts/deployment/standard-https/.platform/nginx/conf.d/10-dms-tls.conf .platform/nginx/conf.d/
+COPY scripts/deployment/standard-https/.platform/nginx/conf.d/elasticbeanstalk/10-dms-http.conf .platform/nginx/conf.d/elasticbeanstalk/
+COPY scripts/deployment/standard-https/.platform/standard-https/install.py .platform/standard-https/
+RUN --network=none tr -d '\r' < /tmp/Procfile > Procfile \
+    && mkdir -p .ebextensions .platform/nginx/conf.d /out \
+    && tr -d '\r' < /tmp/dms-runtime.config > .ebextensions/dms-runtime.config \
+    && tr -d '\r' < /tmp/dms-proxy-buffers.conf > .platform/nginx/conf.d/dms-proxy-buffers.conf \
+    && for config in .platform/*/prebuild/*.sh .platform/nginx/conf.d/*.conf .platform/nginx/conf.d/elasticbeanstalk/*.conf .platform/standard-https/install.py; do \
+        tr -d '\r' < "$config" > /tmp/dms-normalized && cat /tmp/dms-normalized > "$config" || exit 1; \
+    done \
+    && chmod 755 .platform/hooks/prebuild/*.sh .platform/confighooks/prebuild/*.sh \
+    && zip -q -r -y /out/dms-app.zip . \
+    && test "$(stat -c %s /out/dms-app.zip)" -le 500000000 \
+    && cd /out && sha256sum dms-app.zip > dms-app.zip.sha256
+
+FROM build AS protected-build-check
+RUN --network=none node --test scripts/deployment/test-eb-aws-sdk.mjs
+
+FROM bundle AS package-protected
+RUN dnf install -y findutils gzip sed tar && dnf clean all
+COPY --from=protected-build-check /app/scripts/deployment/Procfile.protected /tmp/Procfile
+COPY .platform/aws-isolation/ /host/.platform/aws-isolation/
+COPY .platform/https/ /host/.platform/https/
+COPY .platform/nginx/ /host/.platform/nginx/
 RUN --network=none tr -d '\r' < /tmp/Procfile > Procfile \
     && mkdir /out \
     && zip -q -r -y /out/dms-app.zip . \
@@ -75,12 +108,24 @@ RUN --network=none tr -d '\r' < /tmp/Procfile > Procfile \
     && cd /out && sha256sum dms-app.zip > dms-app.zip.sha256 \
     && sha256sum dms-host-bootstrap.tar.gz > dms-host-bootstrap.tar.gz.sha256
 
-FROM runtime-base AS verify
-RUN dnf install -y findutils nginx openssl sed systemd unzip util-linux && dnf clean all
+FROM runtime-base AS verify-base
+RUN dnf install -y unzip && dnf clean all
 WORKDIR /release
-COPY --from=package /out/ /out/
 COPY scripts/deployment/verify-aws-app.mjs /tmp/verify-aws-app.mjs
 COPY scripts/deployment/dashboard-smoke-fixtures.mjs scripts/deployment/verify-authenticated-dashboards.mjs /tmp/
+
+FROM verify-base AS verify-standard
+COPY --from=package-standard /out/ /out/
+RUN --network=none cd /out && sha256sum -c dms-app.zip.sha256 \
+    && unzip -tq dms-app.zip && unzip -q dms-app.zip -d /release \
+    && chown -hR 1000:1000 /release
+USER 1000:1000
+RUN --network=none node /tmp/verify-aws-app.mjs
+RUN --network=none node /tmp/verify-authenticated-dashboards.mjs
+
+FROM verify-base AS verify-protected
+RUN dnf install -y findutils nginx openssl sed systemd util-linux && dnf clean all
+COPY --from=package-protected /out/ /out/
 COPY scripts/deployment/verify-eb-https.mjs /tmp/verify-eb-https.mjs
 COPY scripts/deployment/test-eb-https-recovery.py /tmp/test-eb-https-recovery.py
 COPY scripts/deployment/test-eb-aws-isolation.py /tmp/test-eb-aws-isolation.py
@@ -99,8 +144,11 @@ RUN --network=none python3 -B /tmp/test-eb-aws-isolation.py -v
 RUN --network=none /usr/bin/python3 -B /tmp/test-eb-https-recovery.py
 RUN --network=none chown -hR 1000:1000 /release
 USER 1000:1000
-RUN --network=none node /tmp/verify-aws-app.mjs
+RUN --network=none node /tmp/verify-aws-app.mjs --protected
 RUN --network=none node /tmp/verify-authenticated-dashboards.mjs
 
+FROM scratch AS artifact-protected
+COPY --from=verify-protected /out/ /
+
 FROM scratch AS artifact
-COPY --from=verify /out/ /
+COPY --from=verify-standard /out/ /

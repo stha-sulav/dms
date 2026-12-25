@@ -21,10 +21,8 @@ if [[ ${1:-} != --prepare-only && ! -f "$private/recovery-approved" ]]; then
     fail 'The owner must approve certificate recovery after verifying host isolation.'
 fi
 
-if ! rpm -q awscli-2 ca-certificates openssl >/dev/null 2>&1; then
-    timeout 180 dnf -y -q --setopt=retries=2 --setopt=timeout=10 install awscli-2 ca-certificates openssl >/dev/null 2>&1 ||
-        fail 'Could not install HTTPS prerequisites. Check AL2023 repository access.'
-fi
+rpm -q awscli-2 ca-certificates openssl >/dev/null 2>&1 ||
+    fail 'Install and verify the required AL2023 packages before bootstrap.'
 [[ -x /usr/bin/python3 && -x /usr/bin/openssl && $(/usr/bin/aws --version 2>/dev/null) == aws-cli/2.* ]] ||
     fail 'HTTPS requires system Python, OpenSSL and AWS CLI v2.'
 if [[ ${1:-} == --prepare-only ]]; then

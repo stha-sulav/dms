@@ -54,13 +54,13 @@ Expect a running local Linux daemon, Buildx with `linux/amd64`, `x86_64` from th
 
 ## 2. Run the full Elastic Beanstalk gate
 
-Run in **PowerShell** from the root of the owner-designated isolated build copy. Use the existing application builder. The builder stages an allowlisted context, targets `linux/amd64` and exports from the Dockerfile’s `artifact` stage. It uses AL2023 and Node `26.14.0`. [Repository build procedure](aws-elastic-beanstalk.md#build-from-windows)
+Run in **PowerShell** from the root of the owner-designated isolated build copy. The protected builder stages an allowlisted context, targets `linux/amd64` and exports from the Dockerfile’s `artifact-protected` stage. It uses AL2023 and Node `26.14.0`. [Repository build procedure](aws-elastic-beanstalk.md#build-from-windows)
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $run = Join-Path (Get-Location) ('artifacts/task2-eb-verify-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $run | Out-Null
-npm.cmd run build:aws 2>&1 | Tee-Object -FilePath (Join-Path $run 'build-aws.log')
+npm.cmd run build:aws -- --protected 2>&1 | Tee-Object -FilePath (Join-Path $run 'build-aws.log')
 if ($LASTEXITCODE -ne 0) { throw 'The Elastic Beanstalk build gate failed' }
 ```
 

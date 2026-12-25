@@ -22,6 +22,8 @@ const lineage = `${runtime}/generation-synthetic`;
 const fixtureIp = "192.0.2.1";
 const installHttps = ["/usr/bin/python3", "-I", "-B", ".platform/aws-isolation/install", "install-https", "/host"];
 const configure = "/etc/dms-eb-https/configure";
+const protectedProxy = "/etc/dms-aws-isolation/proxy";
+const nginxConfigPath = `${protectedProxy}/nginx.conf`;
 const proxyBuffers = [
   "proxy_buffer_size 32k;",
   "proxy_buffers 8 32k;",
@@ -42,6 +44,10 @@ assert.ok(
 
 function run(command, ...args) {
   execFileSync(command, args, { stdio: "inherit" });
+}
+
+function nginx(...args) {
+  run("nginx", "-c", nginxConfigPath, ...args);
 }
 
 function verifyPlatformFiles(directory) {
@@ -177,24 +183,20 @@ assert.throws(
 );
 run("systemd-analyze", "calendar", "*-*-* 00/8:00:00 UTC");
 
-// Model the platform's HTTP server, WebSocket map and both include contexts.
+// Install the actual host-owned config. An EB replacement of the default
+// config must not affect which config DMS starts, tests, or reloads.
+mkdirSync(protectedProxy, { recursive: true });
+mkdirSync("/run/dms-nginx", { recursive: true });
+mkdirSync("/etc/nginx", { recursive: true });
+for (const name of [
+  "nginx.conf", "conf.d/dms-https.conf", "conf.d/dms-proxy-buffers.conf",
+  "conf.d/elasticbeanstalk/dms-http.conf",
+]) {
+  copyFileSync(`.platform/nginx/${name}`, join(protectedProxy, name.split("/").at(-1)));
+}
 writeFileSync(
   "/etc/nginx/nginx.conf",
-  `
-user nginx;
-error_log stderr;
-pid /run/dms-nginx-test.pid;
-events {}
-http {
-    map $http_upgrade $connection_upgrade { default upgrade; '' close; }
-    include /host/.platform/nginx/conf.d/*.conf;
-    server {
-        listen 80 default_server;
-        include /host/.platform/nginx/conf.d/elasticbeanstalk/*.conf;
-        location / { proxy_pass http://127.0.0.1:8080; }
-    }
-}
-`,
+  "events {}\nhttp { server { listen 80; location / { proxy_pass http://127.0.0.1:8080; } } }\n",
 );
 
 const upstream = createServer((req, res) => {
@@ -206,8 +208,8 @@ const upstream = createServer((req, res) => {
 upstream.listen(8080, "127.0.0.1");
 await once(upstream, "listening");
 
-run("nginx", "-t");
-run("nginx");
+nginx("-t");
+nginx();
 try {
   assert.equal((await request("/login", { method: "POST" })).status, 503);
   assert.equal((await request("/.well-known/acme-challenge/obsolete")).status, 503);
@@ -243,19 +245,17 @@ try {
   run(...installHttps);
   copyFileSync(".platform/https/listener.conf", `${lineage}/listener.conf`);
   copyFileSync(".platform/https/redirect.inc", `${lineage}/redirect.inc`);
-  symlinkSync(lineage, `${runtime}/active`);
-  const stubBin = "/tmp/dms-command-stubs";
-  mkdirSync(stubBin);
+  symlinkSync("generation-synthetic", `${runtime}/active`);
+  const fixtureConfigure = "/tmp/dms-fixture-configure";
+  const stub = "/tmp/dms-fixture-systemctl";
   writeFileSync(
-    `${stubBin}/systemctl`,
-    '#!/bin/bash\n[[ "$*" == "reload nginx" ]] && exec nginx -s reload\n',
+    stub,
+    `#!/bin/bash\n[[ "$*" == "reload nginx.service" ]] && exec nginx -c "${nginxConfigPath}" -s reload\n`,
     { mode: 0o755 },
   );
-  execFileSync(configure, ["reload"], {
-    env: { ...process.env, PATH: `${stubBin}:${process.env.PATH}` },
-    stdio: "inherit",
-  });
-  const nginxConfig = execFileSync("nginx", ["-T"], { encoding: "utf8" });
+  writeFileSync(fixtureConfigure, readFileSync(configure, "utf8").replace("/usr/bin/systemctl", stub), { mode: 0o755 });
+  run(fixtureConfigure, "reload");
+  const nginxConfig = execFileSync("nginx", ["-c", nginxConfigPath, "-T"], { encoding: "utf8" });
   const bufferDirectives = nginxConfig.match(
     /^[ \t]*proxy_(?:buffer_size|buffers|busy_buffers_size)[ \t]+[^;]+;/gm,
   );
@@ -302,24 +302,23 @@ try {
 
   // A boot with no runtime activation must come up in HTTP fallback mode.
   renameSync(`${runtime}/active`, `${runtime}/before-reboot`);
-  run(configure);
-  run("nginx", "-t");
-  run("nginx", "-s", "quit");
+  nginx("-t");
+  nginx("-s", "quit");
   for (
     let attempt = 0;
-    statSync("/run/dms-nginx-test.pid", { throwIfNoEntry: false });
+    statSync("/run/dms-nginx/nginx.pid", { throwIfNoEntry: false });
     attempt += 1
   ) {
     assert.ok(attempt < 50, "Nginx did not stop");
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  run("nginx");
+  nginx();
   assert.equal((await request("/login")).status, 503);
   assert.equal((await request("/api/health")).status, 200);
 } finally {
   upstream.close();
-  if (statSync("/run/dms-nginx-test.pid", { throwIfNoEntry: false }))
-    run("nginx", "-s", "quit");
+  if (statSync("/run/dms-nginx/nginx.pid", { throwIfNoEntry: false }))
+    nginx("-s", "quit");
 }
 console.log(
   "Elastic Beanstalk HTTPS, proxy buffers, HTTP fallback and certificate-check unit checks passed.",

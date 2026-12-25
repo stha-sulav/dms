@@ -1,6 +1,8 @@
 **
 !Dockerfile.aws
 !Procfile
+!.ebextensions/
+!.ebextensions/dms-runtime.config
 !package.json
 !package-lock.json
 !next.config.ts
@@ -12,6 +14,7 @@
 !aws/task2-shared/
 !aws/task2-shared/assertions.mjs
 !aws/task2-shared/endpoint.mjs
+!aws/task2-shared/object-existence.mjs
 !aws/task2-shared/photo-image.mjs
 !aws/dms-report-read/
 !aws/dms-report-read/index.mjs
@@ -20,6 +23,7 @@
 !scripts/
 !scripts/deployment/
 !scripts/deployment/build-aws-app.mjs
+!scripts/deployment/Procfile.protected
 !scripts/deployment/aws-build-inputs.mjs
 !scripts/deployment/verify-aws-app.mjs
 !scripts/deployment/dashboard-smoke-fixtures.mjs
@@ -30,6 +34,9 @@
 !scripts/deployment/test-eb-aws-sdk.mjs
 !scripts/deployment/eb-host-bootstrap.py
 !scripts/deployment/test-eb-host-bootstrap.py
+!scripts/deployment/standard-https/
+!scripts/deployment/standard-https/.platform/
+!scripts/deployment/standard-https/.platform/**
 !.platform/
 !.platform/**
 
@@ -58,4 +65,5 @@
 **/*.key
 **/*.p12
 **/*.pfx
+**/secret-payload.json
 **/*.zip

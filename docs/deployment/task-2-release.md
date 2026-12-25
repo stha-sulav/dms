@@ -16,7 +16,7 @@ For the pending Linux verification, select only the three report processors with
 
 ## Required release inputs
 
-- Verify the application ZIP, host bootstrap archive and SHA-256 files produced by the existing `npm run build:aws` workflow. Follow the trusted host bootstrap, HTTPS and replacement-instance checks. [Elastic Beanstalk guide](aws-elastic-beanstalk.md)
+- Verify the application ZIP, host bootstrap archive and SHA-256 files produced by `npm run build:aws -- --protected`. Follow the trusted host bootstrap, HTTPS and replacement-instance checks. [Elastic Beanstalk guide](aws-elastic-beanstalk.md)
 - Use the verified 0010 RDS bundle and compare its checksum. When AWS deployment is approved, run the packaged preflight against the intended PostgreSQL 18 endpoint and require the verified 0009 catalog with exactly 0010 pending. [RDS package instructions](../../scripts/deployment/rds-migrations/README.md)
 - Use the locally verified `dms-report-read` candidate for report-read activation and the `dms-photo-operations` and `dms-photo-resize` candidates for the photo pilot, pending AWS approval. Record current versions and deployed configuration before changes. Keep the other five processing functions deferred and compare their deployed code and SDK versions as part of a separately approved release. Patient provisioning belongs to Task 1.
 

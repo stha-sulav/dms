@@ -10,12 +10,13 @@ import tempfile
 
 STATE = Path("/etc/dms-aws-isolation")
 UNITS = Path("/etc/systemd/system")
+PERSISTENT_UNITS = Path("/usr/lib/systemd/system")
 DROPIN = "90-dms-aws-isolation.conf"
 SYSTEMCTL = "/usr/bin/systemctl"
 WEB_UNIT = "web.service"
 
 
-class UnsafeInstallation(Exception):
+class UnsafeInstallation(RuntimeError):
     pass
 
 
@@ -94,6 +95,7 @@ def optional_read(path):
 
 
 def publish(path, data, mode):
+    trusted_directory(path.parent)
     if optional_read(path) == (data, mode):
         return
     fd, temporary = tempfile.mkstemp(prefix=".dms-install.", dir=path.parent)
@@ -130,6 +132,10 @@ def stop_web():
 
 
 def close_gate(ready):
+    try:
+        trusted_directory(ready.parent)
+    except FileNotFoundError:
+        return
     if optional_read(ready) is not None:
         ready.unlink()
         sync_directory(ready.parent)
@@ -159,15 +165,7 @@ def install_locked(payload, dropins, ready):
         raise
 
 
-def install(release):
-    os.umask(0o077)
-    dropins = UNITS / (WEB_UNIT + ".d")
-    platform = release / ".platform"
-    source = platform / "aws-isolation"
-    ready = STATE / "ready"
-
-    stop_web()
-    verify_platform(platform)
+def isolation_payload(source, dropins):
     targets = [
         (dropins / DROPIN, 0o644),
         (STATE / "broker.py", 0o644),
@@ -178,7 +176,18 @@ def install(release):
         (UNITS / "dms-aws-credential-refresh.service", 0o644),
         (UNITS / "dms-aws-credential-refresh.timer", 0o644),
     ]
-    payload = [(target, read_file(source / target.name)[0], mode) for target, mode in targets]
+    return [(target, read_file(source / target.name)[0], mode) for target, mode in targets]
+
+
+def install(release):
+    os.umask(0o077)
+    dropins = UNITS / (WEB_UNIT + ".d")
+    platform = release / ".platform"
+    ready = STATE / "ready"
+
+    stop_web()
+    verify_platform(platform)
+    payload = isolation_payload(platform / "aws-isolation", dropins)
     import fcntl
 
     ensure_directory(STATE, exact_mode=True)

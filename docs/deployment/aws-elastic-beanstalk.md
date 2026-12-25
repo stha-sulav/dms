@@ -1,11 +1,13 @@
-# Build and deploy DMS to Elastic Beanstalk
+# Protected Elastic Beanstalk deployment and recovery
+
+The default build uses the [standard deployment guide](eb-standard.md). Use this guide for the optional protected release and its owner-managed host provisioning.
 
 ## Build from Windows
 
 Start Docker Desktop in Linux container mode. Run this command in PowerShell from the project root with Node.js 26 installed.
 
 ```powershell
-npm.cmd run build:aws
+npm.cmd run build:aws -- --protected
 ```
 
 Docker Buildx targets `linux/amd64`. The build and verification stages use Amazon Linux 2023 with Node.js 26.14.0 copied from the official Node.js image. The public-input stages need access to the Docker registry, Amazon Linux package repositories, public npm registry, Google Fonts and the public RDS certificate trust store. The lockfile controls npm downloads. Dependency scripts, type checking, mocked tests, the Next.js build, and runtime smoke tests run with Docker networking disabled. The font stage downloads the actual files. The Next.js build serves those files to Turbopack over loopback inside its isolated build step.
@@ -99,23 +101,9 @@ Use the [HTTPS recovery runbook](https-recovery.md) for the existing recovery se
 3. Use synthetic data to verify the running `web.service` cannot reach IMDS or read private keys, and that its restricted session denies recovery-secret access. Verify the root-owned launcher, drop-in, broker and Nginx include metadata, and confirm Nginx loads the DMS includes once. Confirm loopback application health and the public HTTP health exception. Ordinary HTTP must stay unavailable pending TLS.
 4. After the live checks pass, the owner can enable recovery and confirm valid HTTPS, the fixed HTTP redirect, and synthetic sign-in after trusting the verified public certificate on the demonstration client. Repeat the startup and Nginx checks after a configuration update or reboot. An earlier application version is eligible for rollback only if it uses the protected host launcher and passes the same checks.
 
-### Owner SSM bootstrap
+### Owner SSM bootstrap and replacement provisioning
 
-Use the reviewed `scripts/deployment/eb-host-bootstrap.py` from trusted owner input, delivered through the existing SSM access. Provide the host archive through an owner-approved transfer into a protected root-only directory such as `/root/dms-release`. Supply the expected digest from the owner's independent verification record.
-
-```bash
-/usr/bin/python3 -I -B /root/dms-release/eb-host-bootstrap.py /root/dms-release/dms-host-bootstrap.tar.gz OWNER_VERIFIED_SHA256
-```
-
-The bootstrap verifies the payload before extraction, installs from protected staging, and checks the Nginx configuration. After a successful run, have Beanstalk start the approved version, or start the verified generated `web.service` if it already points to that version. The renewal job stays gated until the owner [approves recovery](https-recovery.md#build-deploy-and-bootstrap). Keep shell tracing disabled and collect status and metadata only.
-
-## Replacement instance or Learner Lab restart
-
-1. Confirm the new instance belongs to the Beanstalk environment, uses the approved application-only version, is reachable through SSM, and owns Elastic IP `32.194.100.19`. A fresh instance has no trusted launcher and must keep the application stopped. Check Beanstalk events for failed starts and rollback before proceeding.
-2. Run the same verified bootstrap through SSM for the new instance, then start the approved app through its protected launcher. Confirm the DMS Nginx includes are loaded, HTTP health responds, and normal HTTP requests receive 503 pending TLS.
-3. Verify credential and key isolation from the running web service. Enable HTTPS recovery after that check, confirm a valid backup restores without generating a new key, then confirm trusted HTTPS, the HTTP redirect and application health. A missing or unusable backup requires the [existing owner recovery procedure](https-recovery.md#initial-generation-and-explicit-replacement).
-
-Manual intervention and temporary downtime are expected on natural replacement. If Beanstalk cannot hold a blocked replacement long enough for SSM, or restores an unprotected application version, deployment remains blocked.
+Use the [ordered host release runbook](eb-host-release-runbook.md) for current installation, deployment, proxy and systemd qualification, reboot, replacement provisioning, HTTPS recovery and ACL restoration. The application ZIP and the trusted host release are separate. The host release can be updated independently.
 
 ## Troubleshooting and cleanup
 
@@ -129,6 +117,6 @@ Manual intervention and temporary downtime are expected on natural replacement. 
 | RDS connection fails | Check private connectivity, the RDS DNS name, the bundled CA, and the `DATABASE_URL` parameter mapping. Avoid printing credentials in logs. |
 | Login or renew fails | Check HTTPS, forwarded host and scheme, supplied environment settings, Cognito app-client settings, and instance-role permissions. |
 
-Buildx manages its intermediate build containers. The launcher removes its own temporary staging directory after each normal run and keeps the build cache for future runs. To inspect the sanitized input with no Docker run, use `npm.cmd run build:aws -- --prepare-only`. It prints and retains the staging path. After inspection, or after an interrupted build, remove only the specific `.dms-aws-build-*` directory created by that invocation.
+Buildx manages its intermediate build containers. The launcher removes its own temporary staging directory after each normal run and keeps the build cache for future runs. To inspect the sanitized protected input with no Docker run, use `npm.cmd run build:aws -- --protected --prepare-only`. It prints and retains the staging path. After inspection, or after an interrupted build, remove only the specific `.dms-aws-build-*` directory created by that invocation.
 
 Each build publishes to a new release directory. Use only a complete release with independently verified digests for both artifacts.

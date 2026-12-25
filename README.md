@@ -30,7 +30,11 @@ Migration 0010 adds the two asynchronous profile photo tables. The owner migrati
 
 ## Elastic Beanstalk source bundle
 
-Run `npm.cmd run build:aws` in Windows PowerShell with Docker Desktop running. Each verified build writes an application ZIP, a separate host bootstrap archive, and their SHA256 files to a new directory under `artifacts/aws/`. Follow the owner SSM bootstrap and release checks before uploading the application ZIP. [Elastic Beanstalk deployment guide](docs/deployment/aws-elastic-beanstalk.md)
+Run `npm.cmd run build:aws` in Windows PowerShell with Docker Desktop running. The default build produces one application ZIP and a SHA-256 file. Follow the [standard Elastic Beanstalk deployment guide](docs/deployment/eb-standard.md).
+
+For `Dms-app-env`, the [persistent HTTPS runbook](docs/deployment/eb-standard-https.md) covers certificate generation, Secrets Manager, client trust, and renewal.
+
+Build the optional protected application and host archive with `npm.cmd run build:aws -- --protected`. [Protected release and recovery guide](docs/deployment/aws-elastic-beanstalk.md)
 
 ## Administrator user directory
 
