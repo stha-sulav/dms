@@ -20,6 +20,13 @@
 !aws/dms-report-read/index.mjs
 !public/
 !public/**
+!report-release-inputs/
+!report-release-inputs/google-fonts.cjs
+!report-release-inputs/fonts/
+!report-release-inputs/fonts/*.woff2
+!report-release-npm-cache/
+!report-release-npm-cache/_cacache/
+!report-release-npm-cache/_cacache/**
 !scripts/
 !scripts/deployment/
 !scripts/deployment/build-aws-app.mjs
@@ -67,3 +74,4 @@
 **/*.pfx
 **/secret-payload.json
 **/*.zip
+!report-release-inputs/us-east-1-bundle.pem

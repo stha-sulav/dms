@@ -6,6 +6,8 @@ export class DynamoDBClient {
   send(command) {
     return services.dynamo(command);
   }
+
+  destroy() {}
 }
 
 export class S3Client {
@@ -17,6 +19,12 @@ export class S3Client {
 export class SQSClient {
   send(command) {
     return services.sqs(command);
+  }
+}
+
+export class LambdaClient {
+  send(command, options) {
+    return services.lambda(command, options);
   }
 }
 
@@ -33,6 +41,8 @@ class Command {
 }
 
 export class GetItemCommand extends Command {}
+export class ScanCommand extends Command {}
+export class InvokeCommand extends Command {}
 export class PutItemCommand extends Command {}
 export class SendMessageCommand extends Command {}
 export class UpdateItemCommand extends Command {}
@@ -46,6 +56,8 @@ export default {
     constructor(options) {
       this.options = options;
     }
+
+    on() {}
 
     async connect() {
       await services.connect(this.options);
@@ -64,12 +76,13 @@ export default {
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (
-      /\/dms-(report-(request|export|failure)|notification-(publisher|handler)|photo-resize)\/index\.mjs$/.test(
+      /\/(?:dms-(report-(request|export|failure)|notification-(publisher|handler)|photo-resize)\/index|report-postgres)\.mjs$/.test(
         context.parentURL ?? "",
       ) &&
       [
         "pg",
         "@aws-sdk/client-dynamodb",
+        "@aws-sdk/client-lambda",
         "@aws-sdk/client-s3",
         "@aws-sdk/client-sqs",
         "@aws-sdk/client-sns",

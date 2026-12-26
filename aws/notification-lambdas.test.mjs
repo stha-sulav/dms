@@ -3,6 +3,7 @@ import { beforeEach, test } from "node:test";
 import {
   GetItemCommand,
   PublishCommand,
+  ScanCommand,
   services,
   UpdateItemCommand,
 } from "./fixtures/report-lambda-mocks.mjs";
@@ -11,7 +12,8 @@ const { handler: publish } = await import(
   "./dms-notification-publisher/index.mjs"
 );
 const { handler: notify } = await import(
-  "./dms-notification-handler/index.mjs"
+  process.env.DMS_TEST_NOTIFICATION_HANDLER ??
+    "./dms-notification-handler/index.mjs"
 );
 
 const account = "000000000000";
@@ -333,4 +335,275 @@ test("DynamoDB verification failure keeps PostgreSQL untouched", async () => {
     message: "Inbox notification failed at verify report",
   });
   assert.equal(connects, 0);
+});
+
+test("the SNS inbox demo remains available with SNS writes disabled", async () => {
+  process.env.ENABLE_WRITES = "false";
+  const event = inboxEvent();
+  event.Records[0].Sns.Message = "INBOX_TEST";
+  assert.deepEqual(await notify(event), {
+    mode: "SNS_TEST",
+    databaseWrites: 0,
+  });
+  assert.equal(lookups.length, 0);
+  assert.equal(connects, 0);
+});
+
+const ruleArn = `arn:aws:events:us-east-1:${account}:rule/dms-report-notification-reconcile`;
+const cutoff = "2026-12-25T00:00:00.000Z";
+const schedule = {
+  version: "0",
+  source: "aws.events",
+  "detail-type": "Scheduled Event",
+  region: "us-east-1",
+  account,
+  resources: [ruleArn],
+  detail: {},
+};
+const timeBudget = { getRemainingTimeInMillis: () => 120_000 };
+
+function readyReport(ids, extra = {}) {
+  return item(ids, "Ready", {
+    fileKey: { S: `task2/reports/${ids.patientId}/${ids.reportId}.csv` },
+    updatedAt: { S: cutoff },
+    ...extra,
+  });
+}
+
+function scheduledFixture(t, pages = [[report, otherReport]]) {
+  const config = {
+    REPORT_RECONCILE_RULE_ARN: ruleArn,
+    REPORT_RECONCILE_CUTOFF: cutoff,
+    REPORT_RECONCILE_SCOPE: "synthetic",
+    ENABLE_SCHEDULED_WRITES: "true",
+  };
+  Object.assign(process.env, config, { ENABLE_WRITES: "false" });
+  t.after(() => {
+    for (const key of Object.keys(config)) delete process.env[key];
+  });
+  for (const ids of pages.flat()) {
+    registrations.set(partitionKey(ids), readyReport(ids));
+  }
+  const realGet = services.dynamo;
+  const scans = [];
+  let checkpoint;
+  services.dynamo = async (command) => {
+    const input = command.input;
+    assert.equal(input.TableName, "dms-report-requests");
+    if (command instanceof ScanCommand) {
+      assert.match(
+        input.FilterExpression,
+        /#status = :ready AND updatedAt >= :cutoff/,
+      );
+      assert.equal(input.ExpressionAttributeValues[":cutoff"].S, cutoff);
+      assert.ok(input.Limit >= 1 && input.Limit <= 10);
+      const page = input.ExclusiveStartKey
+        ? pages.findIndex((ids) =>
+            ids.some(
+              (id) =>
+                id.reportId === input.ExclusiveStartKey.reportId.S &&
+                id.patientId === input.ExclusiveStartKey.patientId.S,
+            ),
+          ) + 1
+        : 0;
+      scans.push({ page, limit: input.Limit });
+      return {
+        Items: pages[page].map((ids) =>
+          structuredClone(registrations.get(partitionKey(ids))),
+        ),
+        LastEvaluatedKey:
+          page + 1 < pages.length ? dynamoKey(pages[page].at(-1)) : undefined,
+      };
+    }
+    if (input.Key.patientId.S !== "notification-reconciliation")
+      return realGet(command);
+    if (command instanceof GetItemCommand) {
+      assert.equal(input.ConsistentRead, true);
+      return { Item: structuredClone(checkpoint) };
+    }
+    assert.ok(command instanceof UpdateItemCommand);
+    const values = input.ExpressionAttributeValues;
+    assert.equal(
+      input.ConditionExpression,
+      values[":previous"]
+        ? "#revision = :previous"
+        : "attribute_not_exists(#revision)",
+    );
+    if (checkpoint?.revision.S !== values[":previous"]?.S)
+      throw Object.assign(new Error("Synthetic overlap"), {
+        name: "ConditionalCheckFailedException",
+      });
+    checkpoint = {
+      revision: values[":next"],
+      cutoff: values[":cutoff"],
+      cursor: values[":cursor"],
+    };
+    return {};
+  };
+  return scans;
+}
+
+test("scheduled writes default off and require a separate synthetic deployment scope", async (t) => {
+  const scans = scheduledFixture(t);
+  delete process.env.ENABLE_SCHEDULED_WRITES;
+  process.env.ENABLE_WRITES = "true";
+  assert.deepEqual(await notify(schedule, timeBudget), { mode: "DISABLED" });
+  process.env.ENABLE_SCHEDULED_WRITES = "true";
+  delete process.env.REPORT_RECONCILE_SCOPE;
+  await assert.rejects(
+    notify(schedule, timeBudget),
+    /invalid scheduled notification configuration/i,
+  );
+  process.env.REPORT_RECONCILE_SCOPE = "synthetic";
+  process.env.REPORT_RECONCILE_CUTOFF = "invalid";
+  await assert.rejects(
+    notify(schedule, timeBudget),
+    /invalid scheduled notification configuration/i,
+  );
+  assert.deepEqual(scans, []);
+  assert.equal(connects, 0);
+});
+
+test("scheduled EventBridge envelopes reject incorrect sources, accounts, rules and payloads", async (t) => {
+  const scans = scheduledFixture(t);
+  for (const override of [
+    { version: null },
+    { source: "aws.s3" },
+    { "detail-type": "Other Event" },
+    { account: "111111111111" },
+    { region: "us-west-2" },
+    { resources: [`${ruleArn}-different`] },
+    { resources: ruleArn },
+    { resources: [ruleArn, ruleArn] },
+    { detail: { patientId, reportId } },
+    { detail: [] },
+    { Records: [] },
+  ]) {
+    await assert.rejects(
+      notify({ ...schedule, ...override }, timeBudget),
+      /invalid scheduled notification event/i,
+    );
+  }
+  assert.deepEqual(scans, []);
+  assert.equal(connects, 0);
+});
+
+test("scheduled reconciliation resolves current owners and deduplicates overlapping runs", async (t) => {
+  const scans = scheduledFixture(t, [[report], [otherReport]]);
+  const owner = profiles.get(otherPatientId);
+  profiles.delete(otherPatientId);
+  t.after(() => profiles.set(otherPatientId, owner));
+  assert.deepEqual(
+    (
+      await Promise.allSettled([
+        notify(
+          { ...schedule, patientId: otherPatientId, reportId },
+          timeBudget,
+        ),
+        notify(schedule, timeBudget),
+      ])
+    )
+      .map(({ status }) => status)
+      .sort(),
+    ["fulfilled", "rejected"],
+  );
+  assert.equal(notifications.size, 1);
+  profiles.set(otherPatientId, owner);
+  await notify(schedule, timeBudget);
+  await notify(schedule, timeBudget);
+  assert.deepEqual(
+    [...notifications],
+    [
+      [`report-ready:${patientId}:${reportId}`, userId],
+      [`report-ready:${otherPatientId}:${reportId}`, otherUserId],
+    ],
+  );
+  assert.ok(scans.some(({ page }) => page === 1));
+  assert.equal(connects, closes);
+});
+
+test("scheduled reconciliation ignores invalid, demo, pre-cutoff and unverified reports", async (t) => {
+  const cases = [
+    { status: { S: "Processing" } },
+    { status: { S: "Failed" } },
+    { demo: { BOOL: true } },
+    { updatedAt: { S: "2026-12-24T23:59:59.999Z" } },
+    { updatedAt: { S: "invalid" } },
+    { fileKey: { S: "task2/originals/private.csv" } },
+    { patientId: { S: "invalid" } },
+  ];
+  const ids = cases.map((_, i) => ({
+    patientId,
+    reportId: `660e8400-e29b-81d4-a716-44665544001${i}`,
+  }));
+  scheduledFixture(t, [[...ids, report, otherReport]]);
+  for (const [i, id] of ids.entries()) {
+    registrations.set(partitionKey(id), readyReport(id, cases[i]));
+  }
+  const read = services.dynamo;
+  services.dynamo = (command) =>
+    command instanceof GetItemCommand &&
+    command.input.Key.patientId.S === otherPatientId
+      ? { Item: item(otherReport, "Failed") }
+      : read(command);
+  assert.equal((await notify(schedule, timeBudget)).inserted, 1);
+  assert.deepEqual(lookups, [report]);
+  assert.equal(notifications.size, 1);
+});
+
+test("scheduled reconciliation checkpoints bounded sweeps and retries a failed insert", async (t) => {
+  const reports = Array.from({ length: 12 }, (_, i) => ({
+    patientId,
+    reportId: `660e8400-e29b-81d4-a716-${String(i).padStart(12, "0")}`,
+  }));
+  const scans = scheduledFixture(
+    t,
+    reports.map((id) => [id]),
+  );
+  const query = services.query;
+  services.query = () => {
+    services.query = query;
+    throw new Error("Synthetic private database failure");
+  };
+  let checks = 0;
+  await assert.rejects(
+    notify(schedule, {
+      getRemainingTimeInMillis: () => (++checks === 1 ? 25_000 : 500),
+    }),
+    { message: "Scheduled notification failed at delivery" },
+  );
+  assert.deepEqual(scans, [{ page: 0, limit: 1 }]);
+  assert.equal((await notify(schedule, timeBudget)).state, "continued");
+  assert.equal(notifications.size, 10);
+  assert.equal((await notify(schedule, timeBudget)).state, "complete");
+  assert.equal(notifications.size, 11);
+  assert.equal(scans.at(-1).page, 11);
+  await notify(schedule, timeBudget);
+  assert.equal(notifications.size, 12);
+  await assert.rejects(
+    notify(schedule, { getRemainingTimeInMillis: () => 500 }),
+    /checkpoint/,
+  );
+});
+
+test("scheduled reconciliation resumes after checkpoint failure following an insert", async (t) => {
+  const scans = scheduledFixture(t, [[report], [otherReport]]);
+  const send = services.dynamo;
+  services.dynamo = async (command) => {
+    if (command instanceof UpdateItemCommand) {
+      services.dynamo = send;
+      throw new Error("Synthetic failure before checkpoint commit");
+    }
+    return send(command);
+  };
+  await assert.rejects(notify(schedule, timeBudget), /failed at checkpoint/);
+  assert.equal(notifications.size, 1);
+  const retry = await notify(schedule, timeBudget);
+  assert.equal(retry.duplicate, 1);
+  assert.equal(retry.inserted, 1);
+  assert.deepEqual(
+    scans.map(({ page }) => page),
+    [0, 0, 1],
+  );
+  assert.equal(notifications.size, 2);
 });

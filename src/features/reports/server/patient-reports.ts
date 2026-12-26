@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getPermissionAccess } from "@/features/authorization/server/authorization";
+import { getPatientReportAccess } from "@/features/auth/server/session";
 import { readPatientProfileId } from "@/features/patients/server/patient-profile-repository";
 import {
   type PatientReport,
@@ -12,16 +12,13 @@ import { reportReadsEnabled } from "@/server/aws/task2-api";
 import { reportServerError } from "@/server/report-server-error";
 
 async function getReportAccess() {
-  const access = await getPermissionAccess("glucose:manage-own", {
-    requireEnabled: true,
-  });
+  const access = await getPatientReportAccess();
   if (access.status !== "allowed") return access;
-  if (access.role !== "PATIENT") return { status: "forbidden" } as const;
   const patient = reportUuid.safeParse(
-    await readPatientProfileId(access.user.id),
+    await readPatientProfileId(access.userId),
   );
   return patient.success
-    ? ({ status: "allowed", patientId: patient.data } as const)
+    ? ({ ...access, patientId: patient.data } as const)
     : ({ status: "missing-profile" } as const);
 }
 
@@ -38,6 +35,7 @@ export async function listMyReports(input?: unknown) {
     if (!reportReadsEnabled()) return { status: "unavailable" } as const;
     const page = await queryPatientReportRecords(
       access.patientId,
+      access.accessToken,
       reportUuid.safeParse(input).data,
     );
     return { status: "listed", ...page } as const;
@@ -56,7 +54,11 @@ export async function getMyReportDownload(input: unknown) {
     const reportId = reportUuid.safeParse(input);
     if (!reportId.success) return { status: "not-found" } as const;
     if (!reportReadsEnabled()) return { status: "unavailable" } as const;
-    const url = await signPatientReportObject(access.patientId, reportId.data);
+    const url = await signPatientReportObject(
+      access.patientId,
+      reportId.data,
+      access.accessToken,
+    );
     return url
       ? ({ status: "ready", url } as const)
       : ({ status: "not-found" } as const);

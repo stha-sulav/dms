@@ -67,6 +67,7 @@ export type ReportRequestResult =
 
 export async function requestReport(
   input: unknown,
+  accessToken?: string,
 ): Promise<ReportRequestResult> {
   const request = requestSchema.safeParse(input);
   if (!request.success)
@@ -98,7 +99,11 @@ export async function requestReport(
       hostname: url.hostname,
       path: url.pathname,
       method: "POST",
-      headers: { host: url.host, "content-type": "application/json" },
+      headers: {
+        host: url.host,
+        "content-type": "application/json",
+        ...(accessToken && { "x-dms-cognito-access-token": accessToken }),
+      },
       body,
     })
     .catch(() => null);

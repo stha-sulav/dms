@@ -5343,6 +5343,63 @@ function mockReportProfile() {
   });
 }
 
+for (const newlyProvisioned of [false, true]) {
+  const patient = newlyProvisioned ? "newly provisioned" : "existing";
+  test(`standard Beanstalk report dry run for the ${patient} patient`, async (t) => {
+    if (newlyProvisioned) {
+      lockUserByCognitoSub.mock.mockImplementationOnce(async () => undefined);
+      createProfile.mock.mockImplementationOnce(async (claims) => ({
+        ...applicationUser,
+        ...claims,
+      }));
+    }
+    await signIn();
+    assert.equal(createProfile.mock.callCount(), Number(newlyProvisioned));
+    assert.deepEqual(ensurePatientProfile.mock.calls[0]?.arguments, [
+      applicationUser.id,
+    ]);
+    mockReportAccount();
+    mockReportProfile();
+    const token = getCookie("access").value;
+    const rangeStart = "2026-12-17T17:50:00.000Z";
+    const rangeEnd = "2026-12-24T17:50:00.000Z";
+    const warn = t.mock.method(console, "warn", () => {});
+    const error = t.mock.method(console, "error", () => {});
+    const info = t.mock.method(console, "info", () => {});
+    const fetch = t.mock.method(globalThis, "fetch", async () =>
+      Response.json({
+        mode: "DRY_RUN",
+        rangeStart,
+        rangeEnd,
+        writes: 0,
+        messages: 0,
+      }),
+    );
+    process.env.REPORT_API_URL = reportEndpoint;
+
+    const result = await submitGlucoseReport(applicationUser.id, reportDay);
+    assert.deepEqual(result, { status: "dry-run", rangeStart, rangeEnd });
+    assert.equal(fetch.mock.callCount(), 1);
+    const [url, init] = fetch.mock.calls[0].arguments;
+    assert.equal(String(url), reportEndpoint);
+    assert.equal(init?.method, "POST");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("x-dms-cognito-access-token"), token);
+    assert.match(
+      headers.get("authorization") ?? "",
+      /^AWS4-HMAC-SHA256 .*\/us-east-1\/execute-api\/aws4_request, SignedHeaders=[^,]*x-dms-cognito-access-token,/,
+    );
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(Object.keys(body).sort(), ["patientId", "reportId"]);
+    assert.equal(body.patientId, patientProfileId);
+    assert.match(body.reportId, /^[0-9a-f-]{14}8[0-9a-f-]{21}$/);
+    assert.ok(!JSON.stringify(await getSession()).includes(token));
+    assert.equal(warn.mock.callCount(), 0);
+    assert.equal(error.mock.callCount(), 0);
+    assert.equal(info.mock.callCount(), 0);
+  });
+}
+
 test("glucose reports require a current patient session and a valid origin", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () =>
     Response.error(),
@@ -5546,6 +5603,7 @@ function storedReport(
     rangeEnd: { S: "2026-12-24T17:50:00.000Z" },
     createdAt: { S: "2026-12-24T17:50:00.000Z" },
     ...(status === "Ready" && {
+      updatedAt: { S: "2026-12-24T17:51:00.000Z" },
       rowCount: { N: "0" },
       fileKey: { S: readyReportKey },
     }),
@@ -5584,31 +5642,35 @@ test("My Reports requires an enabled patient for listing and downloading", async
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-async function reportGateway(t: import("node:test").TestContext) {
-  const { generateKeyPairSync } = await import("node:crypto");
+async function reportGateway(
+  t: import("node:test").TestContext,
+  newlyProvisioned = false,
+) {
   const { createReportReadHandler } = await import(
     "../../../../aws/dms-report-read/index.mjs"
   );
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   process.env.TASK2_REPORT_READS_ENABLED = "true";
-  process.env.TASK2_ASSERTION_PRIVATE_KEY_B64 = privateKey
-    .export({ type: "pkcs8", format: "der" })
-    .toString("base64");
-  process.env.TASK2_ASSERTION_KEY_ID = "synthetic";
-  process.env.REPORT_API_URL = reportEndpoint;
-  t.after(() => {
-    for (const key of [
-      "TASK2_REPORT_READS_ENABLED",
-      "TASK2_ASSERTION_PRIVATE_KEY_B64",
-      "TASK2_ASSERTION_KEY_ID",
-      "REPORT_API_URL",
-    ])
-      delete process.env[key];
-  });
+  t.after(() => { delete process.env.TASK2_REPORT_READS_ENABLED; });
+  if (newlyProvisioned) {
+    lockUserByCognitoSub.mock.mockImplementationOnce(async () => undefined);
+    createProfile.mock.mockImplementationOnce(async (claims) => ({
+      ...applicationUser,
+      ...claims,
+    }));
+  }
   await signIn();
+  assert.equal(createProfile.mock.callCount(), Number(newlyProvisioned));
   mockReportAccount();
   mockReportProfile();
   const storage = {
+    invoke: mock.fn(async ({ Payload }: { Payload: Uint8Array }) => {
+      assert.deepEqual(JSON.parse(Buffer.from(Payload).toString("utf8")), {
+        operation: "verify-report-ownership.v1",
+        subject: sub,
+        patientId: patientProfileId,
+      });
+      return { StatusCode: 200, Payload: Buffer.from("true") };
+    }),
     query: mock.fn(async (_input: object): Promise<object> => ({ Items: [] })),
     get: mock.fn(
       async (_input: object): Promise<object> => ({ Item: storedReport() }),
@@ -5616,15 +5678,15 @@ async function reportGateway(t: import("node:test").TestContext) {
     head: mock.fn(async (_input: object): Promise<object | null> => ({})),
     sign: mock.fn(async (_input: object) => ({
       url: `https://dms-app-storage.s3.us-east-1.amazonaws.com/${readyReportKey}?X-Amz-Expires=60&X-Amz-Signature=${"0".repeat(64)}&response-cache-control=private%2C+no-store&response-content-disposition=attachment`,
-      expiresAt: "2026-12-24T17:51:00.000Z",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
     })),
   };
   const gateway = createReportReadHandler(storage, {
     TASK2_API_ENABLED: "true",
     APP_ROLE_ARN: "arn:aws:iam::000000000000:role/Synthetic",
-    TASK2_ASSERTION_PUBLIC_KEYS: JSON.stringify({
-      synthetic: publicKey.export({ type: "spki", format: "pem" }),
-    }),
+    REPORT_OWNERSHIP_FUNCTION_ARN: "arn:aws:lambda:us-east-1:000000000000:function:dms-report-export",
+    COGNITO_USER_POOL_ID: config.userPoolId,
+    COGNITO_CLIENT_ID: config.clientId,
   });
   const fetch = t.mock.method(
     globalThis,
@@ -5635,8 +5697,10 @@ async function reportGateway(t: import("node:test").TestContext) {
       assert.equal(target.origin, new URL(reportEndpoint).origin);
       assert.match(
         headers.get("authorization") ?? "",
-        /\/execute-api\/aws4_request/,
+        /\/execute-api\/aws4_request, SignedHeaders=[^,]*x-dms-cognito-access-token/,
       );
+      assert.equal(headers.get("x-dms-cognito-access-token"), getCookie("access").value);
+      assert.equal(headers.has("x-dms-assertion"), false);
       assert.equal(init?.cache, "no-store");
       assert.equal(init?.redirect, "manual");
       const result = await gateway({
@@ -5664,6 +5728,10 @@ async function reportGateway(t: import("node:test").TestContext) {
 
 test("My Reports queries only the session profile and displays all report states", async (t) => {
   const { storage, fetch } = await reportGateway(t);
+  t.after(() => {
+    assert.equal(fetch.mock.callCount(), 1, "gateway fetch calls");
+    assert.equal(storage.invoke.mock.callCount(), 1, "ownership calls");
+  });
   storage.query.mock.mockImplementationOnce(async (input) => {
     assert.deepEqual(input, {
       TableName: "dms-report-requests",
@@ -5698,6 +5766,7 @@ test("My Reports queries only the session profile and displays all report states
   for (const text of [
     "Reporting period",
     "Created",
+    "Generated",
     "<dd>0</dd>",
     "Refresh reports",
     "Next page",
@@ -5707,6 +5776,16 @@ test("My Reports queries only the session profile and displays all report states
   assert.ok(markup.includes(`/api/reports/${readyReportId}/download`));
   assert.doesNotMatch(markup, /task2\/reports\/|X-Amz-Signature/);
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("My Reports lists reports after first sign-in provisions a patient", async (t) => {
+  const { storage } = await reportGateway(t, true);
+  storage.query.mock.mockImplementationOnce(async () => ({ Items: [storedReport()] }));
+  const result = await listMyReports();
+  assert.equal(result.status, "listed");
+  if (result.status === "listed")
+    assert.deepEqual(result.reports.map(({ id }) => id), [readyReportId]);
+  assert.equal(storage.invoke.mock.callCount(), 1);
 });
 
 test("My Reports handles empty results and rejects records or cursors from another patient", async (t) => {
@@ -5796,6 +5875,19 @@ test("My Reports refuses malformed, non-Ready, cross-patient and unrelated repor
   }
   assert.equal(storage.head.mock.callCount(), 0);
   assert.equal(storage.sign.mock.callCount(), 0);
+});
+
+test("My Reports refuses to redirect to an expired presigned URL", async (t) => {
+  const { storage } = await reportGateway(t);
+  storage.sign.mock.mockImplementationOnce(async () => ({
+    url: `https://dms-app-storage.s3.us-east-1.amazonaws.com/${readyReportKey}?X-Amz-Expires=60&X-Amz-Signature=${"0".repeat(64)}`,
+    expiresAt: new Date(Date.now() - 1_000).toISOString(),
+  }));
+  const response = await requestReportDownload();
+  assert.equal(storage.sign.mock.callCount(), 1);
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get("location"), null);
+  assert.doesNotMatch(await response.text(), /X-Amz-|task2\/reports/);
 });
 
 test("My Reports fails closed on DynamoDB denial, S3 denial and missing objects", async (t) => {

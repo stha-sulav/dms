@@ -200,11 +200,39 @@ test("home, login and registration serve HTML, scripts, CSS, images and fonts", 
     assert.match(response.headers.get("content-type") ?? "", type);
     assert.ok((await response.arrayBuffer()).byteLength > 0);
   }
-  const font = html.match(/\/_next\/static\/[\w./%~-]+\.woff2\b/)?.[0];
-  assert.ok(font, "Expected a preloaded Google Fonts asset");
+  const fontUrl = /\/_next\/static\/[\w./%~-]+\.woff2\b/;
+  let font = html.match(fontUrl)?.[0];
+  if (!font) {
+    const stylesheets = new Set(html.match(/\/_next\/static\/[\w./%~-]+\.css\b/g));
+    for (const path of stylesheets) {
+      const stylesheet = await request(path);
+      assert.equal(stylesheet.status, 200);
+      font = (await stylesheet.text()).match(fontUrl)?.[0];
+      if (font) break;
+    }
+  }
+  assert.ok(font, "Expected a local Google Fonts asset");
   const response = await request(font);
   assert.equal(response.status, 200);
   assert.equal(Buffer.from(await response.arrayBuffer()).toString("ascii", 0, 4), "wOF2");
+});
+
+test("standard report route protects signed-out requests", async () => {
+  for (const path of ["/patient/glucose", "/patient/reports"]) {
+    const response = await request(path);
+    if (response.status === 200) {
+      assert.match(await response.text(), /(?:NEXT_REDIRECT;[^;]+;\/login;|;url=\/login[";])/i, path);
+    } else {
+      assert.ok([303, 307, 308].includes(response.status), path);
+      assert.equal(new URL(response.headers.get("location"), origin).pathname, "/login");
+      await response.body?.cancel();
+    }
+  }
+  const download = await request("/api/reports/550e8400-e29b-81d4-a716-446655440004/download");
+  assert.equal(download.status, 401);
+  assert.match(download.headers.get("cache-control") ?? "", /\bno-store\b/);
+  assert.equal(download.headers.get("location"), null);
+  assert.deepEqual(await download.json(), { message: "Sign in to download your report." });
 });
 
 test("signed-out dashboards redirect and protected pages have no fully static records", async () => {

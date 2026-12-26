@@ -19,6 +19,7 @@ import {
   UpdateUserAttributesCommand,
   VerifyUserAttributeCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
+import { CognitoJwtVerifier as ActualCognitoJwtVerifier } from "aws-jwt-verify";
 import { FetchError } from "aws-jwt-verify/error";
 import { SimpleJwksCache as ActualJwksCache } from "aws-jwt-verify/jwk";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -31,9 +32,10 @@ export const config = {
 };
 export const issuer = `https://cognito-idp.us-east-1.amazonaws.com/${config.userPoolId}`;
 const kid = "synthetic-key";
-const { privateKey, publicKey } = generateKeyPairSync("rsa", {
-  modulusLength: 2048,
-});
+// The preload hook and tsx test imports can load this fixture separately.
+const fixtureKey = Symbol.for("dms.session-test.signing-key");
+globalThis[fixtureKey] ??= generateKeyPairSync("rsa", { modulusLength: 2048 });
+const { privateKey, publicKey } = globalThis[fixtureKey];
 const otherKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
 const jwk = {
   ...publicKey.export({ format: "jwk" }),
@@ -53,6 +55,14 @@ export class SimpleJwksCache extends ActualJwksCache {
     super({ fetcher: { fetch: jwksFetch } });
   }
 }
+
+export const CognitoJwtVerifier = {
+  create(properties) {
+    return ActualCognitoJwtVerifier.create(properties, {
+      jwksCache: new SimpleJwksCache(),
+    });
+  },
+};
 
 /** @param {Record<string, unknown>} claims */
 export function signJwt(claims, useOtherKey = false) {
@@ -325,6 +335,8 @@ export function defaultProvider() {
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (
+      (specifier === "aws-jwt-verify" &&
+        context.parentURL?.endsWith("/dms-report-request/patient-authorization.mjs")) ||
       (specifier === "aws-jwt-verify/jwk" &&
         context.parentURL !== import.meta.url) ||
       (specifier === "@aws-sdk/credential-provider-node" &&

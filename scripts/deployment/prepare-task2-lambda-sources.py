@@ -28,7 +28,18 @@ FUNCTIONS = {
         "required-report", [DDB, S3, PRESIGNER], [],
         ["assertions.mjs", "endpoint.mjs", "object-existence.mjs"],
     ),
-    "dms-report-request": ("deferred", [DDB, "@aws-sdk/client-sqs"], [], []),
+    "dms-report-request": (
+        "deferred", [DDB, "@aws-sdk/client-lambda", "@aws-sdk/client-sqs", "aws-jwt-verify"], [], []
+    ),
+}
+
+REPORT_FILES = {
+    "dms-report-request": [
+        "report-job.mjs", "report-ownership.mjs",
+        "dms-report-request/patient-authorization.mjs",
+    ],
+    "dms-report-export": ["report-job.mjs", "report-ownership.mjs", "report-postgres.mjs"],
+    "dms-report-failure": ["report-job.mjs"],
 }
 
 
@@ -76,7 +87,7 @@ def main():
             paths = {
                 "index.mjs": None,
                 f"{name}/index.mjs": f"{name}/index.mjs",
-                "report-patient-scope.mjs": "report-patient-scope.mjs",
+                **{file: file for file in REPORT_FILES[name]},
             }
         paths.update({f"task2-shared/{file}": f"task2-shared/{file}" for file in shared})
         if name in {"dms-report-read", "dms-photo-operations"}:

@@ -1,7 +1,20 @@
+ARG DMS_APP_BUILD_STAGE=build
+ARG DMS_PUBLIC_INPUT_STAGE=public-inputs
+ARG DMS_NPM_INPUT_STAGE=npm-download
+ARG DMS_AL2023_IMAGE=amazonlinux:2023
 FROM node:26.14.0-bookworm-slim AS node-distribution
 
-FROM amazonlinux:2023 AS runtime-base
-RUN dnf install -y libstdc++ libgcc libatomic ca-certificates && dnf clean all
+FROM scratch AS dms-rpm-inputs
+
+FROM ${DMS_AL2023_IMAGE} AS runtime-base
+RUN --mount=type=bind,from=dms-rpm-inputs,target=/rpms \
+    if [ -d /rpms/runtime ]; then \
+        rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-amazon-linux-2023 \
+        && dnf --disablerepo='*' --setopt=localpkg_gpgcheck=1 install -y /rpms/runtime/*.rpm \
+        && rpm -q libstdc++ libgcc libatomic ca-certificates; \
+    else \
+        dnf install -y libstdc++ libgcc libatomic ca-certificates; \
+    fi && dnf clean all
 COPY --from=node-distribution /usr/local/bin/node /usr/local/bin/node
 RUN test "$(node --version)" = v26.14.0
 
@@ -22,15 +35,31 @@ WORKDIR /inputs
 COPY scripts/deployment/aws-build-inputs.mjs ./
 RUN node aws-build-inputs.mjs download
 
-FROM npm-base AS build
+FROM scratch AS retained-public-inputs
+COPY report-release-inputs/ /inputs/.build-inputs/
+
+FROM ${DMS_PUBLIC_INPUT_STAGE} AS selected-public-inputs
+
+FROM scratch AS retained-npm-cache
+COPY report-release-npm-cache/ /npm-cache/
+
+FROM ${DMS_NPM_INPUT_STAGE} AS selected-npm-inputs
+
+FROM npm-base AS build-source
 WORKDIR /app
 COPY package.json package-lock.json ./
-COPY --from=npm-download /npm-cache /npm-cache
+COPY --from=selected-npm-inputs /npm-cache /npm-cache
 RUN --network=none npm ci --include=dev --include=optional --offline --no-audit --no-fund --cache /npm-cache
 COPY next.config.ts tsconfig.json biome.json ./
 COPY src ./src
 COPY aws/task2-shared ./aws/task2-shared
 COPY aws/dms-report-read/index.mjs ./aws/dms-report-read/index.mjs
+COPY aws/dms-report-request/patient-authorization.mjs ./aws/dms-report-request/patient-authorization.mjs
+COPY aws/report-job.mjs aws/report-ownership.mjs ./aws/
+COPY public ./public
+COPY scripts/deployment ./scripts/deployment
+
+FROM build-source AS build
 RUN --network=none node --input-type=module -e '\
     import assert from "node:assert/strict"; \
     import { createReportReadHandler, handler } from "./aws/dms-report-read/index.mjs"; \
@@ -38,8 +67,6 @@ RUN --network=none node --input-type=module -e '\
     for (const fn of [createReportReadHandler, handler, inspectPhoto, photoKeys]) { \
       assert.equal(typeof fn, "function"); \
     }'
-COPY public ./public
-COPY scripts/deployment ./scripts/deployment
 RUN --network=none npm run typecheck \
     && ./node_modules/.bin/biome check --vcs-enabled=false --formatter-enabled=false --assist-enabled=false src/app/api/health/route.ts src/db/database-url.ts src/db/database-url.test.ts src/db/index.ts scripts/deployment/*.mjs package.json
 RUN --network=none node --import tsx --import ./src/features/auth/server/session-test-setup.mjs --test \
@@ -54,20 +81,36 @@ COPY --from=public-inputs /inputs/.build-inputs/fonts ./.build-inputs/fonts
 COPY --from=public-inputs /inputs/.build-inputs/google-fonts.cjs ./.build-inputs/google-fonts.cjs
 RUN --network=none node scripts/deployment/aws-build-inputs.mjs build
 
+FROM build-source AS build-standard-report
+RUN --network=none node --import tsx --import ./src/features/auth/server/session-test-setup.mjs \
+    --test --test-reporter=tap --test-name-pattern='^My Reports' \
+    src/features/auth/server/session.test.ts > /tmp/report-tests.tap || { cat /tmp/report-tests.tap; exit 1; }; \
+    cat /tmp/report-tests.tap && grep -Fx '# pass 8' /tmp/report-tests.tap
+COPY --from=selected-public-inputs /inputs/.build-inputs/fonts ./.build-inputs/fonts
+COPY --from=selected-public-inputs /inputs/.build-inputs/google-fonts.cjs ./.build-inputs/google-fonts.cjs
+RUN --network=none node scripts/deployment/aws-build-inputs.mjs build-standard-report
+
+FROM ${DMS_APP_BUILD_STAGE} AS selected-app-build
+
 FROM runtime-base AS bundle
-RUN dnf install -y zip && dnf clean all
+RUN --mount=type=bind,from=dms-rpm-inputs,target=/rpms \
+    if [ -d /rpms/bundle ]; then \
+        dnf --disablerepo='*' --setopt=localpkg_gpgcheck=1 install -y /rpms/bundle/*.rpm && rpm -q zip; \
+    else \
+        dnf install -y zip; \
+    fi && dnf clean all
 WORKDIR /bundle
-COPY --from=build /app/.next/standalone/ ./
-COPY --from=build /app/.next/static/ ./.next/static/
-COPY --from=build /app/public/ ./public/
-COPY --from=public-inputs /inputs/.build-inputs/us-east-1-bundle.pem ./certificates/us-east-1-bundle.pem
+COPY --from=selected-app-build /app/.next/standalone/ ./
+COPY --from=selected-app-build /app/.next/static/ ./.next/static/
+COPY --from=selected-app-build /app/public/ ./public/
+COPY --from=selected-public-inputs /inputs/.build-inputs/us-east-1-bundle.pem ./certificates/us-east-1-bundle.pem
 # Include the complete Linux Sharp packages even when Next's trace is incomplete.
-COPY --from=build /app/node_modules/sharp/ ./node_modules/sharp/
-COPY --from=build /app/node_modules/@img/sharp-linux-x64/ ./node_modules/@img/sharp-linux-x64/
-COPY --from=build /app/node_modules/@img/sharp-libvips-linux-x64/ ./node_modules/@img/sharp-libvips-linux-x64/
-COPY --from=build /app/node_modules/@img/colour/ ./node_modules/@img/colour/
-COPY --from=build /app/node_modules/detect-libc/ ./node_modules/detect-libc/
-COPY --from=build /app/node_modules/semver/ ./node_modules/semver/
+COPY --from=selected-app-build /app/node_modules/sharp/ ./node_modules/sharp/
+COPY --from=selected-app-build /app/node_modules/@img/sharp-linux-x64/ ./node_modules/@img/sharp-linux-x64/
+COPY --from=selected-app-build /app/node_modules/@img/sharp-libvips-linux-x64/ ./node_modules/@img/sharp-libvips-linux-x64/
+COPY --from=selected-app-build /app/node_modules/@img/colour/ ./node_modules/@img/colour/
+COPY --from=selected-app-build /app/node_modules/detect-libc/ ./node_modules/detect-libc/
+COPY --from=selected-app-build /app/node_modules/semver/ ./node_modules/semver/
 
 FROM bundle AS package-standard
 COPY Procfile /tmp/Procfile
@@ -109,7 +152,12 @@ RUN --network=none tr -d '\r' < /tmp/Procfile > Procfile \
     && sha256sum dms-host-bootstrap.tar.gz > dms-host-bootstrap.tar.gz.sha256
 
 FROM runtime-base AS verify-base
-RUN dnf install -y unzip && dnf clean all
+RUN --mount=type=bind,from=dms-rpm-inputs,target=/rpms \
+    if [ -d /rpms/verify ]; then \
+        dnf --disablerepo='*' --setopt=localpkg_gpgcheck=1 install -y /rpms/verify/*.rpm && rpm -q unzip; \
+    else \
+        dnf install -y unzip; \
+    fi && dnf clean all
 WORKDIR /release
 COPY scripts/deployment/verify-aws-app.mjs /tmp/verify-aws-app.mjs
 COPY scripts/deployment/dashboard-smoke-fixtures.mjs scripts/deployment/verify-authenticated-dashboards.mjs /tmp/
@@ -122,6 +170,17 @@ RUN --network=none cd /out && sha256sum -c dms-app.zip.sha256 \
 USER 1000:1000
 RUN --network=none node /tmp/verify-aws-app.mjs
 RUN --network=none node /tmp/verify-authenticated-dashboards.mjs
+
+FROM verify-base AS verify-standard-report
+COPY --from=package-standard /out/ /out/
+RUN --network=none cd /out && sha256sum -c dms-app.zip.sha256 \
+    && unzip -tq dms-app.zip && unzip -q dms-app.zip -d /release \
+    && chown -hR 1000:1000 /release
+USER 1000:1000
+RUN --network=none node -e 'const a = require("node:assert/strict"); a.equal(process.version, "v26.14.0"); a.equal(process.platform, "linux"); a.equal(process.arch, "x64"); console.log("PASS pinned Node v26.14.0 Linux/amd64");' \
+    && node --test --test-reporter=tap --test-name-pattern='ZIP contains|health responds|serve HTML|standard report route' \
+       /tmp/verify-aws-app.mjs > /tmp/report-smoke.tap || { cat /tmp/report-smoke.tap; exit 1; }; \
+    cat /tmp/report-smoke.tap && grep -Fx '# pass 4' /tmp/report-smoke.tap
 
 FROM verify-base AS verify-protected
 RUN dnf install -y findutils nginx openssl sed systemd util-linux && dnf clean all
@@ -149,6 +208,9 @@ RUN --network=none node /tmp/verify-authenticated-dashboards.mjs
 
 FROM scratch AS artifact-protected
 COPY --from=verify-protected /out/ /
+
+FROM scratch AS artifact-standard-report
+COPY --from=verify-standard-report /out/ /
 
 FROM scratch AS artifact
 COPY --from=verify-standard /out/ /

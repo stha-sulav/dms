@@ -137,9 +137,13 @@ function prepareContext(context, protectedRelease) {
     "task2-shared/object-existence.mjs",
     "task2-shared/photo-image.mjs",
     "dms-report-read/index.mjs",
+    "dms-report-request/patient-authorization.mjs",
+    "report-job.mjs",
+    "report-ownership.mjs",
   ];
   for (const relative of task2Sources) {
-    const [folder, name] = relative.split("/");
+    const folder = dirname(relative);
+    const name = basename(relative);
     const source = join(root, "aws", folder);
     const target = join(context, "aws", folder);
     directory(source);

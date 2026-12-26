@@ -1,7 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
-import { callTask2, checkedObjectUrl, Task2ApiError } from "./task2-api";
+import { callReportRead, checkedObjectUrl, Task2ApiError } from "./task2-api";
 
 export const reportUuid = z
   .uuid()
@@ -15,6 +15,7 @@ const report = z.object({
   rangeStart: time,
   rangeEnd: time,
   createdAt: time,
+  generatedAt: time.optional(),
   rowCount: z.int().nonnegative().optional(),
   canDownload: z.boolean(),
 });
@@ -27,19 +28,28 @@ export type PatientReport = z.infer<typeof report>;
 
 export async function queryPatientReportRecords(
   patientId: string,
+  accessToken: string,
   after?: string,
 ) {
-  return listing.parse(await callTask2("reportList", patientId, { after }));
+  return listing.parse(
+    await callReportRead("reportList", { patientId, after }, accessToken),
+  );
 }
 
 export async function signPatientReportObject(
   patientId: string,
   reportId: string,
+  accessToken: string,
 ) {
   try {
-    const { url } = location.parse(
-      await callTask2("reportDownload", patientId, { reportId }),
+    const { url, expiresAt } = location.parse(
+      await callReportRead(
+        "reportDownload",
+        { patientId, reportId },
+        accessToken,
+      ),
     );
+    if (Date.parse(expiresAt) <= Date.now()) return null;
     return checkedObjectUrl(url, `task2/reports/${patientId}/${reportId}.csv`);
   } catch (error) {
     if (error instanceof Task2ApiError && error.status === 404) return null;

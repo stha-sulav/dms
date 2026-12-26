@@ -207,6 +207,40 @@ export async function getFreshEnabledSession(
   return { status: session.status };
 }
 
+export async function getPatientReportSession(expectedUserId: string) {
+  const session = await getPatientReportAccess();
+  if (session.status !== "allowed" || session.userId !== expectedUserId)
+    return null;
+  return { userId: session.userId, accessToken: session.accessToken };
+}
+
+export async function getPatientReportAccess() {
+  const session = await inspectSession(await cookies(), {});
+  if (session.status === "signed-out")
+    return { status: "unauthenticated" } as const;
+  if (session.status === "renewable") return { status: "renewable" } as const;
+  if (
+    session.status === "unavailable" ||
+    session.status === "database-unavailable" ||
+    session.status === "database-error"
+  )
+    return { status: "unavailable" } as const;
+  if (session.status !== "authenticated") return { status: "forbidden" } as const;
+  if (
+    session.role !== "PATIENT" ||
+    !hasPermission(session.role, "glucose:manage-own")
+  )
+    return {
+      status: "forbidden",
+      dashboardPath: getDashboardPath(session.role),
+    } as const;
+  return {
+    status: "allowed",
+    userId: session.user.id,
+    accessToken: session.accessToken,
+  } as const;
+}
+
 export async function getCognitoProfileEditor(subject: string) {
   if (!cognitoProfileEnabled()) return undefined;
   const session = await inspectSession(await cookies());

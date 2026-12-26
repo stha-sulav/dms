@@ -83,6 +83,14 @@ export async function MyReports({
                   <dd>
                     <UtcTime value={report.createdAt} />
                   </dd>
+                  {report.generatedAt && (
+                    <>
+                      <dt className="font-medium">Generated</dt>
+                      <dd>
+                        <UtcTime value={report.generatedAt} />
+                      </dd>
+                    </>
+                  )}
                   {report.rowCount !== undefined && (
                     <>
                       <dt className="font-medium">Readings</dt>
@@ -91,7 +99,7 @@ export async function MyReports({
                   )}
                 </dl>
               </div>
-              {report.canDownload && (
+              {report.status === "Ready" && report.canDownload && (
                 <a
                   className={buttonVariants({ variant: "outline" })}
                   href={`/api/reports/${report.id}/download`}

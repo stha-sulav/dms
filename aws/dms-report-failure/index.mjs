@@ -1,51 +1,40 @@
-import {
+﻿import {
   DynamoDBClient,
   GetItemCommand,
   UpdateItemCommand,
 } from "@aws-sdk/client-dynamodb";
-import { reportPatientAccess } from "../report-patient-scope.mjs";
+import {
+  isUuid,
+  parseReportJob,
+  str,
+  verifiedJobDigest,
+} from "../report-job.mjs";
 
 const db = new DynamoDBClient({});
-const demoPatient = "demo-patient-04";
-const uuid =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ref = (patientId, reportId) => ({
   TableName: "dms-report-requests",
-  Key: { patientId: { S: patientId }, reportId: { S: reportId } },
+  Key: { patientId: str(patientId), reportId: str(reportId) },
 });
-async function inspect(key, expectedDemo) {
-  let item;
+async function inspect(key) {
   try {
-    ({ Item: item } = await db.send(
+    const { Item } = await db.send(
       new GetItemCommand({ ...key, ConsistentRead: true }),
-    ));
+    );
+    return Item;
   } catch {
     throw Error("Report status lookup failed");
   }
-  const status = item?.status?.S ?? "MISSING";
-  const demo = item?.demo?.BOOL === true;
-  const matchesMode =
-    item !== undefined &&
-    (item.demo?.BOOL === expectedDemo ||
-      (!expectedDemo && item.demo === undefined));
-  return {
-    status,
-    demo,
-    eligible: matchesMode && status === "Processing",
-    matchesMode,
-  };
 }
 export async function handler(event, context) {
   if (event?.dryRun === true && !event.Records) {
-    const { status, demo, eligible } = await inspect(
-      ref(demoPatient, "demo-report-06"),
-      true,
-    );
+    const item = await inspect(ref("demo-patient-04", "demo-report-06"));
+    const status = item?.status?.S ?? "MISSING";
+    const demo = item?.demo?.BOOL === true;
     return {
       mode: "DRY_RUN",
       status,
       demo,
-      eligible,
+      eligible: demo && status === "Processing",
       writes: 0,
     };
   }
@@ -57,50 +46,49 @@ export async function handler(event, context) {
     record.eventSourceARN !== `arn:aws:sqs:us-east-1:${account}:dms-report-dlq`
   )
     throw Error("Expected one report DLQ record");
-  let body;
-  try {
-    body = JSON.parse(record.body);
-  } catch {
-    throw Error("Invalid JSON");
-  }
-  const { patientId, reportId } = body ?? {};
-  if (typeof patientId !== "string" || typeof reportId !== "string")
-    throw Error("Invalid report IDs");
-  const demo =
-    patientId === demoPatient && /^demo-report-[0-9]{2,8}$/.test(reportId);
-  if (!demo && !(uuid.test(patientId) && uuid.test(reportId)))
-    throw Error("Invalid report IDs");
-  if (reportPatientAccess(patientId) !== "allowed")
-    throw Error("Report patient scope denied");
-  const key = ref(patientId, reportId);
-  let result = "Failed";
+
+  const job = parseReportJob(record.body);
+  if (!job || !isUuid(job.patientId) || !isUuid(job.reportId))
+    return { result: "Ignored" };
+  const key = ref(job.patientId, job.reportId);
+  const item = await inspect(key);
+  const digest = verifiedJobDigest(job, item);
+  if (!digest || item.demo?.BOOL === true) return { result: "Ignored" };
+  if (item.status?.S !== "Processing")
+    return { result: `Unchanged ${item.status?.S}` };
+
+  // Enable only when the owner has verified that the DLQ accepts trusted
+  // redrive and that untrusted principals cannot send or invoke this handler.
+  if (process.env.REPORT_DLQ_TERMINAL_ENABLED !== "true")
+    throw Error("Automatic report failure is disabled");
+
   try {
     await db.send(
       new UpdateItemCommand({
         ...key,
-        ConditionExpression: `#s = :processing AND ${
-          demo ? "#d = :mode" : "(#d = :mode OR attribute_not_exists(#d))"
-        }`,
+        ConditionExpression:
+          "#s=:processing AND (#d=:mode OR attribute_not_exists(#d)) AND authorizationDigest=:digest",
         UpdateExpression:
-          "SET #s = :failed, failureReason = :reason, updatedAt = :now, failedAt = :now",
+          "SET #s=:failed, failureReason=:reason, updatedAt=:now, failedAt=:now",
         ExpressionAttributeNames: { "#s": "status", "#d": "demo" },
         ExpressionAttributeValues: {
-          ":processing": { S: "Processing" },
-          ":mode": { BOOL: demo },
-          ":failed": { S: "Failed" },
-          ":reason": { S: "EXPORT_RETRIES_EXHAUSTED" },
-          ":now": { S: new Date().toISOString() },
+          ":processing": str("Processing"),
+          ":mode": { BOOL: false },
+          ":digest": str(digest),
+          ":failed": str("Failed"),
+          ":reason": str("EXPORT_RETRIES_EXHAUSTED"),
+          ":now": str(new Date().toISOString()),
         },
       }),
     );
   } catch (error) {
     if (error.name !== "ConditionalCheckFailedException")
       throw Error("Report failure update failed");
-    const current = await inspect(key, demo);
-    if (!current.matchesMode || !["Ready", "Failed"].includes(current.status))
-      throw Error("Unexpected request state");
-    result = `Unchanged ${current.status}`;
+    const current = await inspect(key);
+    if (!verifiedJobDigest(job, current)) return { result: "Ignored" };
+    if (["Ready", "Failed"].includes(current.status?.S))
+      return { result: `Unchanged ${current.status.S}` };
+    throw Error("Unexpected request state");
   }
-  console.info({ messageId: record.messageId, result });
-  return { result };
+  return { result: "Failed" };
 }

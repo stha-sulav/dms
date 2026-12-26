@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { hasActionOrigin } from "@/features/auth/server/auth-action-origin";
-import { getPermissionAccess } from "@/features/authorization/server/authorization";
+import { getPatientReportSession } from "@/features/auth/server/session";
 import { readPatientProfileId } from "@/features/patients/server/patient-profile-repository";
 import { requestReport } from "@/server/aws/report-api-client";
 import { reportServerError } from "@/server/report-server-error";
@@ -39,8 +39,12 @@ function dailyReportId(patientId: string, utcDay: string) {
 async function sendReport(
   patientId: string,
   reportId: string,
+  accessToken: string,
 ): Promise<GlucoseReportState> {
-  const result = await requestReport({ patientId, reportId }).catch(() => null);
+  const result = await requestReport(
+    { patientId, reportId },
+    accessToken,
+  ).catch(() => null);
   if (
     !result ||
     (result.status === "request-error" && result.outcome === "unknown")
@@ -83,18 +87,13 @@ export async function submitGlucoseReport(
   utcDay: string,
 ): Promise<GlucoseReportState> {
   let patientId: string | undefined;
+  let accessToken: string;
   try {
     if (!(await hasActionOrigin())) return accessError;
-    const access = await getPermissionAccess("glucose:manage-own", {
-      requireEnabled: true,
-    });
-    if (
-      access.status !== "allowed" ||
-      access.role !== "PATIENT" ||
-      access.user.id !== expectedUserId
-    )
-      return accessError;
-    patientId = await readPatientProfileId(access.user.id);
+    const session = await getPatientReportSession(expectedUserId);
+    if (!session) return accessError;
+    patientId = await readPatientProfileId(session.userId);
+    accessToken = session.accessToken;
   } catch (error) {
     reportServerError("Verify glucose report access failed", error);
     return accessError;
@@ -107,12 +106,12 @@ export async function submitGlucoseReport(
     };
 
   // This UTC day scopes idempotency. The request Lambda freezes the actual
-  // reporting interval at acceptance using the existing two-field contract.
+  // reporting interval when it first accepts the request.
   const reportId = dailyReportId(patientId, utcDay);
   const pending = inFlight.get(reportId);
   if (pending) return pending;
 
-  const request = sendReport(patientId, reportId);
+  const request = sendReport(patientId, reportId, accessToken);
   inFlight.set(reportId, request);
   try {
     return await request;

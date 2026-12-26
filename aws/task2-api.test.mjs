@@ -3,7 +3,6 @@ import { generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
 import sharp from "sharp";
 import { createPhotoOperationsHandler } from "./dms-photo-operations/index.mjs";
-import { createReportReadHandler } from "./dms-report-read/index.mjs";
 import {
   routes,
   sha256,
@@ -20,7 +19,6 @@ const publicKeys = {
 const owner = "550e8400-e29b-41d4-a716-446655440001";
 const otherOwner = "550e8400-e29b-41d4-a716-446655440002";
 const uploadId = "550e8400-e29b-41d4-a716-446655440003";
-const reportId = "550e8400-e29b-81d4-a716-446655440004";
 const settings = {
   TASK2_API_ENABLED: "true",
   APP_ROLE_ARN: "arn:aws:iam::000000000000:role/lab/TestWeb",
@@ -82,49 +80,6 @@ test("assertions require the expected key, owner, audience, operation, exact byt
   assert.throws(() => sign(path, "{}", { owner: "invalid" }));
 });
 
-test("gateway routes reject the wrong principal, disabled processing, wrong paths, and tampered bodies", async () => {
-  const denied = () => {
-    throw new Error("unexpected call");
-  };
-  const handler = createReportReadHandler({ query: denied }, settings);
-  const good = event(routes.reportList, {});
-  assert.equal(
-    (await handler({ ...good, rawPath: routes.reportDownload })).statusCode,
-    404,
-  );
-  assert.equal(
-    (await handler({ ...good, body: '{ "after": "spoof" }' })).statusCode,
-    403,
-  );
-  assert.equal(
-    (await handler({ ...good, requestContext: { http: { method: "POST" } } }))
-      .statusCode,
-    403,
-  );
-  assert.equal(
-    (await createReportReadHandler({ query: denied }, {})(good)).statusCode,
-    503,
-  );
-});
-
-const wrapped = (S) => ({ S });
-function row(
-  patientId,
-  id,
-  status = "Ready",
-  fileKey = `task2/reports/${patientId}/${id}.csv`,
-) {
-  return {
-    patientId: wrapped(patientId),
-    reportId: wrapped(id),
-    status: wrapped(status),
-    fileKey: wrapped(fileKey),
-    rangeStart: wrapped("2026-12-17T17:00:00Z"),
-    rangeEnd: wrapped("2026-12-24T17:00:00Z"),
-    createdAt: wrapped("2026-12-24T17:00:00Z"),
-  };
-}
-
 const bucket = "dms-app-storage";
 const s3Error = (httpStatusCode) => ({ $metadata: { httpStatusCode } });
 const listing = (keys, IsTruncated = false) => ({
@@ -140,15 +95,6 @@ const version = "fixture-1";
 const keys = photoKeys(owner, uploadId, photoInput.format);
 
 for (const route of [
-  {
-    path: routes.reportDownload,
-    input: { reportId },
-    key: `task2/reports/${owner}/${reportId}.csv`,
-    create: createReportReadHandler,
-    metadata: {},
-    missing: 404,
-    signs: true,
-  },
   {
     path: routes.photoStage,
     input: { ...photoInput, sha256: digest },
@@ -192,7 +138,6 @@ for (const route of [
     const headInput = { Bucket: bucket, Key: route.key };
     const handler = route.create(
       {
-        get: () => ({ Item: row(owner, reportId) }),
         head(input) {
           calls.push(["HEAD", input]);
           if (headStatus !== 200) throw s3Error(headStatus);
@@ -275,78 +220,6 @@ for (const route of [
     }
   });
 }
-
-test("report reads use the asserted partition and sign only an exact owned Ready CSV", async () => {
-  let stored = row(owner, reportId);
-  let headed = 0;
-  let signed = 0;
-  const handler = createReportReadHandler(
-    {
-      query(input) {
-        const patient = input.ExpressionAttributeValues[":owner"].S;
-        return { Items: [row(patient, reportId)] };
-      },
-      get(input) {
-        return { Item: input.Key.patientId.S === owner ? stored : undefined };
-      },
-      head(input) {
-        headed++;
-        assert.deepEqual(input, {
-          Bucket: "dms-app-storage",
-          Key: `task2/reports/${owner}/${reportId}.csv`,
-        });
-        return {};
-      },
-      sign() {
-        signed++;
-        return { url: "synthetic" };
-      },
-    },
-    settings,
-  );
-  for (const patient of [owner, otherOwner]) {
-    const result = await handler(
-      event(routes.reportList, {}, { owner: patient }),
-    );
-    assert.deepEqual(
-      JSON.parse(result.body).reports.map(({ id, status }) => [id, status]),
-      [[reportId, "Ready"]],
-    );
-  }
-  assert.equal(
-    (
-      await handler(
-        event(routes.reportList, { patientId: owner }, { owner: otherOwner }),
-      )
-    ).statusCode,
-    400,
-  );
-  assert.equal(
-    (
-      await handler(
-        event(routes.reportDownload, { reportId }, { owner: otherOwner }),
-      )
-    ).statusCode,
-    404,
-  );
-  assert.equal(
-    (await handler(event(routes.reportDownload, { reportId }))).statusCode,
-    200,
-  );
-  for (const invalid of [
-    row(otherOwner, reportId),
-    row(owner, reportId, "Processing"),
-    row(owner, reportId, "Ready", "profile-photos/other.webp"),
-  ]) {
-    stored = invalid;
-    assert.equal(
-      (await handler(event(routes.reportDownload, { reportId }))).statusCode,
-      404,
-    );
-  }
-  assert.equal(headed, 1);
-  assert.equal(signed, 1);
-});
 
 test("photo staging is write-once and reconciles an ambiguous response by digest and owner", async () => {
   const etag = "a".repeat(32);

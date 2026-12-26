@@ -10,7 +10,8 @@ import {
 import { reportGatewayOrigin } from "../config/report-config";
 
 const credentials = defaultProvider();
-type Operation = keyof typeof routes;
+type ReportOperation = "reportList" | "reportDownload";
+type PhotoOperation = Exclude<keyof typeof routes, ReportOperation>;
 
 export class Task2ApiError extends Error {
   constructor(readonly status: number) {
@@ -20,6 +21,8 @@ export class Task2ApiError extends Error {
 
 export const reportReadsEnabled = () =>
   process.env.TASK2_REPORT_READS_ENABLED === "true";
+export const reportEmailPreferencesEnabled = () =>
+  process.env.TASK2_REPORT_EMAIL_PREFERENCES_ENABLED === "true";
 // Keep reading committed photos when writes are rolled back.
 export const asyncPhotoStateEnabled = () =>
   process.env.TASK2_PHOTO_STATE_ENABLED === "true";
@@ -27,17 +30,14 @@ export const asyncPhotoWritesEnabled = () =>
   asyncPhotoStateEnabled() && process.env.TASK2_ASYNC_PHOTOS_ENABLED === "true";
 
 export async function callTask2(
-  operation: Operation,
+  operation: PhotoOperation,
   owner: string,
   input: object,
 ): Promise<unknown> {
-  const reports = operation === "reportList" || operation === "reportDownload";
   if (
-    !(reports
-      ? reportReadsEnabled()
-      : operation === "photoRead"
-        ? asyncPhotoStateEnabled()
-        : asyncPhotoWritesEnabled())
+    !(operation === "photoRead"
+      ? asyncPhotoStateEnabled()
+      : asyncPhotoWritesEnabled())
   )
     throw new Task2ApiError(503);
   const region = process.env.AWS_REGION;
@@ -53,11 +53,69 @@ export async function callTask2(
   const assertion = signAssertion({
     privateKey,
     kid,
-    audience: reports ? "report-read" : "photo-operations",
+    audience: "photo-operations",
     path: url.pathname,
     owner,
     body,
   });
+  return signedPost(
+    url,
+    region,
+    body,
+    { "x-dms-assertion": assertion },
+    12_000,
+  );
+}
+
+export async function callReportRead(
+  operation: ReportOperation,
+  input: object,
+  accessToken: string,
+) {
+  const region = process.env.AWS_REGION;
+  if (!reportReadsEnabled() || region !== "us-east-1" || !accessToken)
+    throw new Task2ApiError(503);
+  return signedPost(
+    new URL(routes[operation], reportGatewayOrigin),
+    region,
+    JSON.stringify(input),
+    { "x-dms-cognito-access-token": accessToken },
+    25_000,
+  );
+}
+
+export async function callReportEmailPreferences(
+  patientId: string,
+  accessToken: string,
+  action: "status" | "enable" | "disable",
+): Promise<unknown> {
+  const region = process.env.AWS_REGION;
+  if (
+    !reportEmailPreferencesEnabled() ||
+    region !== "us-east-1" ||
+    !accessToken
+  )
+    throw new Task2ApiError(503);
+  return signedPost(
+    new URL("/report-email/preferences", reportGatewayOrigin),
+    region,
+    JSON.stringify({
+      patientId,
+      action,
+      ...(action === "enable" && { consent: true }),
+    }),
+    { "x-dms-cognito-access-token": accessToken },
+    25_000,
+  );
+}
+
+async function signedPost(
+  url: URL,
+  region: string,
+  body: string,
+  headers: Record<string, string>,
+  timeout: number,
+): Promise<unknown> {
   const signed = await new SignatureV4({
     credentials,
     region,
@@ -71,7 +129,7 @@ export async function callTask2(
     headers: {
       host: url.host,
       "content-type": "application/json",
-      "x-dms-assertion": assertion,
+      ...headers,
     },
     body,
   });
@@ -81,7 +139,7 @@ export async function callTask2(
     body,
     cache: "no-store",
     redirect: "manual",
-    signal: AbortSignal.timeout(12_000),
+    signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});

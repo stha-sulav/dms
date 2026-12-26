@@ -11,8 +11,17 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
-import pg from "pg";
-import { reportPatientAccess } from "../report-patient-scope.mjs";
+import {
+  isUuid,
+  parseReportJob,
+  str,
+  verifiedJobDigest,
+} from "../report-job.mjs";
+import {
+  isCognitoSubject,
+  VERIFY_REPORT_OWNERSHIP,
+} from "../report-ownership.mjs";
+import { withReportPostgres } from "../report-postgres.mjs";
 
 const db = new DynamoDBClient({}),
   s3 = new S3Client({});
@@ -21,8 +30,6 @@ const table = "dms-report-requests",
 const owner = "demo-patient-04",
   start = "2026-12-13T00:00:00Z",
   end = "2026-12-20T00:00:00Z";
-const uuid =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const demoSql = `
 WITH samples(patient_id,measured_at,glucose_mg_dl,context) AS (VALUES
  ('demo-patient-04',timestamptz '2026-12-12 23:59:59+00',99,'RANDOM'),
@@ -37,6 +44,38 @@ const liveSql = `
  SELECT measured_at,glucose_mg_dl,context FROM glucose_readings
  WHERE patient_id=$1::uuid AND measured_at >= $2::timestamptz AND measured_at < $3::timestamptz
  ORDER BY measured_at ASC, id ASC`;
+const ownershipSql = `
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.users AS u
+    JOIN public.patient_profiles AS p ON p.user_id = u.id
+    WHERE u.cognito_sub = $1::uuid AND p.id = $2::uuid
+  ) AS authorized`;
+
+async function verifyOwnership(event) {
+  const { operation, subject, patientId } = event;
+  if (
+    Array.isArray(event) ||
+    operation !== VERIFY_REPORT_OWNERSHIP ||
+    !Object.hasOwn(event, "subject") ||
+    !Object.hasOwn(event, "patientId") ||
+    Object.keys(event).length !== 3 ||
+    !isCognitoSubject(subject) ||
+    !isUuid(patientId)
+  )
+    throw Error("Invalid report ownership event");
+
+  try {
+    return await withReportPostgres(async (client) => {
+      const { rows } = await client.query(ownershipSql, [subject, patientId]);
+      if (rows.length !== 1 || typeof rows[0]?.authorized !== "boolean")
+        throw Error("Invalid database ownership result");
+      return rows[0].authorized;
+    });
+  } catch {
+    throw Error("Report ownership lookup failed");
+  }
+}
 
 function csvField(value) {
   const text = String(value);
@@ -64,27 +103,6 @@ async function query(client, sql, patientId, a, b) {
   )
     throw Error("Expected seven UTC days");
   return (await client.query(sql, [patientId, a, b])).rows;
-}
-async function connect(run) {
-  const e = process.env;
-  for (const k of ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"])
-    if (!e[k]) throw Error(`Missing ${k}`);
-  const client = new pg.Client({
-    host: e.DB_HOST,
-    port: Number(e.DB_PORT),
-    database: e.DB_NAME,
-    user: e.DB_USER,
-    password: e.DB_PASSWORD,
-    ssl: { rejectUnauthorized: true },
-    connectionTimeoutMillis: 6000,
-    statement_timeout: 5000,
-  });
-  try {
-    await client.connect();
-    return await run(client);
-  } finally {
-    await client.end().catch(() => {});
-  }
 }
 async function dry(client) {
   const rows = await query(client, demoSql, owner, start, end);
@@ -117,14 +135,9 @@ async function processRecord(record, ctx) {
       `arn:aws:sqs:us-east-1:${account}:dms-report-queue`
   )
     throw Error("Unexpected queue");
-  const { patientId, reportId } = JSON.parse(record.body) ?? {};
-  if (typeof patientId !== "string" || typeof reportId !== "string")
-    throw Error("Invalid report IDs");
-  const demo = patientId === owner && /^demo-report-[0-9]{2,8}$/.test(reportId);
-  if (!demo && !(uuid.test(patientId) && uuid.test(reportId)))
-    throw Error("Invalid report IDs");
-  if (reportPatientAccess(patientId) !== "allowed")
-    throw Error("Report patient scope denied");
+  const job = parseReportJob(record.body);
+  if (!job || !isUuid(job.patientId) || !isUuid(job.reportId)) return;
+  const { patientId, reportId } = job;
   const ref = {
     TableName: table,
     Key: { patientId: { S: patientId }, reportId: { S: reportId } },
@@ -132,13 +145,13 @@ async function processRecord(record, ctx) {
   const { Item: i } = await db.send(
     new GetItemCommand({ ...ref, ConsistentRead: true }),
   );
-  if (!i || !matchesMode(i, demo)) throw Error("Unexpected report mode");
-  if (i.status?.S === "Ready" || i.status?.S === "Failed") return;
-  if (i.status?.S !== "Processing") throw Error("Expected Processing request");
+  const digest = verifiedJobDigest(job, i);
+  if (!digest || !isLive(i) || i.status?.S !== "Processing") return;
+  if (!(await confirmDispatch(ref, i, digest))) return;
   const a = i.rangeStart?.S,
     b = i.rangeEnd?.S;
-  const rows = await connect((c) =>
-    query(c, demo ? demoSql : liveSql, patientId, a, b),
+  const rows = await withReportPostgres((client) =>
+    query(client, liveSql, patientId, a, b),
   );
   const Body = csv(rows),
     hash = createHash("sha256").update(Body).digest("hex");
@@ -165,15 +178,16 @@ async function processRecord(record, ctx) {
     await db.send(
       new UpdateItemCommand({
         ...ref,
-        ConditionExpression: `#s=:p AND rangeStart=:a AND rangeEnd=:b AND ${
-          demo ? "#d=:mode" : "(#d=:mode OR attribute_not_exists(#d))"
-        }`,
+        ConditionExpression:
+          "#s=:p AND rangeStart=:a AND rangeEnd=:b AND (#d=:mode OR attribute_not_exists(#d)) AND authorizationDigest=:digest AND dispatch=:sent",
         UpdateExpression: "SET #s=:r, fileKey=:k, rowCount=:n, updatedAt=:t",
         ExpressionAttributeNames: { "#s": "status", "#d": "demo" },
         ExpressionAttributeValues: {
           ":p": { S: "Processing" },
           ":r": { S: "Ready" },
-          ":mode": { BOOL: demo },
+          ":mode": { BOOL: false },
+          ":digest": str(digest),
+          ":sent": str("Sent"),
           ":a": { S: a },
           ":b": { S: b },
           ":k": { S: obj.Key },
@@ -187,7 +201,8 @@ async function processRecord(record, ctx) {
     const current = (
       await db.send(new GetItemCommand({ ...ref, ConsistentRead: true }))
     ).Item;
-    if (!current || !matchesMode(current, demo)) throw err;
+    if (!current || !isLive(current)) throw err;
+    if (!verifiedJobDigest(job, current)) return;
     if (current.status?.S === "Failed") return;
     if (current.status?.S !== "Ready" || current.fileKey?.S !== obj.Key)
       throw err;
@@ -199,13 +214,50 @@ async function processRecord(record, ctx) {
   });
 }
 
-function matchesMode(item, demo) {
-  return item.demo?.BOOL === demo || (!demo && item.demo === undefined);
+function isLive(item) {
+  return item.demo === undefined || item.demo.BOOL === false;
+}
+
+async function confirmDispatch(ref, item, digest) {
+  if (item.dispatch?.S === "Sent") return true;
+  if (!["Pending", "Unknown"].includes(item.dispatch?.S)) return false;
+  try {
+    await db.send(
+      new UpdateItemCommand({
+        ...ref,
+        ConditionExpression:
+          "#s=:processing AND authorizationDigest=:digest AND dispatch IN (:pending, :unknown)",
+        UpdateExpression: "SET dispatch=:sent, updatedAt=:now",
+        ExpressionAttributeNames: { "#s": "status" },
+        ExpressionAttributeValues: {
+          ":processing": str("Processing"),
+          ":digest": str(digest),
+          ":pending": str("Pending"),
+          ":unknown": str("Unknown"),
+          ":sent": str("Sent"),
+          ":now": str(new Date().toISOString()),
+        },
+      }),
+    );
+    return true;
+  } catch (error) {
+    if (error.name !== "ConditionalCheckFailedException") throw error;
+    const { Item } = await db.send(
+      new GetItemCommand({ ...ref, ConsistentRead: true }),
+    );
+    return (
+      Item?.status?.S === "Processing" &&
+      Item.authorizationDigest?.S === digest &&
+      Item.dispatch?.S === "Sent" &&
+      isLive(Item)
+    );
+  }
 }
 
 export async function handler(event, ctx) {
+  if (event && Object.hasOwn(event, "operation")) return verifyOwnership(event);
   if (event?.dryRun === true && !event.Records) {
-    return connect(dry).catch(() => {
+    return withReportPostgres(dry).catch(() => {
       throw Error("Demo export failed");
     });
   }

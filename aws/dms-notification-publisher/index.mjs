@@ -1,3 +1,11 @@
+import { randomUUID } from "node:crypto";
+import { handleEmailPreferences } from "./email-enrollment.mjs";
+import {
+  createEmailServices,
+  emailIdentityBudgetMs,
+  emailRequestTimeoutMs,
+} from "./email-services.mjs";
+
 const table = "dms-report-requests";
 const email = {
   Subject: "DMS report notification (demo)",
@@ -59,6 +67,21 @@ function sample(status) {
   };
 }
 export async function handler(event, context) {
+  if (event?.requestContext || event?.routeKey) {
+    return handleEmailPreferences(event, process.env, () => {
+      const match = /^arn:aws:lambda:([a-z0-9-]+):(\d{12}):function:/.exec(
+        context?.invokedFunctionArn ?? "",
+      );
+      if (!match) throw new Error("Invalid publisher context");
+      return createEmailServices(match[1], match[2], process.env);
+    });
+  }
+  if (
+    event?.source !== undefined ||
+    event?.["detail-type"] !== undefined ||
+    event?.resources !== undefined
+  )
+    return reconcileEmail(event, context, process.env);
   if (event?.dryRun === true && !event.Records)
     return {
       mode: "DRY_RUN",
@@ -207,4 +230,257 @@ export async function handler(event, context) {
     }
   }
   return { published };
+}
+
+const reportEmail = {
+  Subject: "Your DMS report is ready",
+  Message:
+    "Sign in to the Diabetes Management System and open My Reports to view your report.",
+};
+const emailCheckpoint = {
+  patientId: { S: "notification-email-reconciliation" },
+  reportId: { S: "report-ready" },
+};
+const requestTimeoutMs = emailRequestTimeoutMs;
+const emailLeaseMs = 60000;
+const maxScanPages = 10;
+const maxScanPageSize = 10;
+function validateEmailSchedule(event, context, ruleArn) {
+  const rule = /^arn:aws:events:([a-z0-9-]+):(\d{12}):rule\/[\w.-]+$/.exec(
+    ruleArn ?? "",
+  );
+  if (
+    !rule ||
+    !context?.invokedFunctionArn?.startsWith(
+      `arn:aws:lambda:${rule[1]}:${rule[2]}:function:`,
+    ) ||
+    event.version !== "0" ||
+    event.source !== "aws.events" ||
+    event["detail-type"] !== "Scheduled Event" ||
+    event.region !== rule[1] ||
+    event.account !== rule[2] ||
+    !Array.isArray(event.resources) ||
+    event.resources.length !== 1 ||
+    event.resources[0] !== ruleArn ||
+    !event.detail ||
+    typeof event.detail !== "object" ||
+    Array.isArray(event.detail) ||
+    Object.keys(event.detail).length !== 0 ||
+    Object.hasOwn(event, "Records")
+  )
+    throw new Error("Invalid report email schedule event");
+  return { region: rule[1], account: rule[2] };
+}
+
+function emailReady(item, patientId, reportId, cutoff) {
+  return (
+    typeof patientId === "string" &&
+    uuid.test(patientId) &&
+    typeof reportId === "string" &&
+    uuid.test(reportId) &&
+    item?.patientId?.S === patientId &&
+    item.reportId?.S === reportId &&
+    item.status?.S === "Ready" &&
+    (item.demo === undefined || item.demo?.BOOL === false) &&
+    item.sns_scheduledEmailId === undefined &&
+    item.fileKey?.S === `task2/reports/${patientId}/${reportId}.csv` &&
+    canonicalTime(item.updatedAt?.S) &&
+    item.updatedAt.S > cutoff
+  );
+}
+
+function canonicalTime(value) {
+  return (
+    typeof value === "string" &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value
+  );
+}
+
+async function publishEnrolledEmail(store, sns, registry, key, row, recipient) {
+  const now = Date.now();
+  const expiry = now + emailLeaseMs;
+  const owner = { S: randomUUID() };
+  try {
+    await store.update(key, {
+      ConditionExpression:
+        "#status = :ready AND #file = :file AND updatedAt = :at AND (attribute_not_exists(demo) OR demo = :no) AND attribute_not_exists(sns_scheduledEmailId) AND (attribute_not_exists(sns_scheduledEmailLease) OR sns_scheduledEmailLease < :now)",
+      UpdateExpression:
+        "SET sns_scheduledEmailLease = :expiry, sns_scheduledEmailOwner = :owner",
+      ExpressionAttributeNames: { "#status": "status", "#file": "fileKey" },
+      ExpressionAttributeValues: {
+        ":ready": { S: "Ready" },
+        ":file": row.fileKey,
+        ":at": row.updatedAt,
+        ":no": { BOOL: false },
+        ":now": { N: String(now) },
+        ":expiry": { N: String(expiry) },
+        ":owner": owner,
+      },
+    });
+  } catch (error) {
+    if (error.name === "ConditionalCheckFailedException") return false;
+    throw error;
+  }
+
+  if (!(await registry.current(key.patientId.S, recipient))) return false;
+  if (Date.now() + 2 * requestTimeoutMs >= expiry)
+    throw new Error("Email lease expired");
+  // Let the bounded lease expire on errors, including ambiguous SNS acceptance.
+  const { MessageId } = await sns.publish({
+    TopicArn: recipient.topicArn,
+    ...reportEmail,
+  });
+  if (typeof MessageId !== "string" || !MessageId)
+    throw new Error("SNS returned no message ID");
+  await store.update(key, {
+    ConditionExpression:
+      "sns_scheduledEmailOwner = :owner AND attribute_not_exists(sns_scheduledEmailId)",
+    UpdateExpression:
+      "SET sns_scheduledEmailId = :id REMOVE sns_scheduledEmailLease, sns_scheduledEmailOwner",
+    ExpressionAttributeValues: { ":owner": owner, ":id": { S: MessageId } },
+  });
+  return true;
+}
+
+async function reconcileEmail(event, context, env) {
+  const { region, account } = validateEmailSchedule(
+    event,
+    context,
+    env.REPORT_EMAIL_RULE_ARN,
+  );
+  if (
+    env.ENABLE_SCHEDULED_EMAIL_WRITES !== "true" ||
+    env.ENABLE_REPORT_EMAIL_ENROLLMENT !== "true"
+  )
+    return { mode: "EMAIL_DISABLED" };
+  const cutoff = env.REPORT_EMAIL_CUTOFF;
+  if (
+    !canonicalTime(cutoff) ||
+    typeof context.getRemainingTimeInMillis !== "function"
+  )
+    throw new Error("Invalid report email schedule configuration");
+  const { store, sns, enrollment, close } = await createEmailServices(
+    region,
+    account,
+    env,
+  );
+
+  let stage = "checkpoint";
+  try {
+    const checkpoint = await store.get(emailCheckpoint);
+    let revision = checkpoint?.revision?.S;
+    let cursor =
+      checkpoint?.cutoff?.S === cutoff ? checkpoint.cursor?.M : undefined;
+    const totals = { pages: 0, published: 0, failed: 0 };
+    let state = "continued";
+    while (totals.pages < maxScanPages) {
+      // Reserve time for scanning and checkpointing, plus identity and delivery calls.
+      const limit = Math.min(
+        maxScanPageSize,
+        Math.floor(
+          (context.getRemainingTimeInMillis() - 2 * requestTimeoutMs - 2000) /
+            (8 * requestTimeoutMs + emailIdentityBudgetMs),
+        ),
+      );
+      if (limit < 1) {
+        if (totals.pages === 0) {
+          stage = "time budget";
+          throw new Error();
+        }
+        break;
+      }
+      stage = "scan";
+      const page = await store.scan({
+        ExclusiveStartKey: cursor,
+        Limit: limit,
+        ProjectionExpression:
+          "patientId, reportId, #status, demo, #file, updatedAt, sns_scheduledEmailId",
+        FilterExpression:
+          "#status = :ready AND updatedAt > :cutoff AND (attribute_not_exists(demo) OR demo = :no) AND attribute_not_exists(sns_scheduledEmailId)",
+        ExpressionAttributeNames: { "#status": "status", "#file": "fileKey" },
+        ExpressionAttributeValues: {
+          ":ready": { S: "Ready" },
+          ":cutoff": { S: cutoff },
+          ":no": { BOOL: false },
+        },
+      });
+      for (const item of page.Items ?? []) {
+        const patientId = item.patientId?.S;
+        const reportId = item.reportId?.S;
+        if (!emailReady(item, patientId, reportId, cutoff)) continue;
+        const key = { patientId: item.patientId, reportId: item.reportId };
+        try {
+          const row = await store.get(key);
+          if (!emailReady(row, patientId, reportId, cutoff)) continue;
+          const recipient = await enrollment.recipient(
+            patientId,
+            row.updatedAt.S,
+          );
+          if (
+            recipient &&
+            (await publishEnrolledEmail(
+              store,
+              sns,
+              enrollment,
+              key,
+              row,
+              recipient,
+            ))
+          )
+            totals.published++;
+        } catch {
+          totals.failed++;
+        }
+      }
+
+      stage = "checkpoint";
+      cursor = Object.keys(page.LastEvaluatedKey ?? {}).length
+        ? page.LastEvaluatedKey
+        : undefined;
+      const next = randomUUID();
+      try {
+        await store.update(emailCheckpoint, {
+          ConditionExpression: revision
+            ? "#revision = :previous"
+            : "attribute_not_exists(#revision)",
+          UpdateExpression: cursor
+            ? "SET #revision = :next, #cutoff = :cutoff, #cursor = :cursor"
+            : "SET #revision = :next, #cutoff = :cutoff REMOVE #cursor",
+          ExpressionAttributeNames: {
+            "#revision": "revision",
+            "#cutoff": "cutoff",
+            "#cursor": "cursor",
+          },
+          ExpressionAttributeValues: {
+            ":next": { S: next },
+            ":cutoff": { S: cutoff },
+            ...(revision && { ":previous": { S: revision } }),
+            ...(cursor && { ":cursor": { M: cursor } }),
+          },
+        });
+      } catch (error) {
+        if (error.name !== "ConditionalCheckFailedException") throw error;
+        state = "overlap";
+        break;
+      }
+      totals.pages++;
+      revision = next;
+      if (!cursor) {
+        state = "complete";
+        break;
+      }
+    }
+    const result = { mode: "SCHEDULED_EMAIL", state, ...totals };
+    console.info(result);
+    if (totals.failed) {
+      stage = "delivery";
+      throw new Error();
+    }
+    return result;
+  } catch {
+    throw new Error(`Scheduled report email failed at ${stage}`);
+  } finally {
+    close();
+  }
 }

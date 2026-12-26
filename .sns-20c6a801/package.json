@@ -1,0 +1,10 @@
+{
+  "name": "dms-notification-publisher-lambda",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "3.922.0",
+    "@aws-sdk/client-sns": "3.922.0"
+  }
+}

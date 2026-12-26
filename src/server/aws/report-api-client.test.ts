@@ -113,7 +113,7 @@ test("signs the exact JSON POST with SigV4 and the temporary session token", asy
     Response.json(dryRun),
   );
 
-  assert.deepEqual(await requestReport(request), {
+  assert.deepEqual(await requestReport(request, "synthetic.access.token"), {
     status: "dry-run",
     report: dryRun,
   });
@@ -127,6 +127,10 @@ test("signs the exact JSON POST with SigV4 and the temporary session token", asy
   assert.equal(init?.body, body);
   const headers = new Headers(init?.headers);
   assert.equal(headers.get("content-type"), "application/json");
+  assert.equal(
+    headers.get("x-dms-cognito-access-token"),
+    "synthetic.access.token",
+  );
   assert.equal(headers.get("host"), new URL(endpoint).host);
   assert.equal(
     headers.get("x-amz-content-sha256"),
@@ -138,7 +142,7 @@ test("signs the exact JSON POST with SigV4 and the temporary session token", asy
   );
   assert.match(
     headers.get("authorization") ?? "",
-    /^AWS4-HMAC-SHA256 Credential=SYNTHETIC_REPORT_KEY\/\d{8}\/us-east-1\/execute-api\/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=[0-9a-f]{64}$/,
+    /^AWS4-HMAC-SHA256 Credential=SYNTHETIC_REPORT_KEY\/\d{8}\/us-east-1\/execute-api\/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token;x-dms-cognito-access-token, Signature=[0-9a-f]{64}$/,
   );
 });
 

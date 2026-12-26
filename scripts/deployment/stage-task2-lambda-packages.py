@@ -13,6 +13,14 @@ ARTIFACTS = ROOT / "artifacts" / "aws"
 REVIEW = ARTIFACTS / "task2-lambda-sources-tnij8o5i"
 NEW_FUNCTIONS = {"dms-report-read", "dms-photo-operations"}
 REPORT_PROCESSORS = {"dms-report-request", "dms-report-export", "dms-report-failure"}
+REPORT_FILES = {
+    "dms-report-request": [
+        "report-job.mjs", "report-ownership.mjs",
+        "dms-report-request/patient-authorization.mjs",
+    ],
+    "dms-report-export": ["report-job.mjs", "report-ownership.mjs", "report-postgres.mjs"],
+    "dms-report-failure": ["report-job.mjs"],
+}
 FUNCTIONS = NEW_FUNCTIONS | {
     "dms-notification-handler", "dms-notification-publisher", "dms-photo-resize",
     "dms-report-export", "dms-report-failure", "dms-report-request",
@@ -57,7 +65,7 @@ def verify_sources(review, item):
         paths = {
             "index.mjs": None,
             f"{name}/index.mjs": ROOT / "aws" / name / "index.mjs",
-            "report-patient-scope.mjs": ROOT / "aws" / "report-patient-scope.mjs",
+            **{file: ROOT / "aws" / file for file in REPORT_FILES[name]},
         }
     if name in NEW_FUNCTIONS:
         paths["package.json"] = ROOT / "aws" / name / "package.json"
@@ -120,9 +128,9 @@ def main():
             path = staging / member
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+        versions = {"sharp": SHARP_VERSION, "aws-jwt-verify": "5.2.1"}
         dependencies = {
-            dep: SHARP_VERSION if dep == "sharp" else SDK_VERSION
-            for dep in item["dependenciesToLock"]
+            dep: versions.get(dep, SDK_VERSION) for dep in item["dependenciesToLock"]
         }
         write_json(approval / "package.json", {
             "name": f"{fn}-lambda", "version": "1.0.0", "private": True,

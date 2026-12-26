@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 
@@ -85,6 +85,32 @@ async function buildOffline() {
   }
 }
 
+async function bundleRetainedFontUrls() {
+  // With replayed Google Fonts CSS, Turbopack can leave loopback URLs in
+  // compiled stylesheets instead of emitting the font assets.
+  const staticRoot = resolve(".next/static");
+  const media = resolve(staticRoot, "media");
+  const fontUrl = /http:\/\/127\.0\.0\.1:5817\/([a-f0-9]{64}\.woff2)/g;
+  await mkdir(media, { recursive: true });
+  for (const file of await readdir(staticRoot, { recursive: true })) {
+    if (!file.endsWith(".css")) continue;
+    const path = resolve(staticRoot, file);
+    const css = await readFile(path, "utf8");
+    const urls = [...css.matchAll(fontUrl)];
+    if (urls.length === 0) continue;
+    for (const name of new Set(urls.map((match) => match[1]))) {
+      const font = await readFile(resolve(fontDirectory, name));
+      if (font.toString("ascii", 0, 4) !== "wOF2")
+        throw new Error(`Invalid retained font asset: ${name}`);
+      await writeFile(resolve(media, name), font);
+    }
+    await writeFile(path, css.replaceAll(fontUrl, "/_next/static/media/$1"));
+  }
+}
+
 if (process.argv[2] === "download") await downloadInputs();
 else if (process.argv[2] === "build") await buildOffline();
-else throw new Error("Expected download or build.");
+else if (process.argv[2] === "build-standard-report") {
+  await buildOffline();
+  await bundleRetainedFontUrls();
+} else throw new Error("Expected download, build or build-standard-report.");

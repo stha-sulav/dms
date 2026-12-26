@@ -3,6 +3,11 @@ import { BadgeCheck } from "lucide-react";
 import { redirect } from "next/navigation";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
+import { ReportEmailPreferences } from "@/features/reports/components/report-email-preferences";
+import {
+  type ReportEmailStatus,
+  readReportEmailPreference,
+} from "@/features/reports/server/report-email-preferences";
 import { PhoneProfileForm } from "@/features/users/components/phone-profile-form";
 import { ProfileForm } from "@/features/users/components/profile-form";
 import { ProfilePhotoForm } from "@/features/users/components/profile-photo-form";
@@ -24,7 +29,10 @@ import {
   accountPhotoDisplay,
   ownedCognitoPhotoKey,
 } from "@/features/users/server/profile-photo-display";
-import { asyncPhotoWritesEnabled } from "@/server/aws/task2-api";
+import {
+  asyncPhotoWritesEnabled,
+  reportEmailPreferencesEnabled,
+} from "@/server/aws/task2-api";
 import { cognitoPhoneEnabled } from "@/server/config/profile-config";
 import { reportServerError } from "@/server/report-server-error";
 
@@ -33,6 +41,11 @@ export async function AccountDetails() {
   if (access.status === "unauthenticated") redirect("/login");
   if (access.status !== "allowed")
     return <ProtectedAccessMessage access={access} />;
+  const userId = access.user.id;
+  const reportEmailStatus =
+    access.role === "PATIENT" && reportEmailPreferencesEnabled()
+      ? readReportEmailPreference(userId, "status")
+      : undefined;
   const profileSubject = access.identity.sub;
   const cognito = access.cognitoProfile;
   const photoKey = cognito
@@ -72,6 +85,17 @@ export async function AccountDetails() {
   async function savePhoneAction(state: PhoneProfileState, formData: FormData) {
     "use server";
     return submitPhoneProfile(profileSubject, state, formData);
+  }
+
+  async function saveReportEmailAction(
+    _state: ReportEmailStatus,
+    formData: FormData,
+  ): Promise<ReportEmailStatus> {
+    "use server";
+    const action = formData.get("preference");
+    if (action !== "status" && action !== "enable" && action !== "disable")
+      return "unavailable";
+    return readReportEmailPreference(userId, action);
   }
 
   const displayName = access.user.fullName.trim();
@@ -148,6 +172,12 @@ export async function AccountDetails() {
           )}
         </div>
         <div className="min-w-0 space-y-6">
+          {reportEmailStatus && (
+            <ReportEmailPreferences
+              initialStatus={await reportEmailStatus}
+              saveAction={saveReportEmailAction}
+            />
+          )}
           <section
             aria-labelledby="account-details-heading"
             className="rounded-2xl border bg-card p-5 text-card-foreground shadow-card sm:p-6"

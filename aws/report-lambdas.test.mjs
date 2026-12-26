@@ -1,16 +1,25 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { beforeEach, test } from "node:test";
+import { FetchError } from "aws-jwt-verify/error";
+import { SimpleFetcher } from "aws-jwt-verify/https";
 import {
   GetItemCommand,
   HeadObjectCommand,
+  InvokeCommand,
   PutItemCommand,
   PutObjectCommand,
   SendMessageCommand,
   services,
   UpdateItemCommand,
 } from "./fixtures/report-lambda-mocks.mjs";
+import {
+  authorizationDigest,
+  isUuid,
+  newJobAuthorization,
+} from "./report-job.mjs";
+import { VERIFY_REPORT_OWNERSHIP } from "./report-ownership.mjs";
 
 const { handler: exportReport } = await import("./dms-report-export/index.mjs");
 const { handler: failReport } = await import("./dms-report-failure/index.mjs");
@@ -29,11 +38,48 @@ const table = "dms-report-requests";
 const account = "000000000000";
 const queueUrl = `https://sqs.us-east-1.amazonaws.com/${account}/dms-report-queue`;
 const roleArn = `arn:aws:iam::${account}:role/synthetic-web`;
+const ownershipArn = `arn:aws:lambda:us-east-1:${account}:function:dms-report-export`;
 const callerArn = `arn:aws:sts::${account}:assumed-role/synthetic-web/synthetic-session`;
 const context = {
   invokedFunctionArn: `arn:aws:lambda:us-east-1:${account}:function:synthetic-test`,
 };
 const report = { patientId, reportId };
+const existingSubject = randomUUID();
+const recentSubject = randomUUID();
+const nonRfcSubject = "01234567-89ab-fdef-0123-456789abcdef";
+const otherReport = { patientId: otherPatientId, reportId: randomUUID() };
+const pool = "us-east-1_Synthetic";
+const issuer = `https://cognito-idp.us-east-1.amazonaws.com/${pool}`;
+const clientId = "syntheticreportclient";
+const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const jwk = { ...keys.publicKey.export({ format: "jwk" }), kid: "fixture" };
+const authorization = newJobAuthorization();
+const owners = new Map();
+const messages = [];
+const ownershipEvent = (subject = existingSubject, id = patientId) => ({
+  operation: VERIFY_REPORT_OWNERSHIP,
+  subject,
+  patientId: id,
+});
+const invokeResult = (value) => ({
+  StatusCode: 200,
+  Payload: Buffer.from(JSON.stringify(value)),
+});
+
+function accessToken(claims = {}, privateKey = keys.privateKey) {
+  const encode = (value) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  const signed = `${encode({ alg: "RS256", kid: jwk.kid })}.${encode({
+    iss: issuer,
+    sub: existingSubject,
+    client_id: clientId,
+    token_use: "access",
+    exp: Math.floor(Date.now() / 1000) + 300,
+    "cognito:groups": ["PATIENT"],
+    ...claims,
+  })}`;
+  return `${signed}.${sign("RSA-SHA256", Buffer.from(signed), privateKey).toString("base64url")}`;
+}
 const demoPatientId = "demo-patient-04";
 const demoReport = { patientId: demoPatientId, reportId: "demo-report-04" };
 const demoFailure = { patientId: demoPatientId, reportId: "demo-report-06" };
@@ -60,6 +106,8 @@ function putRequest(ids = report, fields = {}) {
     rangeStart: { S: rangeStart },
     rangeEnd: { S: rangeEnd },
     status: { S: "Processing" },
+    dispatch: { S: "Sent" },
+    authorizationDigest: { S: authorizationDigest(authorization) },
     ...fields,
   });
 }
@@ -89,23 +137,34 @@ function fixtureEvent(fixture, queue) {
 }
 
 function runExport(ids = report) {
-  return exportReport(queueEvent(ids), context);
+  return exportReport(queueEvent({ authorization, ...ids }), context);
 }
 
 function runFailure(ids = report) {
-  return failReport(queueEvent(ids, "dms-report-dlq"), context);
+  return failReport(
+    queueEvent({ authorization, ...ids }, "dms-report-dlq"),
+    context,
+  );
 }
 
-function requestReport(ids = report, caller = callerArn) {
+function requestReport(
+  ids = report,
+  caller = callerArn,
+  token = accessToken(),
+) {
   return submitReport({
     routeKey: "POST /reports",
     requestContext: { authorizer: { iam: { userArn: caller } } },
+    headers: { "x-dms-cognito-access-token": token },
     body: JSON.stringify(ids),
   });
 }
 
-function forbidServiceCalls(t) {
-  for (const service of ["dynamo", "sqs", "connect", "query", "s3"]) {
+function forbidServiceCalls(
+  t,
+  blocked = ["dynamo", "sqs", "connect", "query", "s3", "lambda"],
+) {
+  for (const service of blocked) {
     const operation = t.mock.method(services, service, () => {
       assert.fail(`Unexpected ${service} operation`);
     });
@@ -122,6 +181,13 @@ function conditionalFailure() {
 beforeEach((t) => {
   items.clear();
   objects.clear();
+  owners.clear();
+  owners.set(existingSubject, patientId);
+  messages.length = 0;
+  t.mock.method(SimpleFetcher.prototype, "fetch", async (uri) => {
+    assert.equal(uri, `${issuer}/.well-known/jwks.json`);
+    return Buffer.from(JSON.stringify({ keys: [jwk] }));
+  });
   readings = [];
   queries = [];
   updates = [];
@@ -136,8 +202,11 @@ beforeEach((t) => {
   };
   const testConfig = {
     ...dbConfig,
-    REPORT_PATIENT_SCOPE: "all",
-    REPORT_SYNTHETIC_PATIENT_IDS: patientId,
+    REPORT_PATIENT_SCOPE: "dynamic",
+    REPORT_OWNERSHIP_FUNCTION_ARN: ownershipArn,
+    REPORT_DLQ_TERMINAL_ENABLED: "true",
+    COGNITO_USER_POOL_ID: pool,
+    COGNITO_CLIENT_ID: clientId,
     LIVE: "true",
     TABLE_NAME: table,
     QUEUE_URL: queueUrl,
@@ -169,7 +238,29 @@ beforeEach((t) => {
   services.end = () => {
     ended++;
   };
+  services.lambda = async (command) => {
+    try {
+      return invokeResult(
+        await exportReport(JSON.parse(command.input.Payload), context),
+      );
+    } catch (error) {
+      return {
+        ...invokeResult({ errorMessage: error.message }),
+        FunctionError: "Unhandled",
+      };
+    }
+  };
   services.query = (sql, params) => {
+    if (sql.includes("FROM public.users")) {
+      assert.match(
+        sql,
+        /JOIN public.patient_profiles AS p ON p.user_id = u.id/,
+      );
+      assert.match(sql, /WHERE u.cognito_sub = \$1::uuid/);
+      assert.match(sql, /AND p.id = \$2::uuid/);
+      assert.equal(params.length, 2);
+      return { rows: [{ authorized: owners.get(params[0]) === params[1] }] };
+    }
     queries.push(params);
     const [owner, start, end] = params;
     const demo = sql.includes("FROM samples");
@@ -216,6 +307,16 @@ beforeEach((t) => {
   services.dynamo = (command) => {
     const input = command.input;
     assert.equal(input.TableName, table);
+    if (command instanceof PutItemCommand) {
+      assert.equal(input.ConditionExpression, "attribute_not_exists(reportId)");
+      const ids = {
+        patientId: input.Item.patientId.S,
+        reportId: input.Item.reportId.S,
+      };
+      if (request(ids)) throw conditionalFailure();
+      putRequest(ids, structuredClone(input.Item));
+      return {};
+    }
     const item = request({
       patientId: input.Key.patientId.S,
       reportId: input.Key.reportId.S,
@@ -227,11 +328,43 @@ beforeEach((t) => {
     assert.ok(command instanceof UpdateItemCommand);
     updates.push(input);
     const values = input.ExpressionAttributeValues;
+    if (values[":previous"]) {
+      assert.match(
+        input.ConditionExpression,
+        /authorizationDigest=:previous.*dispatchLeaseUntil<=:now/,
+      );
+      if (
+        item?.status.S !== "Processing" ||
+        item.authorizationDigest.S !== values[":previous"].S ||
+        !["Pending", "Unknown"].includes(item.dispatch.S) ||
+        Number(item.dispatchLeaseUntil.N) > Number(values[":now"].N)
+      )
+        throw conditionalFailure();
+      item.authorizationDigest = values[":digest"];
+      item.dispatch = values[":pending"];
+      item.dispatchLeaseUntil = values[":lease"];
+      return {};
+    }
+    assert.match(input.ConditionExpression, /authorizationDigest=:digest/);
+    if (item?.authorizationDigest?.S !== values[":digest"].S)
+      throw conditionalFailure();
+    if (values[":dispatch"] || (values[":sent"] && !values[":r"])) {
+      if (
+        item.status.S !== "Processing" ||
+        !(values[":dispatch"] ? ["Pending"] : ["Pending", "Unknown"]).includes(
+          item.dispatch.S,
+        )
+      )
+        throw conditionalFailure();
+      item.dispatch = values[":dispatch"] ?? values[":sent"];
+      if (values[":dispatch"]) item.dispatchLeaseUntil = values[":now"];
+      return {};
+    }
     const ready = Boolean(values[":r"]);
     const demo = values[":mode"].BOOL;
     const modeCondition = demo
-      ? /#d\s*=\s*:mode$/
-      : /\(#d\s*=\s*:mode OR attribute_not_exists\(#d\)\)$/;
+      ? /#d\s*=\s*:mode/
+      : /\(#d\s*=\s*:mode OR attribute_not_exists\(#d\)\)/;
     assert.match(input.ConditionExpression, modeCondition);
     assert.match(input.ConditionExpression, /#s\s*=\s*:(p|processing)\b/);
     if (ready)
@@ -240,7 +373,8 @@ beforeEach((t) => {
       item?.status.S !== "Processing" ||
       (item.demo?.BOOL !== demo && (demo || item.demo !== undefined)) ||
       (ready &&
-        (item.rangeStart.S !== values[":a"].S ||
+        (item.dispatch.S !== "Sent" ||
+          item.rangeStart.S !== values[":a"].S ||
           item.rangeEnd.S !== values[":b"].S))
     )
       throw conditionalFailure();
@@ -256,7 +390,7 @@ beforeEach((t) => {
     } else {
       assert.match(
         input.UpdateExpression,
-        /failureReason = :reason.*failedAt = :now/,
+        /failureReason\s*=\s*:reason.*failedAt\s*=\s*:now/,
       );
       item.failedAt = values[":now"];
       item.failureReason = values[":reason"];
@@ -264,7 +398,12 @@ beforeEach((t) => {
     return {};
   };
 
-  services.sqs = () => assert.fail("Unexpected SQS send");
+  services.sqs = (command) => {
+    assert.ok(command instanceof SendMessageCommand);
+    assert.equal(command.input.QueueUrl, queueUrl);
+    messages.push(JSON.parse(command.input.MessageBody));
+    return {};
+  };
 
   services.s3 = (command) => {
     const input = command.input;
@@ -286,104 +425,343 @@ beforeEach((t) => {
   };
 });
 
-for (const scope of ["synthetic", "all"]) {
-  test(`${scope} scope queues one report and preserves the stored window on replay`, async (t) => {
-    process.env.REPORT_PATIENT_SCOPE = scope;
-    if (scope === "synthetic")
-      process.env.REPORT_SYNTHETIC_PATIENT_IDS = `${randomUUID()},${patientId}`;
-    else delete process.env.REPORT_SYNTHETIC_PATIENT_IDS;
-    t.mock.timers.enable({ apis: ["Date"], now: Date.parse(rangeEnd) });
-    const messages = [];
-    const workerDynamo = services.dynamo;
-    services.dynamo = async (command) => {
-      const { Item, ConditionExpression, ExpressionAttributeValues } =
-        command.input;
-      if (command instanceof PutItemCommand) {
-        assert.equal(ConditionExpression, "attribute_not_exists(reportId)");
-        if (request()) throw conditionalFailure();
-        putRequest(report, Item);
-        return {};
-      }
-      if (ExpressionAttributeValues?.[":d"]) {
-        assert.equal(
-          ConditionExpression,
-          "#s=:processing AND dispatch=:pending",
-        );
-        assert.equal(request().dispatch.S, "Pending");
-        request().dispatch = ExpressionAttributeValues[":d"];
-        return {};
-      }
-      return workerDynamo(command);
-    };
-    services.sqs = (command) => {
-      assert.ok(command instanceof SendMessageCommand);
-      assert.equal(command.input.QueueUrl, queueUrl);
-      messages.push(JSON.parse(command.input.MessageBody));
-      return {};
-    };
-
-    const accepted = await requestReport();
-    assert.equal(accepted.statusCode, 202);
-    assert.deepEqual(JSON.parse(accepted.body), {
-      reportId,
-      status: "Processing",
-    });
-    assert.equal(request().dispatch.S, "Sent");
-    t.mock.timers.tick(86_400_000);
-    assert.deepEqual(await requestReport(), accepted);
-    assert.deepEqual(messages, [report]);
-    assert.equal(request().rangeStart.S, rangeStart);
-    assert.equal(request().rangeEnd.S, rangeEnd);
-
-    await runExport(messages[0]);
-    assert.equal(request().status.S, "Ready");
-    assert.equal(objects.get(fileKey(report)).Body, header);
-    assert.equal((await requestReport()).statusCode, 200);
-    assert.deepEqual(messages, [report]);
-  });
-}
-
-test("the pilot denies foreign patient requests and worker messages before I/O", async (t) => {
-  process.env.REPORT_PATIENT_SCOPE = "synthetic";
-  const foreignReport = { patientId: otherPatientId, reportId };
-  putRequest(foreignReport);
-  forbidServiceCalls(t);
-
-  assert.equal((await requestReport(foreignReport)).statusCode, 403);
-  await assert.rejects(runExport(foreignReport), /Report export failed/);
-  await assert.rejects(
-    runFailure(foreignReport),
-    /Report patient scope denied/,
+test("dynamically accepts existing and newly provisioned owners and freezes the window on replay", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(rangeEnd) });
+  const recentToken = accessToken({ sub: recentSubject });
+  assert.equal(
+    (await requestReport(otherReport, callerArn, recentToken)).statusCode,
+    403,
   );
-  assert.equal(request(foreignReport).status.S, "Processing");
+  owners.set(recentSubject, otherPatientId);
+  const accepted = await requestReport();
+  assert.equal(accepted.statusCode, 202);
+  assert.equal(
+    (await requestReport(otherReport, callerArn, recentToken)).statusCode,
+    202,
+  );
+  assert.equal((await requestReport(otherReport)).statusCode, 403);
+  assert.equal(messages.length, 2);
+  assert.deepEqual(Object.keys(messages[0]).sort(), [
+    "authorization",
+    "patientId",
+    "reportId",
+  ]);
+  assert.equal(
+    request().authorizationDigest.S,
+    authorizationDigest(messages[0].authorization),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(request()),
+    new RegExp(messages[0].authorization),
+  );
+  assert.equal(request().rangeStart.S, rangeStart);
+  assert.equal(request().rangeEnd.S, rangeEnd);
+  assert.equal(request().dispatch.S, "Sent");
+
+  t.mock.timers.tick(86_400_000);
+  assert.equal(
+    (await requestReport(otherReport, callerArn, recentToken)).statusCode,
+    403,
+  );
+  assert.deepEqual(await requestReport(), accepted);
+  assert.equal(messages.length, 2);
+  readings.push(
+    glucose("1", rangeStart, "101"),
+    glucose("2", rangeStart, "202", {
+      patient_id: otherPatientId,
+    }),
+  );
+  const query = services.query;
+  services.query = () => {
+    throw Error("Temporary export error");
+  };
+  await assert.rejects(runExport(messages[0]), /Report export failed/);
+  services.query = query;
+  await runExport(messages[0]);
+  await runExport(messages[1]);
+  assert.match(objects.get(fileKey(report)).Body, /,101,FASTING/);
+  assert.doesNotMatch(objects.get(fileKey(report)).Body, /,202,FASTING/);
+  assert.match(objects.get(fileKey(otherReport)).Body, /,202,FASTING/);
+  assert.equal((await requestReport()).statusCode, 200);
 });
 
-test("all live paths fail closed for invalid scope or allowlist configuration", async (t) => {
+test("accepts a signed non-RFC Cognito subject only for its exact patient profile", async (t) => {
+  assert.equal(isUuid(nonRfcSubject), false);
+  owners.delete(existingSubject);
+  owners.set(nonRfcSubject, patientId);
+  owners.set(recentSubject, otherPatientId);
+  const query = t.mock.method(services, "query");
+  const invoke = t.mock.method(services, "lambda");
+  const token = accessToken({ sub: nonRfcSubject });
+
+  const accepted = await requestReport(report, callerArn, token);
+  assert.equal(accepted.statusCode, 202);
+  assert.deepEqual(JSON.parse(accepted.body), {
+    reportId,
+    status: "Processing",
+  });
+  const rejected = await requestReport(otherReport, callerArn, token);
+  assert.equal(rejected.statusCode, 403);
+  assert.deepEqual(JSON.parse(rejected.body), { error: "Forbidden" });
+  assert.deepEqual(
+    invoke.mock.calls.map(({ arguments: [command] }) =>
+      JSON.parse(command.input.Payload),
+    ),
+    [
+      ownershipEvent(nonRfcSubject),
+      ownershipEvent(nonRfcSubject, otherPatientId),
+    ],
+  );
+  assert.deepEqual(
+    query.mock.calls.map(({ arguments: [, params] }) => params),
+    [
+      [nonRfcSubject, patientId],
+      [nonRfcSubject, otherPatientId],
+    ],
+  );
+  assert.equal(messages.length, 1);
+  assert.equal(request(otherReport), undefined);
+});
+
+test("rejects malformed Cognito subjects and keeps application UUID checks strict", async (t) => {
   forbidServiceCalls(t);
-  for (const [scope, ids] of [
-    [undefined, patientId],
-    ["", patientId],
-    ["Synthetic", patientId],
-    ["synthetic ", patientId],
-    ["synthetic", undefined],
-    ["synthetic", ""],
-    ["synthetic", `A${patientId.slice(1)}`],
-    ["synthetic", `${patientId},`],
-    ["synthetic", `${patientId}\n`],
-    ["synthetic", `${patientId},invalid`],
+  for (const sub of [
+    "not-a-subject",
+    nonRfcSubject.toUpperCase(),
+    `${nonRfcSubject}\n`,
   ]) {
-    if (scope === undefined) delete process.env.REPORT_PATIENT_SCOPE;
-    else process.env.REPORT_PATIENT_SCOPE = scope;
-    if (ids === undefined) delete process.env.REPORT_SYNTHETIC_PATIENT_IDS;
-    else process.env.REPORT_SYNTHETIC_PATIENT_IDS = ids;
-    assert.equal((await requestReport()).statusCode, 503);
-    await assert.rejects(runExport(), /Report export failed/);
-    await assert.rejects(runFailure(), /Report patient scope denied/);
+    const response = await requestReport(
+      report,
+      callerArn,
+      accessToken({ sub }),
+    );
+    assert.equal(response.statusCode, 403);
+    assert.deepEqual(JSON.parse(response.body), { error: "Forbidden" });
+    assert.deepEqual(JSON.parse(console.error.mock.calls.at(-1).arguments[0]), {
+      code: "claims_rejected",
+      status: 403,
+    });
+    await assert.rejects(
+      exportReport(ownershipEvent(sub), context),
+      /Invalid report ownership event/,
+    );
+  }
+  const token = accessToken({ sub: nonRfcSubject });
+  for (const field of ["patientId", "reportId"]) {
+    const response = await requestReport(
+      { ...report, [field]: nonRfcSubject },
+      callerArn,
+      token,
+    );
+    assert.equal(response.statusCode, 400);
+    assert.deepEqual(JSON.parse(response.body), {
+      error: "Expected two lowercase UUIDs",
+    });
+  }
+  await assert.rejects(
+    exportReport(ownershipEvent(nonRfcSubject, nonRfcSubject), context),
+    /Invalid report ownership event/,
+  );
+});
+
+test("rejects missing, expired, incorrectly signed, wrong-client and non-patient credentials", async (t) => {
+  forbidServiceCalls(t);
+  const wrongKey = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+  }).privateKey;
+  for (const token of [
+    "",
+    "invalid.jwt.value",
+    accessToken({}, wrongKey),
+    accessToken({ exp: Math.floor(Date.now() / 1000) - 1 }),
+    accessToken({ client_id: "differentclient" }),
+    accessToken({ iss: `${issuer}Different` }),
+    accessToken({ token_use: "id" }),
+    accessToken({ sub: "not-a-subject" }),
+    accessToken({ "cognito:groups": ["PATIENT", "DOCTOR"] }),
+    accessToken({ "cognito:groups": ["unknown"] }),
+  ]) {
+    assert.equal(
+      (await requestReport(report, callerArn, token)).statusCode,
+      403,
+    );
   }
 });
 
-test("an allowlisted patient still requires the approved live caller", async (t) => {
-  process.env.REPORT_PATIENT_SCOPE = "synthetic";
+test("fails closed for unavailable JWKS or ownership database", async (t) => {
+  const dynamo = t.mock.method(services, "dynamo", () => assert.fail());
+  const queue = t.mock.method(services, "sqs", () => assert.fail());
+  process.env.COGNITO_USER_POOL_ID = `${pool}Cold`;
+  const jwks = SimpleFetcher.prototype.fetch;
+  jwks.mock.mockImplementationOnce(async (uri) => {
+    assert.equal(uri, `${issuer}Cold/.well-known/jwks.json`);
+    throw new FetchError("Synthetic JWKS failure");
+  });
+  assert.equal(
+    (
+      await requestReport(
+        report,
+        callerArn,
+        accessToken({ iss: `${issuer}Cold` }),
+      )
+    ).statusCode,
+    503,
+  );
+  process.env.COGNITO_USER_POOL_ID = pool;
+  const connect = t.mock.method(services, "connect", () => {
+    throw Error("Synthetic DB failure with synthetic_password");
+  });
+  assert.equal((await requestReport()).statusCode, 503);
+  await assert.rejects(exportReport(ownershipEvent(), context), {
+    message: "Report ownership lookup failed",
+  });
+  assert.equal(connect.mock.callCount(), 2);
+  assert.deepEqual(
+    console.error.mock.calls.map(({ arguments: args }) => args),
+    [
+      [JSON.stringify({ code: "jwks_unavailable", status: 503 })],
+      [JSON.stringify({ code: "invoke_response_invalid", status: 503 })],
+    ],
+  );
+  assert.equal(dynamo.mock.callCount(), 0);
+  assert.equal(queue.mock.callCount(), 0);
+});
+
+test("invokes the fixed Export target with only the verified subject and profile", async (t) => {
+  const token = accessToken();
+  const invoke = t.mock.method(services, "lambda", (command, options) => {
+    assert.ok(command instanceof InvokeCommand);
+    assert.ok(options.abortSignal instanceof AbortSignal);
+    assert.deepEqual(command.input, {
+      FunctionName: ownershipArn,
+      InvocationType: "RequestResponse",
+      Payload: Buffer.from(JSON.stringify(ownershipEvent())),
+    });
+    assert.equal(items.size, 0);
+    assert.equal(messages.length, 0);
+    return invokeResult(true);
+  });
+  forbidServiceCalls(t, ["connect", "query", "s3"]);
+  for (const key of ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"])
+    delete process.env[key];
+
+  assert.equal((await requestReport(report, callerArn, token)).statusCode, 202);
+  assert.equal(
+    (await requestReport({ ...report, subject: recentSubject })).statusCode,
+    400,
+  );
+  assert.equal(invoke.mock.callCount(), 1);
+  assert.equal(console.info.mock.callCount(), 0);
+  assert.deepEqual(console.error.mock.calls[0].arguments, [
+    JSON.stringify({ code: "invalid_body", status: 400 }),
+  ]);
+  assert.equal(console.error.mock.callCount(), 1);
+});
+
+test("rejects negative, malformed, and failed Lambda responses before touching report storage", async (t) => {
+  forbidServiceCalls(t, ["dynamo", "sqs", "connect", "query", "s3"]);
+  const token = accessToken();
+  const sensitive = `synthetic_password ${token}`;
+  const cases = [
+    [403, () => invokeResult(false)],
+    [503, () => invokeResult({ authorized: true })],
+    [503, () => invokeResult("true")],
+    [503, () => ({ StatusCode: 200, Payload: Buffer.from("true{}") })],
+    [503, () => ({ StatusCode: 200 })],
+    [503, () => ({ ...invokeResult(true), StatusCode: 202 })],
+    [503, () => ({ ...invokeResult(true), FunctionError: "Unhandled" })],
+    [
+      503,
+      () => {
+        throw Object.assign(Error(sensitive), {
+          name: "AccessDeniedException",
+        });
+      },
+    ],
+  ];
+  for (const [statusCode, invoke] of cases) {
+    services.lambda = invoke;
+    const response = await requestReport(report, callerArn, token);
+    assert.equal(response.statusCode, statusCode);
+    assert.ok(!response.body.includes(token));
+    assert.ok(!response.body.includes("synthetic_password"));
+  }
+  assert.equal(console.info.mock.callCount(), 0);
+  assert.deepEqual(
+    console.error.mock.calls.map(({ arguments: args }) => args),
+    [
+      [JSON.stringify({ code: "ownership_denied", status: 403 })],
+      ...Array.from({ length: 6 }, () => [
+        JSON.stringify({ code: "invoke_response_invalid", status: 503 }),
+      ]),
+      [
+        JSON.stringify({
+          code: "invoke_rejected",
+          status: 503,
+          sdkErrorName: "AccessDeniedException",
+        }),
+      ],
+    ],
+  );
+});
+
+test("times out and aborts a stalled ownership invocation before any report writes", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  forbidServiceCalls(t, ["dynamo", "sqs", "connect", "query", "s3"]);
+  const started = Promise.withResolvers();
+  const stalled = Promise.withResolvers();
+  services.lambda = (_, { abortSignal }) => {
+    started.resolve(abortSignal);
+    return stalled.promise;
+  };
+  const pending = requestReport();
+  const signal = await started.promise;
+  t.mock.timers.tick(12_000);
+  assert.equal((await pending).statusCode, 503);
+  assert.equal(signal.aborted, true);
+  stalled.resolve(invokeResult(true));
+});
+
+test("Export performs only the parameterized ownership SELECT for valid lookup events", async (t) => {
+  forbidServiceCalls(t, ["dynamo", "sqs", "s3", "lambda"]);
+  const query = t.mock.method(services, "query");
+  assert.equal(await exportReport(ownershipEvent(), context), true);
+  assert.equal(
+    await exportReport(
+      ownershipEvent(existingSubject, otherPatientId),
+      context,
+    ),
+    false,
+  );
+  assert.equal(query.mock.callCount(), 2);
+  for (const {
+    arguments: [sql],
+  } of query.mock.calls)
+    assert.match(sql.trim(), /^SELECT EXISTS/);
+  assert.deepEqual(queries, []);
+  assert.equal(ended, 2);
+});
+
+test("Export rejects invalid or mixed ownership events before accessing any service", async (t) => {
+  forbidServiceCalls(t);
+  const valid = ownershipEvent();
+  for (const invalid of [
+    { ...valid, operation: "verify-report-ownership.v2" },
+    { ...valid, subject: "not-a-uuid" },
+    { ...valid, patientId: "not-a-uuid" },
+    { operation: valid.operation, subject: valid.subject },
+    { ...valid, Records: queueEvent(report).Records },
+    { ...valid, Records: null },
+    { ...valid, dryRun: true },
+    { ...valid, callerArn },
+  ])
+    await assert.rejects(
+      exportReport(invalid, context),
+      /Invalid report ownership event/,
+    );
+});
+
+test("rejects unapproved callers and retired or missing live scope", async (t) => {
   forbidServiceCalls(t);
   assert.equal((await requestReport(report, null)).statusCode, 403);
   assert.equal(
@@ -391,14 +769,106 @@ test("an allowlisted patient still requires the approved live caller", async (t)
       .statusCode,
     403,
   );
-  delete process.env.APP_ROLE_ARN;
-  assert.equal((await requestReport()).statusCode, 403);
+  for (const scope of ["all", "synthetic", ""]) {
+    process.env.REPORT_PATIENT_SCOPE = scope;
+    assert.equal((await requestReport()).statusCode, 503);
+  }
+  process.env.REPORT_PATIENT_SCOPE = "dynamic";
+  process.env.REPORT_OWNERSHIP_FUNCTION_ARN = ownershipArn.replace(
+    "dms-report-export",
+    "other",
+  );
+  assert.equal((await requestReport()).statusCode, 503);
+  process.env.REPORT_OWNERSHIP_FUNCTION_ARN = ownershipArn;
+  delete process.env.COGNITO_CLIENT_ID;
+  assert.equal((await requestReport()).statusCode, 503);
+});
+
+test("recovers a rejected or uncertain dispatch without changing the report window", async () => {
+  const send = services.sqs;
+  services.sqs = (command) => {
+    send(command);
+    throw Error("Synthetic ambiguous send");
+  };
+  assert.equal((await requestReport()).statusCode, 503);
+  const first = messages[0];
+  const initial = structuredClone(request());
+  services.sqs = send;
+  assert.equal((await requestReport()).statusCode, 202);
+  const second = messages[1];
+  assert.notEqual(first.authorization, second.authorization);
+  assert.equal(request().rangeStart.S, initial.rangeStart.S);
+  assert.equal(request().rangeEnd.S, initial.rangeEnd.S);
+  await runExport(first);
+  assert.deepEqual(await runFailure(first), { result: "Ignored" });
+  assert.equal(request().status.S, "Processing");
+  assert.equal(queries.length, 0);
+  await runExport(second);
+  assert.equal(request().status.S, "Ready");
+});
+
+test("recovers an abandoned dispatch lease without letting concurrent retries rotate an active lease", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(rangeEnd) });
+  const db = services.dynamo;
+  const send = services.sqs;
+  services.sqs = () => {
+    throw Error("Synthetic send failure without delivery");
+  };
+  services.dynamo = (command) => {
+    if (command.input.ExpressionAttributeValues?.[":dispatch"])
+      throw Error("Synthetic crash before releasing lease");
+    return db(command);
+  };
+  assert.equal((await requestReport()).statusCode, 503);
+  assert.equal(request().dispatch.S, "Pending");
+  services.dynamo = db;
+  services.sqs = send;
+  assert.equal((await requestReport()).statusCode, 503);
+  assert.equal(messages.length, 0);
+  t.mock.timers.tick(30_001);
+  const replies = await Promise.all([requestReport(), requestReport()]);
+  assert.ok(replies.some((response) => response.statusCode === 202));
+  assert.equal(messages.length, 1);
+  await runExport(messages[0]);
+  assert.equal(request().status.S, "Ready");
+});
+
+test("worker delivery confirms an uncertain send and prevents rotation", async () => {
+  const send = services.sqs;
+  services.sqs = (command) => {
+    send(command);
+    throw Error("Synthetic lost SQS response");
+  };
+  assert.equal((await requestReport()).statusCode, 503);
+  assert.equal(request().dispatch.S, "Unknown");
+  const storage = services.s3;
+  services.s3 = () => {
+    throw Error("Synthetic temporary storage failure");
+  };
+  await assert.rejects(runExport(messages[0]), /Report export failed/);
+  assert.equal(request().dispatch.S, "Sent");
+  assert.equal((await requestReport()).statusCode, 202);
+  assert.equal(messages.length, 1);
+  services.s3 = storage;
+  await runExport(messages[0]);
+  assert.equal(request().status.S, "Ready");
+});
+
+test("intake reconciles a worker that completes before SQS returns", async () => {
+  const send = services.sqs;
+  services.sqs = async (command) => {
+    send(command);
+    await runExport(messages[0]);
+  };
+  const result = await requestReport();
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(JSON.parse(result.body), { reportId, status: "Ready" });
+  assert.equal(request().dispatch.S, "Sent");
 });
 
 test("dry-run intake is side-effect free without live configuration", async (t) => {
   process.env.LIVE = "false";
   delete process.env.REPORT_PATIENT_SCOPE;
-  delete process.env.REPORT_SYNTHETIC_PATIENT_IDS;
   delete process.env.APP_ROLE_ARN;
   delete process.env.TABLE_NAME;
   delete process.env.QUEUE_URL;
@@ -415,8 +885,7 @@ test("dry-run intake is side-effect free without live configuration", async (t) 
   );
 });
 
-test("disabling intake leaves existing allowlisted jobs eligible for both workers", async () => {
-  process.env.REPORT_PATIENT_SCOPE = "synthetic";
+test("disabling intake leaves accepted jobs eligible for both workers", async () => {
   process.env.LIVE = "false";
   const exhaustedReport = { patientId, reportId: randomUUID() };
   putRequest();
@@ -429,7 +898,6 @@ test("disabling intake leaves existing allowlisted jobs eligible for both worker
 });
 
 test("wrong queues and malformed worker messages are rejected without I/O", async (t) => {
-  process.env.REPORT_PATIENT_SCOPE = "synthetic";
   forbidServiceCalls(t);
   await assert.rejects(
     exportReport(queueEvent(report, "other-queue"), context),
@@ -439,11 +907,11 @@ test("wrong queues and malformed worker messages are rejected without I/O", asyn
     failReport(queueEvent(report, "other-queue"), context),
     /Expected one report DLQ record/,
   );
-  await assert.rejects(runExport({ patientId }), /Report export failed/);
-  await assert.rejects(runFailure({ patientId }), /Invalid report IDs/);
+  await exportReport(queueEvent({ patientId }), context);
+  assert.deepEqual(await runFailure({ patientId }), { result: "Ignored" });
 });
 
-test("preserves the demo CSV, direct check and failure fixture", async () => {
+test("preserves the read-only demo probes and ignores legacy queue fixtures", async () => {
   putRequest(demoReport, { demo: { BOOL: true } });
   putRequest(demoFailure, { demo: { BOOL: true } });
   assert.deepEqual(await exportReport({ dryRun: true }, context), {
@@ -471,17 +939,12 @@ test("preserves the demo CSV, direct check and failure fixture", async () => {
       fixtureEvent("./fixtures/report-failure-demo.json", "dms-report-dlq"),
       context,
     ),
-    { result: "Failed" },
+    { result: "Ignored" },
   );
-  assert.equal(request(demoReport).status.S, "Ready");
-  assert.equal(request(demoFailure).status.S, "Failed");
-  assert.equal(
-    objects.get(fileKey(demoReport)).Body,
-    header +
-      "2026-12-13T00:00:00.000Z,91,FASTING\r\n" +
-      "2026-12-16T12:30:00.000Z,128,AFTER_MEAL\r\n" +
-      "2026-12-19T23:59:59.000Z,105,BEDTIME\r\n",
-  );
+  assert.equal(request(demoReport).status.S, "Processing");
+  assert.equal(request(demoFailure).status.S, "Processing");
+  assert.equal(objects.size, 0);
+  assert.equal(updates.length, 0);
 });
 
 function glucose(id, measured_at, glucose_mg_dl, options = {}) {
@@ -539,22 +1002,51 @@ test("exports headers only for an empty live window", async () => {
   assert.equal(request().rowCount.N, "0");
 });
 
-test("rejects mixed or mismatched report modes and unregistered patient/report pairs", async () => {
-  putRequest(report, { demo: { BOOL: true } });
-  await assert.rejects(runExport(), /Report export failed/);
-  await assert.rejects(runFailure(), /Unexpected request state/);
-  putRequest(demoReport, { demo: { BOOL: false } });
-  await assert.rejects(runExport(demoReport), /Report export failed/);
-  await assert.rejects(
-    runExport({ ...report, reportId: demoReport.reportId }),
-    /Report export failed/,
+test("ignores source and DLQ injection without a matching accepted job", async () => {
+  putRequest();
+  await exportReport(queueEvent(report), context);
+  assert.deepEqual(
+    await failReport(queueEvent(report, "dms-report-dlq"), context),
+    { result: "Ignored" },
   );
-  await assert.rejects(
-    runExport({ ...report, patientId: otherPatientId }),
-    /Report export failed/,
-  );
+  const bad = { ...report, authorization: newJobAuthorization() };
+  await runExport(bad);
+  assert.deepEqual(await runFailure(bad), { result: "Ignored" });
+  await runExport({ ...report, patientId: otherPatientId });
+  assert.deepEqual(await runFailure({ ...report, patientId: otherPatientId }), {
+    result: "Ignored",
+  });
+  assert.equal(request().status.S, "Processing");
+  const previous = request().authorizationDigest;
+  delete request().authorizationDigest;
+  await runExport();
+  assert.deepEqual(await runFailure(), { result: "Ignored" });
+  request().authorizationDigest = previous;
   assert.equal(queries.length, 0);
   assert.equal(uploads.length, 0);
+  assert.equal(updates.length, 0);
+});
+
+test("keeps valid DLQ messages retryable by default without marking the job Failed", async () => {
+  delete process.env.REPORT_DLQ_TERMINAL_ENABLED;
+  putRequest();
+  await assert.rejects(runFailure(), /Automatic report failure is disabled/);
+  assert.equal(request().status.S, "Processing");
+  assert.equal(updates.length, 0);
+});
+
+test("a stale DLQ delivery cannot fail a job replaced after its lookup", async () => {
+  putRequest();
+  const send = services.dynamo;
+  services.dynamo = (command) => {
+    if (command instanceof UpdateItemCommand)
+      request().authorizationDigest.S = authorizationDigest(
+        newJobAuthorization(),
+      );
+    return send(command);
+  };
+  assert.deepEqual(await runFailure(), { result: "Ignored" });
+  assert.equal(request().status.S, "Processing");
 });
 
 test("requires a stored seven-day UTC window and the original queue", async () => {
@@ -690,8 +1182,10 @@ test("a window changed during export cannot be marked Ready", async () => {
 test("a transient DLQ update error fails the invocation and permits a later retry", async () => {
   putRequest();
   const send = services.dynamo;
-  services.dynamo = () => {
-    throw new Error("Synthetic sensitive retry detail");
+  services.dynamo = (command) => {
+    if (command instanceof UpdateItemCommand)
+      throw new Error("Synthetic sensitive retry detail");
+    return send(command);
   };
   await assert.rejects(runFailure(), {
     message: "Report failure update failed",
