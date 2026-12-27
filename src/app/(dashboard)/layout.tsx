@@ -3,10 +3,7 @@ import { type ReactNode, Suspense } from "react";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
 import { ApplicationHeader } from "@/features/navigation/application-header";
 import { DesktopSidebar } from "@/features/navigation/desktop-sidebar";
-import {
-  HeaderNotifications,
-  type HeaderNotificationsState,
-} from "@/features/navigation/header-notifications-link";
+import { HeaderNotifications } from "@/features/navigation/header-notifications-link";
 import {
   PatientBottomNavigation,
   WorkspaceMobileNavigation,
@@ -17,8 +14,8 @@ import {
   isSidebarExpanded,
   SIDEBAR_PREFERENCE_COOKIE,
 } from "@/features/navigation/sidebar-preference";
-import { notificationPreview } from "@/features/notifications/notification-previews";
-import { readMyNotifications } from "@/features/notifications/server/notification-repository";
+import { NotificationFeedProvider } from "@/features/notifications/components/notification-feed-provider";
+import { readMyNotificationFeed } from "@/features/notifications/server/notification-repository";
 import {
   accountPhotoDisplay,
   ownedCognitoPhotoKey,
@@ -26,26 +23,13 @@ import {
 import { reportServerError } from "@/server/report-server-error";
 import { ApplicationShell } from "@/shared/components/application-shell";
 
-const HEADER_NOTIFICATION_LIMIT = 5;
-
-async function readHeaderNotifications(): Promise<HeaderNotificationsState> {
+async function readHeaderNotifications() {
   try {
-    const result = await readMyNotifications(1);
-    if (result.status !== "ready") return { status: "unavailable" };
-    return {
-      status: "ready",
-      items: result.rows
-        .slice(0, HEADER_NOTIFICATION_LIMIT)
-        .map(({ id, type, createdAt, readAt, deduplicationKey }) => ({
-          id,
-          ...notificationPreview(type, deduplicationKey),
-          createdAt: createdAt.toISOString(),
-          unread: !readAt,
-        })),
-    };
+    const result = await readMyNotificationFeed();
+    return result.status === "ready" ? result.feed : null;
   } catch (error) {
     reportServerError("Load header notifications failed", error);
-    return { status: "unavailable" };
+    return null;
   }
 }
 
@@ -75,9 +59,9 @@ async function AuthenticatedShell({ children }: { children: ReactNode }) {
   const notifications = navigation?.groups
     .flatMap(({ items }) => items)
     .find(({ id }) => id === "notifications");
-  const notificationState = notifications
+  const notificationFeed = notifications
     ? await readHeaderNotifications()
-    : undefined;
+    : null;
   const sidebar = navigation ? (
     <DesktopSidebar
       initiallyExpanded={isSidebarExpanded(
@@ -88,39 +72,38 @@ async function AuthenticatedShell({ children }: { children: ReactNode }) {
   ) : undefined;
 
   return (
-    <ApplicationShell
-      bottomNavigation={
-        navigation && isPatient ? (
-          <PatientBottomNavigation navigation={navigation} />
-        ) : undefined
-      }
-      header={
-        <ApplicationHeader
-          actions={
-            notifications &&
-            notificationState && (
-              <HeaderNotifications
-                href={notifications.href}
-                state={notificationState}
-              />
-            )
-          }
-          breadcrumbs={
-            navigation && <NavigationBreadcrumbs navigation={navigation} />
-          }
-          hasDesktopSidebar={Boolean(sidebar)}
-          navigation={
-            navigation && !isPatient ? (
-              <WorkspaceMobileNavigation navigation={navigation} />
-            ) : undefined
-          }
-          profile={profile}
-        />
-      }
-      sidebar={sidebar}
+    <NotificationFeedProvider
+      enabled={Boolean(notifications)}
+      initialFeed={notificationFeed}
     >
-      {children}
-    </ApplicationShell>
+      <ApplicationShell
+        bottomNavigation={
+          navigation && isPatient ? (
+            <PatientBottomNavigation navigation={navigation} />
+          ) : undefined
+        }
+        header={
+          <ApplicationHeader
+            actions={
+              notifications && <HeaderNotifications href={notifications.href} />
+            }
+            breadcrumbs={
+              navigation && <NavigationBreadcrumbs navigation={navigation} />
+            }
+            hasDesktopSidebar={Boolean(sidebar)}
+            navigation={
+              navigation && !isPatient ? (
+                <WorkspaceMobileNavigation navigation={navigation} />
+              ) : undefined
+            }
+            profile={profile}
+          />
+        }
+        sidebar={sidebar}
+      >
+        {children}
+      </ApplicationShell>
+    </NotificationFeedProvider>
   );
 }
 

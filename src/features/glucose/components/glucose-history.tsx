@@ -21,11 +21,10 @@ export async function GlucoseHistory({
     },
   );
 
-  const reportDay = new Date().toISOString().slice(0, 10);
-  async function generateReport() {
+  async function generateReport(reportId: string) {
     "use server";
 
-    return submitGlucoseReport(userId, reportDay);
+    return submitGlucoseReport(userId, reportId);
   }
 
   return (

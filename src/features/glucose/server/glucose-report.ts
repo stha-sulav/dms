@@ -1,6 +1,6 @@
 import "server-only";
 
-import { createHash } from "node:crypto";
+import { z } from "zod";
 import { hasActionOrigin } from "@/features/auth/server/auth-action-origin";
 import { getPatientReportSession } from "@/features/auth/server/session";
 import { readPatientProfileId } from "@/features/patients/server/patient-profile-repository";
@@ -8,7 +8,7 @@ import { requestReport } from "@/server/aws/report-api-client";
 import { reportServerError } from "@/server/report-server-error";
 
 export type GlucoseReportState =
-  | { status: "processing" | "ready" }
+  | { status: "processing" | "ready"; reportId: string }
   | { status: "dry-run"; rangeStart: string; rangeEnd: string }
   | { status: "error" | "unknown" | "failed"; message: string };
 
@@ -18,23 +18,7 @@ const accessError = {
 } as const;
 
 const inFlight = new Map<string, Promise<GlucoseReportState>>();
-
-function dailyReportId(patientId: string, utcDay: string) {
-  const bytes = createHash("sha256")
-    .update(`dms:glucose-report:${patientId}:${utcDay}`)
-    .digest();
-  // UUIDv8 with the RFC variant for this deterministic, application-defined ID.
-  bytes[6] = (bytes[6] & 0x0f) | 0x80;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = bytes.toString("hex", 0, 16);
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    hex.slice(12, 16),
-    hex.slice(16, 20),
-    hex.slice(20),
-  ].join("-");
-}
+const reportIdSchema = z.uuidv4().refine((id) => id === id.toLowerCase());
 
 async function sendReport(
   patientId: string,
@@ -76,15 +60,14 @@ async function sendReport(
         message: "The report service marked this request as failed.",
       };
     default:
-      return { status: result.status };
+      return { status: result.status, reportId: result.reportId };
   }
 }
 
-// Both arguments are captured by the page's server action. Recheck the
-// current session in case the account changed while the page was open.
+// Recheck the account captured by the page before using the submitted ID.
 export async function submitGlucoseReport(
   expectedUserId: string,
-  utcDay: string,
+  input: unknown,
 ): Promise<GlucoseReportState> {
   let patientId: string | undefined;
   let accessToken: string;
@@ -105,17 +88,20 @@ export async function submitGlucoseReport(
         "Your patient profile is unavailable. Reload this page to try again.",
     };
 
-  // This UTC day scopes idempotency. The request Lambda freezes the actual
-  // reporting interval when it first accepts the request.
-  const reportId = dailyReportId(patientId, utcDay);
-  const pending = inFlight.get(reportId);
+  const parsedId = reportIdSchema.safeParse(input);
+  if (!parsedId.success)
+    return { status: "error", message: "The report request is invalid." };
+
+  const reportId = parsedId.data;
+  const key = `${patientId}:${reportId}`;
+  const pending = inFlight.get(key);
   if (pending) return pending;
 
   const request = sendReport(patientId, reportId, accessToken);
-  inFlight.set(reportId, request);
+  inFlight.set(key, request);
   try {
     return await request;
   } finally {
-    inFlight.delete(reportId);
+    inFlight.delete(key);
   }
 }

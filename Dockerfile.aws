@@ -85,7 +85,7 @@ FROM build-source AS build-standard-report
 RUN --network=none node --import tsx --import ./src/features/auth/server/session-test-setup.mjs \
     --test --test-reporter=tap --test-name-pattern='^My Reports' \
     src/features/auth/server/session.test.ts > /tmp/report-tests.tap || { cat /tmp/report-tests.tap; exit 1; }; \
-    cat /tmp/report-tests.tap && grep -Fx '# pass 8' /tmp/report-tests.tap
+    cat /tmp/report-tests.tap && grep -Fx '# pass 9' /tmp/report-tests.tap
 COPY --from=selected-public-inputs /inputs/.build-inputs/fonts ./.build-inputs/fonts
 COPY --from=selected-public-inputs /inputs/.build-inputs/google-fonts.cjs ./.build-inputs/google-fonts.cjs
 RUN --network=none node scripts/deployment/aws-build-inputs.mjs build-standard-report

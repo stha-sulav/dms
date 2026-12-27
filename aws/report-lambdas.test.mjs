@@ -414,8 +414,13 @@ beforeEach((t) => {
     uploads.push(input);
     assert.equal(input.IfNoneMatch, "*");
     assert.equal(input.ACL, undefined);
-    assert.equal(input.ContentType, "text/csv; charset=utf-8");
-    assert.match(input.Metadata.sha256, /^[0-9a-f]{64}$/);
+    if (input.Key.startsWith("task2/report-events/")) {
+      assert.equal(input.ContentType, "application/json");
+      assert.equal(input.Body, '{"version":1}');
+    } else {
+      assert.equal(input.ContentType, "text/csv; charset=utf-8");
+      assert.match(input.Metadata.sha256, /^[0-9a-f]{64}$/);
+    }
     if (objects.has(input.Key))
       throw Object.assign(new Error("Synthetic object already exists"), {
         $metadata: { httpStatusCode: 412 },
@@ -423,6 +428,71 @@ beforeEach((t) => {
     objects.set(input.Key, input);
     return {};
   };
+});
+
+test("completion markers are create-only, follow confirmed Ready, and recover an ambiguous write", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  t.after(() => {
+    delete process.env.ENABLE_REPORT_COMPLETION_MARKERS;
+  });
+  process.env.ENABLE_REPORT_COMPLETION_MARKERS = "true";
+  putRequest();
+  const marker = `task2/report-events/${patientId}/${reportId}.json`;
+  const send = services.s3;
+  let markerWrites = 0;
+  services.s3 = (command) => {
+    if (command.input.Key !== marker) return send(command);
+    assert.equal(request().status.S, "Ready");
+    assert.ok(objects.has(fileKey(report)));
+    const result = send(command);
+    if (++markerWrites === 1) throw new Error("Synthetic lost response");
+    return result;
+  };
+  await runExport();
+  assert.ok(objects.has(marker));
+  await runExport();
+  assert.equal(uploads.filter(({ Key }) => Key === marker).length, 2);
+  assert.equal(objects.size, 2);
+  assert.equal(queries.length, 1);
+});
+
+test("completion markers stay off by default and failed writes or reports never change Ready semantics", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  t.after(() => {
+    delete process.env.ENABLE_REPORT_COMPLETION_MARKERS;
+  });
+  delete process.env.ENABLE_REPORT_COMPLETION_MARKERS;
+  putRequest();
+  await runExport();
+  assert.equal(uploads.length, 1);
+  process.env.ENABLE_REPORT_COMPLETION_MARKERS = "true";
+  putRequest(otherReport, { status: { S: "Failed" } });
+  await runExport(otherReport);
+  assert.equal(uploads.length, 1);
+  putRequest(otherReport);
+  const send = services.s3;
+  const dynamo = services.dynamo;
+  services.dynamo = (command) => {
+    if (
+      command instanceof UpdateItemCommand &&
+      command.input.ExpressionAttributeValues[":r"]?.S === "Ready"
+    )
+      throw new Error("Synthetic Ready transition failure");
+    return dynamo(command);
+  };
+  await assert.rejects(runExport(otherReport), /Report export failed/);
+  assert.equal(request(otherReport).status.S, "Processing");
+  assert.ok(objects.has(fileKey(otherReport)));
+  assert.equal(uploads.length, 2);
+  services.dynamo = dynamo;
+  services.s3 = (command) => {
+    if (command.input.Key.startsWith("task2/report-events/"))
+      throw new Error("Synthetic marker failure");
+    return send(command);
+  };
+  await runExport(otherReport);
+  assert.equal(request(otherReport).status.S, "Ready");
+  assert.equal(objects.size, 2);
 });
 
 test("dynamically accepts existing and newly provisioned owners and freezes the window on replay", async (t) => {
@@ -957,6 +1027,53 @@ function glucose(id, measured_at, glucose_mg_dl, options = {}) {
     ...options,
   };
 }
+
+test("same-day glucose reports keep separate windows and CSVs across a retry", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(rangeEnd) });
+  readings.push(glucose("1", "2026-12-19T23:00:00.000Z", "101"));
+  const first = await requestReport();
+  assert.equal(first.statusCode, 202);
+  assert.deepEqual(JSON.parse(first.body), { reportId, status: "Processing" });
+  await runExport(messages[0]);
+  const original = `${header}2026-12-19T23:00:00.000Z,101,FASTING\r\n`;
+  assert.equal(objects.get(fileKey(report)).Body, original);
+
+  const measuredAt = "2026-12-20T00:00:30.000Z";
+  t.mock.timers.tick(30_000);
+  readings.push(
+    glucose("2", measuredAt, "120"),
+    glucose("3", measuredAt, "130", { patient_id: otherPatientId }),
+  );
+  t.mock.timers.tick(30_000);
+  const next = { patientId, reportId: randomUUID() };
+  const second = await requestReport(next);
+  assert.equal(second.statusCode, 202);
+  assert.deepEqual(JSON.parse(second.body), {
+    reportId: next.reportId,
+    status: "Processing",
+  });
+
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(await requestReport(next), second);
+  assert.equal(
+    (await requestReport(next, callerArn, accessToken({ sub: recentSubject })))
+      .statusCode,
+    403,
+  );
+  assert.equal(messages.length, 2);
+  await runExport(messages[1]);
+  assert.deepEqual(queries, [
+    [patientId, rangeStart, rangeEnd],
+    [patientId, "2026-12-13T00:01:00.000Z", "2026-12-20T00:01:00.000Z"],
+  ]);
+  assert.equal(
+    objects.get(fileKey(next)).Body,
+    `${original}${measuredAt},120,FASTING\r\n`,
+  );
+  assert.equal(objects.get(fileKey(report)).Body, original);
+  assert.equal(request().rangeStart.S, rangeStart);
+  assert.equal(request().rangeEnd.S, rangeEnd);
+});
 
 test("exports the original live window with patient isolation, ordered ties and CSV escaping", async () => {
   putRequest();

@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
+import { reportUuid } from "@/server/aws/report-read-storage";
 import { Badge } from "@/shared/components/ui/badge";
 import { Button, buttonVariants } from "@/shared/components/ui/button";
 import { myReportsPath } from "../report-path";
-import { listMyReports } from "../server/patient-reports";
+import { getMyReportDownload, listMyReports } from "../server/patient-reports";
 import { RefreshReportsButton } from "./refresh-reports-button";
 
 const utc = new Intl.DateTimeFormat("en", {
@@ -20,9 +21,13 @@ function UtcTime({ value }: { value: string }) {
 export async function MyReports({
   searchParams,
 }: {
-  searchParams: Promise<{ after?: string | string[] }>;
+  searchParams: Promise<{
+    after?: string | string[];
+    report?: string | string[];
+  }>;
 }) {
-  const { after } = await searchParams;
+  const { after, report } = await searchParams;
+  const requestedId = reportUuid.safeParse(report).data;
   const result = await listMyReports(after);
   if (result.status === "unauthenticated") redirect("/login");
   if (result.status === "forbidden" || result.status === "renewable")
@@ -39,6 +44,14 @@ export async function MyReports({
     );
 
   const { reports, next } = result;
+  const requested = reports.find(({ id }) => id === requestedId);
+  // The requested ID might be on another DynamoDB page.
+  const requestedDownload =
+    requestedId && !requested
+      ? await getMyReportDownload(requestedId)
+      : undefined;
+  const canDownloadRequested =
+    requested?.canDownload || requestedDownload?.status === "ready";
   return (
     <section className="space-y-4 rounded-xl border bg-card p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -47,6 +60,28 @@ export async function MyReports({
           <RefreshReportsButton />
         )}
       </div>
+      {requestedId && (
+        <div className="space-y-2 rounded-lg border p-3">
+          <h3 className="text-dms-secondary font-semibold">Requested report</h3>
+          {canDownloadRequested ? (
+            <a
+              className={buttonVariants({ variant: "outline" })}
+              href={`/api/reports/${requestedId}/download`}
+            >
+              Download requested CSV
+            </a>
+          ) : (
+            <p className="text-dms-secondary text-muted-foreground">
+              {requested?.status === "Failed"
+                ? "This report failed. Generate another report to try again."
+                : "This report is unavailable to download. Refresh to check again."}
+            </p>
+          )}
+          {!canDownloadRequested && requested?.status !== "Failed" && (
+            <RefreshReportsButton />
+          )}
+        </div>
+      )}
       {reports.length === 0 ? (
         <p className="text-dms-secondary text-muted-foreground">
           {after
@@ -122,7 +157,15 @@ export async function MyReports({
         {after && (
           <Button
             nativeButton={false}
-            render={<Link href={myReportsPath} prefetch={false} />}
+            render={
+              <Link
+                href={{
+                  pathname: myReportsPath,
+                  query: { report: requestedId },
+                }}
+                prefetch={false}
+              />
+            }
             variant="ghost"
           >
             First page
@@ -133,7 +176,10 @@ export async function MyReports({
             nativeButton={false}
             render={
               <Link
-                href={{ pathname: myReportsPath, query: { after: next } }}
+                href={{
+                  pathname: myReportsPath,
+                  query: { after: next, report: requestedId },
+                }}
                 prefetch={false}
               />
             }

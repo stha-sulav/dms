@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { completionEvent } from "./fixtures/report-completion-event.mjs";
 import {
   GetItemCommand,
   PublishCommand,
@@ -443,6 +444,93 @@ function scheduledFixture(t, pages = [[report, otherReport]]) {
   return scans;
 }
 
+test("completion inbox and scheduled recovery share the owner insert and deduplication", async (t) => {
+  scheduledFixture(t, [[report, otherReport]]);
+  const event = completionEvent(patientId, reportId);
+  t.after(() => {
+    delete process.env.ENABLE_EVENT_INBOX_WRITES;
+  });
+  delete process.env.ENABLE_EVENT_INBOX_WRITES;
+  assert.deepEqual(await notify(event, timeBudget), { mode: "DISABLED" });
+  assert.equal(notifications.size, 0);
+
+  process.env.ENABLE_EVENT_INBOX_WRITES = "true";
+  const results = await Promise.all([
+    notify(event, timeBudget),
+    notify(event, timeBudget),
+    notify(schedule, timeBudget),
+  ]);
+  assert.equal(results[0].mode, "EVENT_INBOX");
+  assert.equal(results[1].mode, "EVENT_INBOX");
+  assert.equal(results[2].mode, "SCHEDULED");
+  // The second report has no marker or event and is recovered by the sweep.
+  assert.deepEqual(
+    notifications,
+    new Map([
+      [`report-ready:${patientId}:${reportId}`, userId],
+      [`report-ready:${otherPatientId}:${reportId}`, otherUserId],
+    ]),
+  );
+  assert.deepEqual(await notify(event, timeBudget), {
+    mode: "EVENT_INBOX",
+    status: "DUPLICATE",
+  });
+  assert.equal(connects, closes);
+});
+
+test("completion inbox rejects invalid envelopes and rechecks report eligibility", async (t) => {
+  scheduledFixture(t, [[report]]);
+  process.env.ENABLE_EVENT_INBOX_WRITES = "true";
+  process.env.ENABLE_SCHEDULED_WRITES = "false";
+  t.after(() => {
+    delete process.env.ENABLE_EVENT_INBOX_WRITES;
+  });
+  const event = completionEvent(patientId, reportId);
+  for (const invalid of [
+    { ...event, "detail-type": "Object Deleted" },
+    { ...event, account: "000000000000" },
+    {
+      ...event,
+      detail: { ...event.detail, bucket: { name: "another-bucket" } },
+    },
+    ...[
+      `${event.detail.object.key}/extra`,
+      `${event.detail.object.key}\n`,
+      event.detail.object.key.replace(reportId, "invalid"),
+    ].map((key) => ({
+      ...event,
+      detail: { ...event.detail, object: { key } },
+    })),
+  ]) {
+    await assert.rejects(
+      notify(invalid, timeBudget),
+      /Invalid report completion/,
+    );
+  }
+  assert.equal(lookups.length, 0);
+  process.env.REPORT_RECONCILE_SCOPE = "other";
+  await assert.rejects(
+    notify(event, timeBudget),
+    /Invalid event notification configuration/,
+  );
+  process.env.REPORT_RECONCILE_SCOPE = "synthetic";
+  for (const fields of [
+    { status: { S: "Processing" } },
+    { demo: { BOOL: true } },
+    { fileKey: { S: "wrong" } },
+    { patientId: { S: otherPatientId } },
+    { updatedAt: { S: "2026-12-24T23:59:59.999Z" } },
+  ]) {
+    registrations.set(partitionKey(report), readyReport(report, fields));
+    assert.equal((await notify(event, timeBudget)).status, "IGNORED");
+  }
+  registrations.delete(partitionKey(report));
+  assert.equal((await notify(event, timeBudget)).status, "IGNORED");
+  assert.equal(connects, 0);
+  registrations.set(partitionKey(report), readyReport(report));
+  assert.equal((await notify(event, timeBudget)).status, "INSERTED");
+});
+
 test("scheduled writes default off and require a separate synthetic deployment scope", async (t) => {
   const scans = scheduledFixture(t);
   delete process.env.ENABLE_SCHEDULED_WRITES;
@@ -520,6 +608,18 @@ test("scheduled reconciliation resolves current owners and deduplicates overlapp
   );
   assert.ok(scans.some(({ page }) => page === 1));
   assert.equal(connects, closes);
+});
+
+test("scheduled reconciliation keeps a dismissed report notification deduplicated", async (t) => {
+  scheduledFixture(t, [[report]]);
+  const key = `report-ready:${patientId}:${reportId}`;
+  const dismissed = { userId, dismissedAt: cutoff };
+  notifications.set(key, dismissed);
+
+  const result = await notify(schedule, timeBudget);
+  assert.equal(result.inserted, 0);
+  assert.equal(result.duplicate, 1);
+  assert.deepEqual(notifications, new Map([[key, dismissed]]));
 });
 
 test("scheduled reconciliation ignores invalid, demo, pre-cutoff and unverified reports", async (t) => {

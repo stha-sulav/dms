@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { parseReportCompletionEvent } from "../report-completion-event.mjs";
 
 const reportTable = "dms-report-requests";
 const scheduledSource = "aws.events";
@@ -128,19 +129,18 @@ function validateSchedule(event, arn) {
     throw new Error("Invalid scheduled notification event");
 }
 
-async function reconcile(event, context, env) {
-  validateSchedule(event, env.REPORT_RECONCILE_RULE_ARN);
-  if (env.ENABLE_SCHEDULED_WRITES !== "true") return { mode: "DISABLED" };
-
+function notificationCutoff(env, errorMessage) {
   const cutoff = env.REPORT_RECONCILE_CUTOFF;
   if (
     env.REPORT_RECONCILE_SCOPE !== "synthetic" ||
     !isCanonicalTime(cutoff) ||
-    !databaseConfigured(env) ||
-    typeof context?.getRemainingTimeInMillis !== "function"
+    !databaseConfigured(env)
   )
-    throw new Error("Invalid scheduled notification configuration");
+    throw new Error(errorMessage);
+  return cutoff;
+}
 
+async function openReportStore() {
   const { DynamoDBClient, GetItemCommand, ScanCommand, UpdateItemCommand } =
     await import("@aws-sdk/client-dynamodb");
   const dynamo = new DynamoDBClient({ maxAttempts: 1 });
@@ -156,6 +156,59 @@ async function reconcile(event, context, env) {
         }),
       )
     ).Item;
+  return {
+    get,
+    send,
+    ScanCommand,
+    UpdateItemCommand,
+    close: () => dynamo.destroy(),
+  };
+}
+
+async function deliverNotification(get, connect, patientId, reportId, cutoff) {
+  const confirmed = await get(reportKey(patientId, reportId));
+  if (!isEligible(confirmed, patientId, reportId, cutoff)) return "IGNORED";
+  return insert(await connect(), patientId, reportId);
+}
+
+async function notifyFromCompletion(event, env) {
+  const { patientId, reportId } = parseReportCompletionEvent(event);
+  if (env.ENABLE_EVENT_INBOX_WRITES !== "true") return { mode: "DISABLED" };
+  const cutoff = notificationCutoff(
+    env,
+    "Invalid event notification configuration",
+  );
+  const { get, close } = await openReportStore();
+  let db;
+  try {
+    const status = await deliverNotification(
+      get,
+      async () =>
+        (db = await openDatabase(env, { query_timeout: queryTimeoutMs })),
+      patientId,
+      reportId,
+      cutoff,
+    );
+    return { mode: "EVENT_INBOX", status };
+  } catch {
+    throw new Error("Event report notification delivery failed");
+  } finally {
+    await db?.end().catch(() => {});
+    close();
+  }
+}
+
+async function reconcile(event, context, env) {
+  validateSchedule(event, env.REPORT_RECONCILE_RULE_ARN);
+  if (env.ENABLE_SCHEDULED_WRITES !== "true") return { mode: "DISABLED" };
+  if (typeof context?.getRemainingTimeInMillis !== "function")
+    throw new Error("Invalid scheduled notification configuration");
+  const cutoff = notificationCutoff(
+    env,
+    "Invalid scheduled notification configuration",
+  );
+  const { get, send, ScanCommand, UpdateItemCommand, close } =
+    await openReportStore();
 
   let stage = "checkpoint";
   let db;
@@ -201,28 +254,32 @@ async function reconcile(event, context, env) {
         }),
       );
       let connectionFailed = false;
+      const connect = async () => {
+        if (connectionFailed)
+          throw new Error("Database connection unavailable");
+        if (db) return db;
+        try {
+          db = await openDatabase(env, { query_timeout: queryTimeoutMs });
+          return db;
+        } catch (error) {
+          connectionFailed = true;
+          throw error;
+        }
+      };
       for (const item of page.Items ?? []) {
         const patientId = item.patientId?.S;
         const reportId = item.reportId?.S;
         if (!isEligible(item, patientId, reportId, cutoff)) continue;
         try {
-          const confirmed = await get(reportKey(patientId, reportId));
-          if (!isEligible(confirmed, patientId, reportId, cutoff)) continue;
-          if (connectionFailed) {
-            totals.failed++;
-            continue;
-          }
-          if (!db) {
-            try {
-              db = await openDatabase(env, { query_timeout: queryTimeoutMs });
-            } catch {
-              connectionFailed = true;
-              totals.failed++;
-              continue;
-            }
-          }
-          const status = await insert(db, patientId, reportId);
-          totals[status === "INSERTED" ? "inserted" : "duplicate"]++;
+          const status = await deliverNotification(
+            get,
+            connect,
+            patientId,
+            reportId,
+            cutoff,
+          );
+          if (status !== "IGNORED")
+            totals[status === "INSERTED" ? "inserted" : "duplicate"]++;
         } catch {
           totals.failed++;
         }
@@ -283,7 +340,7 @@ async function reconcile(event, context, env) {
     throw new Error(`Scheduled notification failed at ${stage}`);
   } finally {
     await db?.end().catch(() => {});
-    dynamo.destroy();
+    close();
   }
 }
 
@@ -308,6 +365,7 @@ function parse(record, topic) {
 
 export async function handler(event, context) {
   const e = process.env;
+  if (event?.source === "aws.s3") return notifyFromCompletion(event, e);
   if (
     event?.source !== undefined ||
     event?.["detail-type"] !== undefined ||

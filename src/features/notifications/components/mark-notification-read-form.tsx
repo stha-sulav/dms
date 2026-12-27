@@ -2,21 +2,40 @@
 
 import { useActionState } from "react";
 import { Button } from "@/shared/components/ui/button";
-import { markNotificationRead } from "../server/notification-actions";
+import type { NotificationChange } from "../notification-feed";
+import { useNotificationFeed } from "./notification-feed-provider";
 
-export function MarkNotificationReadForm({ id }: { id: string }) {
-  const [result, action, pending] = useActionState(markNotificationRead, {
-    message: "",
-  });
+const labels = {
+  read: ["Mark as read", "Marking as read…"],
+  "read-all": ["Mark all as read", "Marking all as read…"],
+  dismiss: ["Dismiss", "Dismissing…"],
+} as const;
+
+export function NotificationActionForm({
+  change,
+  compact = false,
+}: {
+  change: NotificationChange;
+  compact?: boolean;
+}) {
+  const { change: update, isChanging } = useNotificationFeed();
+  const [failed, action, pending] = useActionState(
+    async () => !(await update(change)),
+    false,
+  );
   return (
     <form action={action} className="space-y-2">
-      <input name="id" type="hidden" value={id} />
-      <Button disabled={pending} type="submit" variant="outline">
-        {pending ? "Marking as read…" : "Mark as read"}
+      <Button
+        disabled={pending || isChanging}
+        size={compact ? "xs" : "default"}
+        type="submit"
+        variant={compact ? "ghost" : "outline"}
+      >
+        {labels[change.type][pending ? 1 : 0]}
       </Button>
-      {result.message && (
-        <p className="text-sm text-destructive" role="alert">
-          {result.message}
+      {failed && !pending && (
+        <p className="text-destructive text-xs" role="alert">
+          Could not update notifications. Try again.
         </p>
       )}
     </form>

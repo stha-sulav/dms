@@ -12,6 +12,10 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import {
+  reportCompletionKey,
+  reportEventBucket,
+} from "../report-completion-event.mjs";
+import {
   isUuid,
   parseReportJob,
   str,
@@ -25,8 +29,7 @@ import { withReportPostgres } from "../report-postgres.mjs";
 
 const db = new DynamoDBClient({}),
   s3 = new S3Client({});
-const table = "dms-report-requests",
-  bucket = "dms-app-storage";
+const table = "dms-report-requests";
 const owner = "demo-patient-04",
   start = "2026-12-13T00:00:00Z",
   end = "2026-12-20T00:00:00Z";
@@ -136,8 +139,19 @@ async function processRecord(record, ctx) {
   )
     throw Error("Unexpected queue");
   const job = parseReportJob(record.body);
-  if (!job || !isUuid(job.patientId) || !isUuid(job.reportId)) return;
+  if (
+    !job ||
+    job.patientId.length !== 36 ||
+    job.reportId.length !== 36 ||
+    !isUuid(job.patientId) ||
+    !isUuid(job.reportId)
+  )
+    return;
   const { patientId, reportId } = job;
+  const obj = {
+    Bucket: reportEventBucket,
+    Key: `task2/reports/${patientId}/${reportId}.csv`,
+  };
   const ref = {
     TableName: table,
     Key: { patientId: { S: patientId }, reportId: { S: reportId } },
@@ -146,7 +160,12 @@ async function processRecord(record, ctx) {
     new GetItemCommand({ ...ref, ConsistentRead: true }),
   );
   const digest = verifiedJobDigest(job, i);
-  if (!digest || !isLive(i) || i.status?.S !== "Processing") return;
+  if (!digest || !isLive(i)) return;
+  if (i.status?.S === "Ready" && i.fileKey?.S === obj.Key) {
+    await writeCompletionMarker(patientId, reportId);
+    return;
+  }
+  if (i.status?.S !== "Processing") return;
   if (!(await confirmDispatch(ref, i, digest))) return;
   const a = i.rangeStart?.S,
     b = i.rangeEnd?.S;
@@ -155,10 +174,6 @@ async function processRecord(record, ctx) {
   );
   const Body = csv(rows),
     hash = createHash("sha256").update(Body).digest("hex");
-  const obj = {
-    Bucket: bucket,
-    Key: `task2/reports/${patientId}/${reportId}.csv`,
-  };
   try {
     await s3.send(
       new PutObjectCommand({
@@ -207,11 +222,32 @@ async function processRecord(record, ctx) {
     if (current.status?.S !== "Ready" || current.fileKey?.S !== obj.Key)
       throw err;
   }
+  await writeCompletionMarker(patientId, reportId);
   console.info({
     messageId: record.messageId,
     result: "Ready",
     rows: rows.length,
   });
+}
+
+async function writeCompletionMarker(patientId, reportId) {
+  if (process.env.ENABLE_REPORT_COMPLETION_MARKERS !== "true") return;
+  try {
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: reportEventBucket,
+        Key: reportCompletionKey(patientId, reportId),
+        Body: '{"version":1}',
+        ContentType: "application/json",
+        IfNoneMatch: "*",
+      }),
+      { abortSignal: AbortSignal.timeout(3000) },
+    );
+  } catch (error) {
+    // An earlier attempt may have stored the marker before losing its response.
+    if (error?.$metadata?.httpStatusCode !== 412)
+      console.warn({ code: "REPORT_COMPLETION_MARKER_FAILED" });
+  }
 }
 
 function isLive(item) {

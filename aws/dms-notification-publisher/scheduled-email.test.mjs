@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { completionEvent } from "../fixtures/report-completion-event.mjs";
 
 const publisher =
   process.env.DMS_TEST_NOTIFICATION_PUBLISHER ??
@@ -117,7 +118,7 @@ registerHooks({
 });
 const { handler } = await import(publisher);
 const region = "us-east-1";
-const account = "000000000000";
+const account = "018872551527";
 const role = `arn:aws:iam::${account}:role/TestRole`;
 const rule = `arn:aws:events:${region}:${account}:rule/email-test`;
 const context = {
@@ -261,13 +262,19 @@ function setup(t) {
       if (name === "GetItemCommand") {
         assert.equal(input.ConsistentRead, true);
         if (
-          faults.revokeBeforeFinalRead &&
+          (faults.revokeBeforeFinalRead || faults.reviseBeforeFinalRead) &&
           input.Key.patientId.S === "notification-email-registry-v1" &&
           [...table.values()].some((item) => item.sns_scheduledEmailLease)
         ) {
-          faults.revokeBeforeFinalRead = false;
           const entry = JSON.parse(row.enrollment.S);
-          row.enrollment.S = JSON.stringify({ ...entry, consent: false });
+          if (faults.reviseBeforeFinalRead) {
+            faults.reviseBeforeFinalRead = false;
+            row.revision = attr(id(400));
+            row.enrollment.S = JSON.stringify({ ...entry, revision: id(400) });
+          } else {
+            faults.revokeBeforeFinalRead = false;
+            row.enrollment.S = JSON.stringify({ ...entry, consent: false });
+          }
         }
         return { Item: structuredClone(row) };
       }
@@ -467,6 +474,98 @@ test("only explicit consent retries recover an uncertain CreateTopic response", 
     f.operations.filter((name) => name === "CreateTopicCommand").length,
     1,
   );
+});
+
+test("completion email shares the scheduled publication lease and stays off by default", async (t) => {
+  const f = setup(t);
+  t.after(() => {
+    delete process.env.ENABLE_EVENT_EMAIL_WRITES;
+  });
+  delete process.env.ENABLE_EVENT_EMAIL_WRITES;
+  await f.action(f.first, "enable");
+  const topic = f.confirmed(f.first);
+  f.add(report(f.first, 101));
+  const event = completionEvent(f.first.id, id(101));
+  assert.deepEqual(await handler(event, context), { mode: "EMAIL_DISABLED" });
+  assert.equal(f.messages.length, 0);
+
+  process.env.ENABLE_EVENT_EMAIL_WRITES = "true";
+  f.operations.length = 0;
+  const results = await Promise.all([
+    handler(event, context),
+    handler(event, context),
+    handler(schedule, context),
+  ]);
+  assert.equal(
+    results.reduce((sum, row) => sum + row.published, 0),
+    1,
+  );
+  assert.equal((await handler(event, context)).published, 0);
+  assert.equal(f.messages.length, 1);
+  assert.deepEqual(f.messages[0], {
+    TopicArn: topic,
+    Subject: "Your DMS report is ready",
+    Message:
+      "Sign in to the Diabetes Management System and open My Reports to view your report.",
+  });
+  assert.ok(!f.operations.includes("CreateTopicCommand"));
+  assert.ok(!f.operations.includes("SubscribeCommand"));
+  process.env.ENABLE_SCHEDULED_EMAIL_WRITES = "false";
+  f.add(report(f.first, 102));
+  assert.equal(
+    (await handler(completionEvent(f.first.id, id(102)), context)).published,
+    1,
+  );
+});
+
+test("completion email checks Ready, consent timing, ownership, subscriber and consent revision", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-27T00:00:00Z"),
+  });
+  const f = setup(t);
+  t.after(() => {
+    delete process.env.ENABLE_EVENT_EMAIL_WRITES;
+  });
+  process.env.ENABLE_EVENT_EMAIL_WRITES = "true";
+  process.env.ENABLE_SCHEDULED_EMAIL_WRITES = "false";
+  const event = completionEvent(f.first.id, id(101));
+  const send = async () => (await handler(event, context)).published;
+  await assert.rejects(
+    handler({ ...event, region: "us-west-2" }, context),
+    /Invalid report completion/,
+  );
+  assert.equal(await send(), 0); // Missing report.
+  f.add(report(f.first, 101, { fileKey: attr("wrong") }));
+  assert.equal(await send(), 0);
+  f.add(report(f.first, 101));
+  assert.equal(await send(), 0); // No consent.
+  await f.action(f.first, "enable");
+  assert.equal(await send(), 0); // Pending subscription.
+  const topic = f.confirmed(f.first);
+  f.add(report(f.first, 101, { updatedAt: attr("2026-12-26T00:00:00.000Z") }));
+  assert.equal(await send(), 0); // Consent occurred after completion.
+  f.add(report(f.first, 101, { updatedAt: attr(cutoff) }));
+  assert.equal(await send(), 0);
+  f.add(report(f.first, 101));
+  f.first.owned = false;
+  assert.equal(await send(), 0);
+  f.first.owned = true;
+  f.first.verified = false;
+  assert.equal(await send(), 0);
+  f.first.verified = true;
+  const subscriptions = f.topics.get(topic);
+  subscriptions.push({ SubscriptionArn: "PendingConfirmation" });
+  assert.equal(await send(), 0);
+  subscriptions.pop();
+  const originalEndpoint = subscriptions[0].Endpoint;
+  subscriptions[0].Endpoint = "wrong-fictional@example.test";
+  assert.equal(await send(), 0);
+  subscriptions[0].Endpoint = originalEndpoint;
+  f.faults.reviseBeforeFinalRead = true;
+  assert.equal(await send(), 0);
+  assert.equal(f.faults.reviseBeforeFinalRead, false);
+  assert.equal(f.messages.length, 0);
 });
 
 test("scheduled sends only generic content to the matching confirmed patient", async (t) => {

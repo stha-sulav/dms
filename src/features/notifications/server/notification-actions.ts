@@ -1,29 +1,26 @@
 "use server";
 
-import { refresh } from "next/cache";
 import { z } from "zod";
 import { hasActionOrigin } from "@/features/auth/server/auth-action-origin";
+import { AuthorizationError } from "@/features/authorization/server/authorization";
 import { reportServerError } from "@/server/report-server-error";
-import { markMyNotificationRead } from "./notification-repository";
+import { updateMyNotifications } from "./notification-repository";
 
-const failed = {
-  message: "Could not mark this notification as read. Try again.",
-};
+const changeSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("read"), id: z.uuid() }),
+  z.strictObject({ type: z.literal("read-all") }),
+  z.strictObject({ type: z.literal("dismiss"), id: z.uuid() }),
+]);
 
-export async function markNotificationRead(
-  _state: typeof failed,
-  form: FormData,
-) {
-  const id = z.uuid().safeParse(form.get("id"));
-  if (!id.success || !(await hasActionOrigin())) return failed;
-
+export async function changeNotification(input: unknown) {
+  const change = changeSchema.safeParse(input);
+  if (!change.success || !(await hasActionOrigin())) return false;
   try {
-    await markMyNotificationRead(id.data);
+    return await updateMyNotifications(change.data);
   } catch (error) {
-    reportServerError("Mark notification read failed", error);
-    return failed;
+    if (!(error instanceof AuthorizationError)) {
+      reportServerError("Notification update failed", error);
+    }
+    return false;
   }
-
-  refresh();
-  return { message: "" };
 }

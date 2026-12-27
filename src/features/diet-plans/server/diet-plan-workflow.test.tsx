@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { GET as getNotificationFeed } from "@/app/api/notifications/route";
 import { startSession } from "@/features/auth/server/session";
 import { epochSeconds } from "@/features/auth/server/session-cookies";
 import {
@@ -20,8 +21,9 @@ import {
 } from "@/features/auth/server/session-test-setup.mjs";
 import type { ApplicationRole } from "@/features/authorization/role-policy";
 import { getSidebarNavigation } from "@/features/navigation/sidebar-navigation";
+import { NotificationFeedProvider } from "@/features/notifications/components/notification-feed-provider";
 import { NotificationInbox } from "@/features/notifications/components/notification-inbox";
-import { markNotificationRead } from "@/features/notifications/server/notification-actions";
+import { changeNotification } from "@/features/notifications/server/notification-actions";
 import { readMyNotifications } from "@/features/notifications/server/notification-repository";
 import { calendarDateInZone } from "@/shared/lib/patient-date-time";
 import {
@@ -106,6 +108,7 @@ type NoticeRow = {
   status: string;
   createdAt: string;
   readAt: string | null;
+  dismissedAt?: string;
 };
 type Storage = { plans: PlanRow[]; items: ItemRow[]; notices: NoticeRow[] };
 let storage: Storage;
@@ -373,18 +376,37 @@ function mockPostgres() {
         throw new Error("Synthetic notification write failure");
       return noResults;
     }
+    if (
+      /^(begin isolation level repeatable read read only|commit|rollback)$/.test(
+        text,
+      )
+    ) {
+      return noResults;
+    }
     if (text.includes('from "notifications"')) {
       assert.match(text, /"user_id" = \$1 and "notifications"\."status" = \$2/);
+      assert.match(text, /"notifications"\."dismissed_at" is null/);
+      assert.equal(params[0], actor.id);
+      assert.equal(params[1], "SENT");
+      const visible = storage.notices.filter(
+        (row) =>
+          row.userId === params[0] &&
+          row.status === params[1] &&
+          !row.dismissedAt,
+      );
+      if (text.startsWith("select count(*)")) {
+        assert.match(text, /"notifications"\."read_at" is null/);
+        return {
+          rows: [[String(visible.filter(({ readAt }) => !readAt).length)]],
+        };
+      }
       assert.match(
         text,
         /order by "notifications"\."created_at" desc, "notifications"\."id" desc/,
       );
       assert.doesNotMatch(text, /"title"|"message"/);
-      assert.equal(params[0], actor.id);
-      assert.equal(params[1], "SENT");
       return {
-        rows: storage.notices
-          .filter((row) => row.userId === params[0] && row.status === params[1])
+        rows: visible
           .sort(
             (a, b) =>
               b.createdAt.localeCompare(a.createdAt) ||
@@ -406,20 +428,34 @@ function mockPostgres() {
       };
     }
     if (text.startsWith('update "notifications"')) {
-      assert.match(text, /set "read_at" = now\(\)/);
       assert.match(text, /"user_id" = \$1 and "notifications"\."status" = \$2/);
-      assert.match(text, /"id" = \$3 and "notifications"\."read_at" is null/);
+      assert.match(text, /"notifications"\."dismissed_at" is null/);
       assert.equal(params[0], actor.id);
       assert.equal(params[1], "SENT");
-      const notice = storage.notices.find(
+      const visible = storage.notices.filter(
         (row) =>
           row.userId === params[0] &&
           row.status === params[1] &&
-          row.id === params[2] &&
-          row.readAt === null,
+          !row.dismissedAt,
       );
-      if (notice) notice.readAt = newVersion;
-      return noResults;
+      if (params.length === 2) {
+        assert.match(text, /set "read_at" = now\(\).*"read_at" is null/);
+        for (const notice of visible) notice.readAt ??= newVersion;
+        return noResults;
+      }
+      assert.match(text, /"id" = \$3\) returning "id"/);
+      const notice = visible.find((row) => row.id === params[2]);
+      if (text.includes('set "dismissed_at"')) {
+        assert.match(text, /set "dismissed_at" = now\(\)/);
+        if (notice) notice.dismissedAt = newVersion;
+      } else {
+        assert.match(
+          text,
+          /set "read_at" = coalesce\("notifications"\."read_at", now\(\)\)/,
+        );
+        if (notice) notice.readAt ??= newVersion;
+      }
+      return { rows: notice ? [[notice.id]] : [] };
     }
     assert.match(text, /from "diet_plans"/);
     return readPlanRows(text, params);
@@ -902,6 +938,14 @@ test("a draft publication commits one notice for its patient and a second plan i
   assert.notEqual(storage.notices[0].key, storage.notices[1].key);
 });
 
+async function renderNotificationInbox() {
+  return renderToStaticMarkup(
+    <NotificationFeedProvider enabled initialFeed={null}>
+      {await NotificationInbox({ searchParams })}
+    </NotificationFeedProvider>,
+  );
+}
+
 test("the inbox and read action isolate recipients and retain the original read timestamp", async () => {
   await signIn(author);
   for (const [index, patientId] of [profileA, profileB, profileA].entries()) {
@@ -922,34 +966,26 @@ test("the inbox and read action isolate recipients and retain the original read 
     key: "pending",
   };
   storage.notices.push(pending);
-  const mark = (id: string) => {
-    const form = new FormData();
-    form.set("id", id);
-    return markNotificationRead({ message: "" }, form);
-  };
+  const mark = (id: string) => changeNotification({ type: "read", id });
 
   await signIn(patientA);
   const initial = await readMyNotifications(1);
   assert.equal(initial.status, "ready");
   assert.deepEqual(
-    initial.rows.map(({ id }) => id),
+    initial.inbox.items.map(({ id }) => id),
     [latest.id, first.id],
   );
-  const unread = renderToStaticMarkup(
-    await NotificationInbox({ searchParams }),
-  );
+  const unread = await renderNotificationInbox();
   assert.match(unread, /Diet plan update/);
   assert.match(unread, /<time datetime=/i);
   assert.doesNotMatch(unread, /Synthetic plan|Synthetic guidance/);
   assert.equal(unread.match(/>Unread</g)?.length, 2);
 
-  await mark(other.id);
-  await mark(pending.id);
+  assert.equal(await mark(other.id), false);
+  assert.equal(await mark(pending.id), false);
   assert.equal(other.readAt, null);
   assert.equal(pending.readAt, null);
-  refresh.mock.resetCalls();
-  assert.deepEqual(await mark(first.id), { message: "" });
-  assert.equal(refresh.mock.callCount(), 1);
+  assert.equal(await mark(first.id), true);
   assert.ok(first.readAt);
   const readAt = first.readAt;
   await mark(first.id);
@@ -957,24 +993,19 @@ test("the inbox and read action isolate recipients and retain the original read 
   await signIn(patientA);
   const reloaded = await readMyNotifications(1);
   assert.equal(reloaded.status, "ready");
-  assert.equal(reloaded.rows[1].readAt?.getTime(), new Date(readAt).getTime());
-  assert.equal(
-    renderToStaticMarkup(await NotificationInbox({ searchParams })).match(
-      />Unread</g,
-    )?.length,
-    1,
-  );
+  assert.equal(reloaded.inbox.items[1].unread, false);
+  assert.equal((await renderNotificationInbox()).match(/>Unread</g)?.length, 1);
 
   await signIn(patientB);
   const ownInbox = await readMyNotifications(1);
   assert.equal(ownInbox.status, "ready");
   assert.deepEqual(
-    ownInbox.rows.map(({ id, readAt }) => [id, readAt]),
-    [[other.id, null]],
+    ownInbox.inbox.items.map(({ id, unread }) => [id, unread]),
+    [[other.id, true]],
   );
   cookieJar.clear();
   assert.equal((await readMyNotifications(1)).status, "unauthenticated");
-  assert.ok((await mark(other.id)).message);
+  assert.equal(await mark(other.id), false);
   assert.equal(other.readAt, null);
 });
 
@@ -993,22 +1024,103 @@ test("the report-ready inbox links only the recipient to My Reports and keeps re
     userId: patientB.id,
     key: "system-notice",
   });
-  const inbox = async () =>
-    renderToStaticMarkup(await NotificationInbox({ searchParams }));
   await signIn(patientA);
-  const unread = await inbox();
+  const unread = await renderNotificationInbox();
   assert.match(unread, /Your report is ready/);
   assert.match(unread, /href="\/patient\/reports"/);
   assert.match(unread, />Unread</);
   assert.doesNotMatch(unread, /report-ready:|500.*501/);
-  const form = new FormData();
-  form.set("id", reportNotice.id);
-  await markNotificationRead({ message: "" }, form);
-  const read = await inbox();
+  await changeNotification({ type: "read", id: reportNotice.id });
+  const read = await renderNotificationInbox();
   assert.match(read, /href="\/patient\/reports"/);
   assert.doesNotMatch(read, />Unread</);
   await signIn(patientB);
-  const other = await inbox();
+  const other = await renderNotificationInbox();
   assert.match(other, /System notification/);
   assert.doesNotMatch(other, /Your report is ready|\/patient\/reports/);
+});
+
+test("the notification feed counts all visible unread rows and bulk read is owner-scoped", async () => {
+  const others = [patientB.id, patientA.id, patientA.id].map(
+    (userId, index) => ({
+      id: uuid(600 + index),
+      userId,
+      key: `fixture:${index}`,
+      status: index === 1 ? "PENDING" : "SENT",
+      createdAt: version,
+      readAt: null,
+      dismissedAt: index === 2 ? version : undefined,
+    }),
+  );
+  const own = Array.from({ length: 23 }, (_, index) => ({
+    id: uuid(700 + index),
+    userId: patientA.id,
+    key: `own:${index}`,
+    status: "SENT",
+    createdAt: version,
+    readAt: index === 0 ? version : null,
+  }));
+  storage.notices.push(...others, ...own);
+  const request = new Request(
+    `https://dms.example/api/notifications?page=2&userId=${patientB.id}`,
+  );
+  cookieJar.clear();
+  assert.equal((await getNotificationFeed(request)).status, 401);
+  await signIn(patientA);
+  const response = await getNotificationFeed(request);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const feed = await response.json();
+  assert.equal(feed.items.length, 5);
+  assert.equal(feed.unreadCount, 22);
+  assert.deepEqual(
+    feed.inbox.items.map(({ id }: { id: string }) => id),
+    own
+      .slice(0, 3)
+      .reverse()
+      .map(({ id }) => id),
+  );
+  assert.equal(
+    await changeNotification({ type: "read-all", userId: patientB.id }),
+    false,
+  );
+  assert.equal(await changeNotification({ type: "read-all" }), true);
+  assert.equal(
+    (await (await getNotificationFeed(request)).json()).unreadCount,
+    0,
+  );
+  assert.equal(own[0].readAt, version);
+  assert.ok(own.every(({ readAt }) => readAt));
+  assert.ok(others.every(({ readAt }) => readAt === null));
+});
+
+test("dismissed report notifications stay hidden and preserve their original deduplication key", async () => {
+  const reportId = uuid(811);
+  const notice: NoticeRow = {
+    id: uuid(810),
+    userId: patientA.id,
+    key: `report-ready:${profileA}:${reportId}`,
+    status: "SENT",
+    createdAt: version,
+    readAt: null,
+  };
+  storage.notices.push(notice);
+  const dismiss = () => changeNotification({ type: "dismiss", id: notice.id });
+  await signIn(patientB);
+  assert.equal(await dismiss(), false);
+  await signIn(patientA);
+  const request = new Request("https://dms.example/api/notifications?page=1");
+  const before = await (await getNotificationFeed(request)).json();
+  assert.equal(before.items[0].href, "/patient/reports");
+  assert.equal(before.unreadCount, 1);
+  const original = { ...notice };
+  assert.equal(await dismiss(), true);
+  assert.deepEqual(storage.notices, [{ ...original, dismissedAt: newVersion }]);
+  await signIn(patientA);
+  assert.deepEqual(await (await getNotificationFeed(request)).json(), {
+    items: [],
+    unreadCount: 0,
+    inbox: { page: 1, items: [], hasNext: false },
+  });
+  assert.doesNotMatch(await renderNotificationInbox(), /Your report is ready/);
 });

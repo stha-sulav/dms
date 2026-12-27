@@ -1,4 +1,9 @@
 import { randomUUID } from "node:crypto";
+import {
+  parseReportCompletionEvent,
+  reportEventAccount,
+  reportEventRegion,
+} from "../report-completion-event.mjs";
 import { handleEmailPreferences } from "./email-enrollment.mjs";
 import {
   createEmailServices,
@@ -67,6 +72,8 @@ function sample(status) {
   };
 }
 export async function handler(event, context) {
+  if (event?.source === "aws.s3")
+    return publishFromCompletion(event, process.env);
   if (event?.requestContext || event?.routeKey) {
     return handleEmailPreferences(event, process.env, () => {
       const match = /^arn:aws:lambda:([a-z0-9-]+):(\d{12}):function:/.exec(
@@ -343,6 +350,45 @@ async function publishEnrolledEmail(store, sns, registry, key, row, recipient) {
   return true;
 }
 
+async function deliverReportEmail({ store, sns, enrollment }, key, cutoff) {
+  const patientId = key.patientId.S;
+  const row = await store.get(key);
+  if (!emailReady(row, patientId, key.reportId.S, cutoff)) return false;
+  const recipient = await enrollment.recipient(patientId, row.updatedAt.S);
+  return Boolean(
+    recipient &&
+      (await publishEnrolledEmail(store, sns, enrollment, key, row, recipient)),
+  );
+}
+
+async function publishFromCompletion(event, env) {
+  const { patientId, reportId } = parseReportCompletionEvent(event);
+  if (
+    env.ENABLE_EVENT_EMAIL_WRITES !== "true" ||
+    env.ENABLE_REPORT_EMAIL_ENROLLMENT !== "true"
+  )
+    return { mode: "EMAIL_DISABLED" };
+  const cutoff = env.REPORT_EMAIL_CUTOFF;
+  if (!canonicalTime(cutoff)) throw new Error("Invalid report email cutoff");
+  const services = await createEmailServices(
+    reportEventRegion,
+    reportEventAccount,
+    env,
+  );
+  try {
+    const published = await deliverReportEmail(
+      services,
+      { patientId: { S: patientId }, reportId: { S: reportId } },
+      cutoff,
+    );
+    return { mode: "EVENT_EMAIL", published: Number(published) };
+  } catch {
+    throw new Error("Event report email delivery failed");
+  } finally {
+    services.close();
+  }
+}
+
 async function reconcileEmail(event, context, env) {
   const { region, account } = validateEmailSchedule(
     event,
@@ -360,11 +406,8 @@ async function reconcileEmail(event, context, env) {
     typeof context.getRemainingTimeInMillis !== "function"
   )
     throw new Error("Invalid report email schedule configuration");
-  const { store, sns, enrollment, close } = await createEmailServices(
-    region,
-    account,
-    env,
-  );
+  const services = await createEmailServices(region, account, env);
+  const { store, close } = services;
 
   let stage = "checkpoint";
   try {
@@ -411,23 +454,7 @@ async function reconcileEmail(event, context, env) {
         if (!emailReady(item, patientId, reportId, cutoff)) continue;
         const key = { patientId: item.patientId, reportId: item.reportId };
         try {
-          const row = await store.get(key);
-          if (!emailReady(row, patientId, reportId, cutoff)) continue;
-          const recipient = await enrollment.recipient(
-            patientId,
-            row.updatedAt.S,
-          );
-          if (
-            recipient &&
-            (await publishEnrolledEmail(
-              store,
-              sns,
-              enrollment,
-              key,
-              row,
-              recipient,
-            ))
-          )
+          if (await deliverReportEmail(services, key, cutoff))
             totals.published++;
         } catch {
           totals.failed++;

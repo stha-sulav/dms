@@ -1,7 +1,9 @@
 "use client";
 
 import { FileTextIcon } from "lucide-react";
+import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
+import { myReportsPath } from "@/features/reports/report-path";
 import { Button } from "@/shared/components/ui/button";
 import type { GlucoseReportState } from "../server/glucose-report";
 
@@ -27,28 +29,38 @@ function reportMessage(result: GlucoseReportState) {
 export function GlucoseReportButton({
   generateReportAction,
 }: {
-  generateReportAction: () => Promise<GlucoseReportState>;
+  generateReportAction: (reportId: string) => Promise<GlucoseReportState>;
 }) {
   const [result, setResult] = useState<GlucoseReportState>();
   const [pending, startTransition] = useTransition();
   const running = useRef(false);
-  const submittedAction = useRef<typeof generateReportAction>(undefined);
-  const canSubmit =
-    !result || result.status === "error" || result.status === "unknown";
+  const unconfirmed = useRef<{
+    id: string;
+    action: typeof generateReportAction;
+  }>(undefined);
   const hasError =
     result?.status === "error" ||
     result?.status === "unknown" ||
     result?.status === "failed";
 
   function submit() {
-    if (running.current || !canSubmit) return;
-    // Keep the same bound UTC day even if navigation updated the page props.
-    const action = submittedAction.current ?? generateReportAction;
-    submittedAction.current = action;
+    if (running.current || pending) return;
+    const retry = unconfirmed.current;
+    const submission = retry ?? {
+      id: crypto.randomUUID(),
+      action: generateReportAction,
+    };
+    unconfirmed.current = submission;
     running.current = true;
     startTransition(async () => {
       try {
-        setResult(await action());
+        const outcome = await submission.action(submission.id);
+        if (retry && outcome.status === "error") {
+          setResult({ status: "unknown", message: outcome.message });
+          return;
+        }
+        if (outcome.status !== "unknown") unconfirmed.current = undefined;
+        setResult(outcome);
       } catch {
         setResult({
           status: "unknown",
@@ -64,8 +76,10 @@ export function GlucoseReportButton({
   return (
     <div className="sm:text-right">
       <Button
-        disabled={pending || !canSubmit}
-        onClick={submit}
+        disabled={pending}
+        onClick={(event) => {
+          if (event.detail <= 1) submit();
+        }}
         type="button"
         variant="outline"
       >
@@ -83,6 +97,19 @@ export function GlucoseReportButton({
           ? "Requesting your seven-day glucose report."
           : result && reportMessage(result)}
       </output>
+      {!pending &&
+        (result?.status === "processing" || result?.status === "ready") && (
+          <Link
+            className="mt-2 inline-block text-dms-secondary underline"
+            href={{
+              pathname: myReportsPath,
+              query: { report: result.reportId },
+            }}
+            prefetch={false}
+          >
+            Find this report in My Reports
+          </Link>
+        )}
     </div>
   );
 }

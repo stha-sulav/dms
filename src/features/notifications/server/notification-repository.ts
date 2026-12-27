@@ -1,27 +1,35 @@
 import "server-only";
 
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
 import { notifications } from "@/db/schema/notifications";
 import {
   getPermissionAccess,
   requirePermission,
 } from "@/features/authorization/server/authorization";
+import type { NotificationChange } from "../notification-feed";
+import { notificationPreview } from "../notification-previews";
 
 const PAGE_SIZE = 20;
+const PREVIEW_SIZE = 5;
 const permission = "notifications:access-own";
 
-function deliveredTo(recipientId: string) {
+function visibleTo(recipientId: string) {
   return and(
     eq(notifications.userId, recipientId),
     eq(notifications.status, "SENT"),
+    isNull(notifications.dismissedAt),
   );
 }
 
-export async function readMyNotifications(page: number) {
-  const access = await getPermissionAccess(permission);
-  if (access.status !== "allowed") return access;
-  const { db } = await import("@/db");
-  const rows = await db
+type Database = typeof import("@/db").db;
+
+function readVisible(
+  db: Pick<Database, "select">,
+  recipientId: string,
+  limit: number,
+  offset: number,
+) {
+  return db
     .select({
       id: notifications.id,
       type: notifications.type,
@@ -30,28 +38,103 @@ export async function readMyNotifications(page: number) {
       deduplicationKey: notifications.deduplicationKey,
     })
     .from(notifications)
-    .where(deliveredTo(access.user.id))
+    .where(visibleTo(recipientId))
     .orderBy(desc(notifications.createdAt), desc(notifications.id))
-    .limit(PAGE_SIZE + 1)
-    .offset((page - 1) * PAGE_SIZE);
+    .limit(limit)
+    .offset(offset);
+}
+
+function toItems(rows: Awaited<ReturnType<typeof readVisible>>) {
+  return rows.map(({ id, type, createdAt, readAt, deduplicationKey }) => ({
+    id,
+    ...notificationPreview(type, deduplicationKey),
+    createdAt: createdAt.toISOString(),
+    unread: readAt === null,
+  }));
+}
+
+function toPage(rows: Awaited<ReturnType<typeof readVisible>>, page: number) {
+  return {
+    page,
+    items: toItems(rows.slice(0, PAGE_SIZE)),
+    hasNext: rows.length > PAGE_SIZE,
+  };
+}
+
+export async function readMyNotifications(page: number) {
+  const access = await getPermissionAccess(permission);
+  if (access.status !== "allowed") return access;
+  const { db } = await import("@/db");
+  const rows = await readVisible(
+    db,
+    access.user.id,
+    PAGE_SIZE + 1,
+    (page - 1) * PAGE_SIZE,
+  );
   return {
     status: "ready",
-    rows: rows.slice(0, PAGE_SIZE),
-    hasNext: rows.length > PAGE_SIZE,
+    inbox: toPage(rows, page),
   } as const;
 }
 
-export async function markMyNotificationRead(id: string) {
+export async function readMyNotificationFeed(page?: number) {
+  const access = await getPermissionAccess(permission);
+  if (access.status !== "allowed") return access;
+  const { db } = await import("@/db");
+  const recipientId = access.user.id;
+  return db.transaction(
+    async (tx) => {
+      const [{ unreadCount }] = await tx
+        .select({ unreadCount: count() })
+        .from(notifications)
+        .where(and(visibleTo(recipientId), isNull(notifications.readAt)));
+      const rows = await readVisible(
+        tx,
+        recipientId,
+        page === 1 ? PAGE_SIZE + 1 : PREVIEW_SIZE,
+        0,
+      );
+      const inboxRows =
+        page && page > 1
+          ? await readVisible(
+              tx,
+              recipientId,
+              PAGE_SIZE + 1,
+              (page - 1) * PAGE_SIZE,
+            )
+          : rows;
+      return {
+        status: "ready",
+        feed: {
+          items: toItems(rows.slice(0, PREVIEW_SIZE)),
+          unreadCount,
+          ...(page ? { inbox: toPage(inboxRows, page) } : {}),
+        },
+      } as const;
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+}
+
+export async function updateMyNotifications(change: NotificationChange) {
   const recipient = await requirePermission(permission);
   const { db } = await import("@/db");
-  await db
+  const visible = visibleTo(recipient.id);
+  if (change.type === "read-all") {
+    await db
+      .update(notifications)
+      .set({ readAt: sql`now()` })
+      .where(and(visible, isNull(notifications.readAt)));
+    return true;
+  }
+  const updated = await db
     .update(notifications)
-    .set({ readAt: sql`now()` })
-    .where(
-      and(
-        deliveredTo(recipient.id),
-        eq(notifications.id, id),
-        isNull(notifications.readAt),
-      ),
-    );
+    .set(
+      change.type === "dismiss"
+        ? { dismissedAt: sql`now()` }
+        : { readAt: sql`coalesce(${notifications.readAt}, now())` },
+    )
+    .where(and(visible, eq(notifications.id, change.id)))
+    .returning({ id: notifications.id });
+  return updated.length === 1;
 }

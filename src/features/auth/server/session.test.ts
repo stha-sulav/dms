@@ -5320,7 +5320,7 @@ test("glucose history distinguishes empty and failed reads", async () => {
   assert.doesNotMatch(markup, /Unexpected query|no glucose readings yet/);
 });
 
-const reportDay = "2026-12-24";
+const submissionId = "74e16380-3c85-4561-be2c-665f283facb1";
 const reportEndpoint =
   "https://68tp2c1el7.execute-api.us-east-1.amazonaws.com/reports";
 
@@ -5377,7 +5377,7 @@ for (const newlyProvisioned of [false, true]) {
     );
     process.env.REPORT_API_URL = reportEndpoint;
 
-    const result = await submitGlucoseReport(applicationUser.id, reportDay);
+    const result = await submitGlucoseReport(applicationUser.id, submissionId);
     assert.deepEqual(result, { status: "dry-run", rangeStart, rangeEnd });
     assert.equal(fetch.mock.callCount(), 1);
     const [url, init] = fetch.mock.calls[0].arguments;
@@ -5392,7 +5392,7 @@ for (const newlyProvisioned of [false, true]) {
     const body = JSON.parse(String(init?.body));
     assert.deepEqual(Object.keys(body).sort(), ["patientId", "reportId"]);
     assert.equal(body.patientId, patientProfileId);
-    assert.match(body.reportId, /^[0-9a-f-]{14}8[0-9a-f-]{21}$/);
+    assert.equal(body.reportId, submissionId);
     assert.ok(!JSON.stringify(await getSession()).includes(token));
     assert.equal(warn.mock.callCount(), 0);
     assert.equal(error.mock.callCount(), 0);
@@ -5404,7 +5404,7 @@ test("glucose reports require a current patient session and a valid origin", asy
   const fetch = t.mock.method(globalThis, "fetch", async () =>
     Response.error(),
   );
-  const submit = () => submitGlucoseReport(applicationUser.id, reportDay);
+  const submit = () => submitGlucoseReport(applicationUser.id, submissionId);
   assert.equal((await submit()).status, "error");
 
   for (const [role, path] of dashboardRoutes.slice(1)) {
@@ -5433,7 +5433,7 @@ test("glucose reports reject another account's form and require an owned profile
   mockReportAccount();
 
   assert.equal(
-    (await submitGlucoseReport(otherProviderId, reportDay)).status,
+    (await submitGlucoseReport(otherProviderId, submissionId)).status,
     "error",
   );
   assert.equal(queryUsers.mock.callCount(), 0);
@@ -5442,7 +5442,7 @@ test("glucose reports reject another account's form and require an owned profile
     return { rows: [] };
   });
   assert.match(
-    JSON.stringify(await submitGlucoseReport(applicationUser.id, reportDay)),
+    JSON.stringify(await submitGlucoseReport(applicationUser.id, submissionId)),
     /patient profile is unavailable/,
   );
   assert.equal(fetch.mock.callCount(), 0);
@@ -5471,7 +5471,7 @@ test("glucose reports coalesce concurrent requests and preserve the ID on replay
     },
   );
   process.env.REPORT_API_URL = reportEndpoint;
-  const submit = () => submitGlucoseReport(applicationUser.id, reportDay);
+  const submit = () => submitGlucoseReport(applicationUser.id, submissionId);
   const first = submit();
   // A response before the POST is signaled should fail without hanging.
   assert.equal(
@@ -5498,22 +5498,24 @@ test("glucose reports coalesce concurrent requests and preserve the ID on replay
   release.resolve();
 
   assert.deepEqual(await Promise.all([first, second]), [
-    { status: "processing" },
-    { status: "processing" },
+    { status: "processing", reportId: submissionId },
+    { status: "processing", reportId: submissionId },
   ]);
   assert.equal(fetch.mock.callCount(), 1);
-  const [{ reportId }] = requestBodies;
-  assert.match(
-    reportId,
-    /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-  );
-  assert.deepEqual(requestBodies, [{ patientId: patientProfileId, reportId }]);
+  assert.deepEqual(requestBodies, [
+    { patientId: patientProfileId, reportId: submissionId },
+  ]);
   await submit();
   assert.deepEqual(requestBodies[1], requestBodies[0]);
-  await submitGlucoseReport(applicationUser.id, "2026-12-25");
-  assert.notEqual(requestBodies[2].reportId, reportId);
 
-  // A distinct session-resolved application user gets their own lookup and ID.
+  const nextId = crypto.randomUUID();
+  assert.deepEqual(await submitGlucoseReport(applicationUser.id, nextId), {
+    status: "processing",
+    reportId: nextId,
+  });
+  assert.equal(requestBodies[2].reportId, nextId);
+
+  // The same submitted ID in another session still uses that patient's profile.
   findUserByCognitoSub.mock.mockImplementationOnce(async () => ({
     ...applicationUser,
     id: otherProviderId,
@@ -5523,11 +5525,11 @@ test("glucose reports coalesce concurrent requests and preserve the ID on replay
     return { rows: [[otherProfileId]] };
   });
   assert.equal(
-    (await submitGlucoseReport(otherProviderId, reportDay)).status,
+    (await submitGlucoseReport(otherProviderId, submissionId)).status,
     "processing",
   );
   assert.equal(requestBodies[3].patientId, otherProfileId);
-  assert.notEqual(requestBodies[3].reportId, reportId);
+  assert.equal(requestBodies[3].reportId, submissionId);
 });
 
 test("glucose report API failures stay safe and ambiguous responses retry with the same ID", async (t) => {
@@ -5537,7 +5539,7 @@ test("glucose report API failures stay safe and ambiguous responses retry with t
   const fetch = t.mock.method(globalThis, "fetch", async () => {
     throw new Error("Synthetic private transport detail");
   });
-  const submit = () => submitGlucoseReport(applicationUser.id, reportDay);
+  const submit = () => submitGlucoseReport(applicationUser.id, submissionId);
   delete process.env.REPORT_API_URL;
   assert.equal((await submit()).status, "error");
   assert.equal(fetch.mock.callCount(), 0);
@@ -5776,6 +5778,38 @@ test("My Reports queries only the session profile and displays all report states
   assert.ok(markup.includes(`/api/reports/${readyReportId}/download`));
   assert.doesNotMatch(markup, /task2\/reports\/|X-Amz-Signature/);
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("My Reports locates the requested download outside the current page", async (t) => {
+  const { storage } = await reportGateway(t);
+  storage.query.mock.mockImplementationOnce(async () => ({
+    Items: [storedReport(failedReportId, "Failed")],
+    LastEvaluatedKey: {
+      patientId: { S: patientProfileId },
+      reportId: { S: failedReportId },
+    },
+  }));
+  const markup = renderWithAppRouter(
+    await MyReports({ searchParams: Promise.resolve({ report: readyReportId }) }),
+  );
+  assert.equal(storage.get.mock.callCount(), 1);
+  assert.deepEqual(storage.get.mock.calls[0]?.arguments[0], {
+    TableName: "dms-report-requests",
+    Key: {
+      patientId: { S: patientProfileId },
+      reportId: { S: readyReportId },
+    },
+    ConsistentRead: true,
+  });
+  assert.ok(markup.includes(`/api/reports/${readyReportId}/download`));
+  assert.ok(
+    markup.includes(`after=${failedReportId}&amp;report=${readyReportId}`),
+  );
+  assert.doesNotMatch(markup, /X-Amz-Signature/);
+
+  const download = await requestReportDownload(readyReportId);
+  assert.equal(download.status, 303);
+  assert.ok(download.headers.get("location")?.includes(readyReportKey));
 });
 
 test("My Reports lists reports after first sign-in provisions a patient", async (t) => {

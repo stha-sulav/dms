@@ -11,7 +11,10 @@ export const metadata: Metadata = {
 export default function PatientReportsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ after?: string | string[] }>;
+  searchParams: Promise<{
+    after?: string | string[];
+    report?: string | string[];
+  }>;
 }) {
   return (
     <>
