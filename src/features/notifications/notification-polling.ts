@@ -1,4 +1,4 @@
-const REFRESH_INTERVAL_MS = 5_000;
+const REFRESH_INTERVAL_MS = 3_000;
 
 export function startNotificationPolling(
   load: (signal: AbortSignal) => Promise<void>,
@@ -14,6 +14,7 @@ export function startNotificationPolling(
   const lifetime = new AbortController();
   let active = false;
   let queued = false;
+  let timer: number | undefined;
 
   async function run(priority: boolean) {
     if (lifetime.signal.aborted || tab.visibilityState !== "visible") return;
@@ -33,19 +34,37 @@ export function startNotificationPolling(
     }
   }
 
-  const refresh = () => void run(false);
-  const timer = browser.setInterval(() => void run(false), REFRESH_INTERVAL_MS);
-  browser.addEventListener("focus", refresh);
-  tab.addEventListener("visibilitychange", refresh);
+  const refresh = () => void run(true);
+  const poll = () => void run(false);
+  function stopTimer() {
+    if (timer === undefined) return;
+    browser.clearInterval(timer);
+    timer = undefined;
+  }
+  function startTimer() {
+    if (timer === undefined && tab.visibilityState === "visible")
+      timer = browser.setInterval(poll, REFRESH_INTERVAL_MS);
+  }
+  const visibilityChanged = () => {
+    if (tab.visibilityState === "visible") {
+      refresh();
+      startTimer();
+    } else {
+      queued = false;
+      stopTimer();
+    }
+  };
+  startTimer();
+  browser.addEventListener("focus", poll);
+  tab.addEventListener("visibilitychange", visibilityChanged);
 
   return {
     refresh,
-    refreshAfterActive: () => void run(true),
     stop() {
       lifetime.abort();
-      browser.clearInterval(timer);
-      browser.removeEventListener("focus", refresh);
-      tab.removeEventListener("visibilitychange", refresh);
+      stopTimer();
+      browser.removeEventListener("focus", poll);
+      tab.removeEventListener("visibilitychange", visibilityChanged);
     },
   };
 }

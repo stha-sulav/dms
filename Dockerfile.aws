@@ -76,6 +76,7 @@ RUN --network=none node --import tsx --import ./src/features/auth/server/session
     src/features/auth/server/password-recovery.test.ts \
     src/features/auth/server/session.test.ts \
     src/features/authorization/role-policy.test.ts \
+    src/features/notifications/server/notification-outbox.test.ts \
     src/features/users/server/profile-photo-image.test.ts
 COPY --from=public-inputs /inputs/.build-inputs/fonts ./.build-inputs/fonts
 COPY --from=public-inputs /inputs/.build-inputs/google-fonts.cjs ./.build-inputs/google-fonts.cjs

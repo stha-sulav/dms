@@ -7,6 +7,10 @@ import {
   routes,
   signAssertion,
 } from "../../../aws/task2-shared/assertions.mjs";
+import {
+  notificationAudience,
+  notificationPath,
+} from "../../../aws/task2-shared/notification-events.mjs";
 import { reportGatewayOrigin } from "../config/report-config";
 
 const credentials = defaultProvider();
@@ -146,6 +150,45 @@ async function signedPost(
     throw new Task2ApiError(response.status);
   }
   return response.json();
+}
+
+export async function publishNotificationAttempt(input: {
+  version: 1;
+  type: string;
+  eventId: string;
+  attemptId: string;
+}) {
+  const region = process.env.AWS_REGION;
+  const encodedKey = process.env.TASK2_ASSERTION_PRIVATE_KEY_B64;
+  const kid = process.env.TASK2_ASSERTION_KEY_ID;
+  if (region !== "us-east-1" || !encodedKey || !kid)
+    throw new Task2ApiError(503);
+  const privateKey = Buffer.from(encodedKey, "base64");
+  if (privateKey.toString("base64") !== encodedKey)
+    throw new Task2ApiError(503);
+  const body = JSON.stringify(input);
+  const assertion = signAssertion({
+    privateKey,
+    kid,
+    audience: notificationAudience,
+    path: notificationPath,
+    owner: input.eventId,
+    body,
+  });
+  const result = await signedPost(
+    new URL(notificationPath, reportGatewayOrigin),
+    region,
+    body,
+    { "x-dms-assertion": assertion },
+    8_000,
+  );
+  if (
+    !result ||
+    typeof result !== "object" ||
+    !("status" in result) ||
+    result.status !== "accepted"
+  )
+    throw new Task2ApiError(503);
 }
 
 export function checkedObjectUrl(value: string, key: string, expiresIn = 60) {

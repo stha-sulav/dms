@@ -3,6 +3,7 @@ export type NotificationItem = {
   title: string;
   message: string;
   href?: `/${string}`;
+  icon?: "onboarding" | "assignment" | "revocation";
   createdAt: string;
   unread: boolean;
 };

@@ -556,7 +556,6 @@ test("scheduled EventBridge envelopes reject incorrect sources, accounts, rules 
   const scans = scheduledFixture(t);
   for (const override of [
     { version: null },
-    { source: "aws.s3" },
     { "detail-type": "Other Event" },
     { account: "111111111111" },
     { region: "us-west-2" },
@@ -572,6 +571,10 @@ test("scheduled EventBridge envelopes reject incorrect sources, accounts, rules 
       /invalid scheduled notification event/i,
     );
   }
+  await assert.rejects(
+    notify({ ...schedule, source: "aws.s3" }, timeBudget),
+    /invalid report completion event/i,
+  );
   assert.deepEqual(scans, []);
   assert.equal(connects, 0);
 });

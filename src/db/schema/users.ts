@@ -9,6 +9,12 @@ export const users = pgTable(
     fullName: varchar("full_name", { length: 150 }).notNull(),
     photoObjectKey: varchar("photo_object_key", { length: 128 }),
     timezone: varchar("timezone", { length: 100 }).notNull().default("UTC"),
+    notificationOnboardingCutover: timestamp(
+      "notification_onboarding_cutover",
+      {
+        withTimezone: true,
+      },
+    ),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

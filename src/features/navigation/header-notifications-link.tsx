@@ -4,6 +4,7 @@ import { Bell } from "lucide-react";
 import Link from "next/link";
 import { NotificationActionForm } from "@/features/notifications/components/mark-notification-read-form";
 import { useNotificationFeed } from "@/features/notifications/components/notification-feed-provider";
+import { NotificationIcon } from "@/features/notifications/components/notification-icon";
 import { BrowserTime } from "@/shared/components/browser-time";
 import {
   Popover,
@@ -109,7 +110,7 @@ export function HeaderNotifications({ href }: { href: `/${string}` }) {
                         : "bg-muted text-muted-foreground",
                     )}
                   >
-                    <Bell aria-hidden="true" className="size-4" />
+                    <NotificationIcon icon={item.icon} />
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="flex items-center gap-2 font-semibold text-sm">

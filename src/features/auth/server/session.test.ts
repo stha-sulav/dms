@@ -2775,23 +2775,27 @@ test("admin dashboard counts directory records by recorded status and reloads up
   const active = directory.rows.filter(
     ({ status }) => status === "ACTIVE",
   ).length;
-  const initial = renderWithAppRouter(await AdminDashboardPage());
+  const renderDashboard = async () => {
+    const stream = await renderToReadableStream(
+      withAppRouter(await AdminDashboardPage()),
+    );
+    await stream.allReady;
+    return new Response(stream).text();
+  };
+  const initial = await renderDashboard();
   assert.match(
     initial,
     new RegExp(`Active assignments</h3></div><p[^>]*>${active}</p>`),
   );
   assert.match(initial, /Revoked assignments<\/h3><\/div><p[^>]*>0<\/p>/);
   assignments[0].status = "REVOKED";
-  const updated = renderWithAppRouter(await AdminDashboardPage());
+  const updated = await renderDashboard();
   assert.match(updated, /Active assignments<\/h3><\/div><p[^>]*>1<\/p>/);
   assert.match(updated, /Revoked assignments<\/h3><\/div><p[^>]*>1<\/p>/);
   const calls = queryUsers.mock.callCount();
   useCognitoRole("PATIENT");
   await signIn();
-  assert.match(
-    renderWithAppRouter(await AdminDashboardPage()),
-    /Access denied/,
-  );
+  assert.match(await renderDashboard(), /Access denied/);
   assert.equal(queryUsers.mock.callCount(), calls);
 });
 

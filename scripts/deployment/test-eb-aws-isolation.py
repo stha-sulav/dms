@@ -3,6 +3,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 import errno
+from fnmatch import fnmatchcase
 import hashlib
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -33,6 +34,37 @@ loader.exec_module(installer)
 NOW = 1_800_000_000
 POLICY = broker.encoded(json.loads((SOURCE / "session-policy.json").read_text(encoding="ascii")))
 ROOT_LINUX = sys.platform == "linux" and os.geteuid() == 0
+API_ARN = "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7"
+POST_ARN = f"{API_ARN}/$default/POST"
+APPROVED_ROUTES = (
+    "reports",
+    "report-reads/list",
+    "report-reads/download",
+    "report-email/preferences",
+    "photo-uploads/stage",
+    "photo-uploads/check",
+    "profile-photos/read",
+    "notification-events",
+)
+
+
+def policy_decision(policy, action, resource):
+    """Evaluate the unconditional IAM statement forms used in this fixture."""
+    def matches(value, patterns):
+        return any(fnmatchcase(value, pattern)
+                   for pattern in ([patterns] if isinstance(patterns, str) else patterns))
+
+    effects = set()
+    for statement in json.loads(policy)["Statement"]:
+        action_matches = (matches(action, statement["Action"]) if "Action" in statement
+                          else not matches(action, statement["NotAction"]))
+        resource_matches = (matches(resource, statement["Resource"]) if "Resource" in statement
+                            else not matches(resource, statement["NotResource"]))
+        if action_matches and resource_matches:
+            effects.add(statement["Effect"])
+    if "Deny" in effects:
+        return "explicitDeny"
+    return "allowed" if "Allow" in effects else "implicitDeny"
 
 
 def session(remaining=3600, key="S"):
@@ -116,17 +148,71 @@ class BrokerTests(unittest.TestCase):
         actions = cognito + ["s3:GetObject", "s3:PutObject", "execute-api:Invoke"]
         pool = "arn:aws:cognito-idp:us-east-1:018872551527:userpool/us-east-1_YqvbMAMv9"
         prefix = "arn:aws:s3:::dms-app-storage/profile-photos/*"
-        route = "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/reports"
-        self.assertEqual(json.loads(POLICY), {"Version": "2012-10-17", "Statement": [
+        expected = {"Version": "2012-10-17", "Statement": [
             {"Effect": "Allow", "Action": cognito, "Resource": pool},
             {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": prefix},
-            {"Effect": "Allow", "Action": "execute-api:Invoke", "Resource": route},
+            {"Effect": "Allow", "Action": "execute-api:Invoke",
+             "Resource": [f"{POST_ARN}/{route}" for route in APPROVED_ROUTES]},
             {"Effect": "Deny", "NotAction": actions, "Resource": "*"},
             {"Effect": "Deny", "Action": "cognito-idp:*", "NotResource": pool},
             {"Effect": "Deny", "Action": "s3:*", "NotResource": prefix},
-            {"Effect": "Deny", "Action": "execute-api:*", "NotResource": route},
-        ]})
-        self.assertLessEqual(len(POLICY), 2048)
+            {"Effect": "Deny", "Action": "execute-api:*", "NotResource": f"{POST_ARN}/*"},
+        ]}
+        policies = {"source": POLICY}
+        if ROOT == Path("/legacy-fixture"):
+            packaged = Path("/host/.platform/aws-isolation/session-policy.json")
+            policies["packaged"] = broker.encoded(json.loads(packaged.read_text(encoding="ascii")))
+        for label, policy in policies.items():
+            with self.subTest(policy=label):
+                self.assertEqual(json.loads(policy), expected)
+                self.assertLessEqual(len(policy), 2048)
+
+    def test_api_route_decisions(self):
+        for route in APPROVED_ROUTES:
+            with self.subTest(route=route):
+                self.assertEqual(policy_decision(POLICY, "execute-api:Invoke", f"{POST_ARN}/{route}"),
+                                 "allowed")
+        for route in ("other", "reports/other", "report-reads", "notification-events/"):
+            with self.subTest(route=route):
+                self.assertEqual(policy_decision(POLICY, "execute-api:Invoke", f"{POST_ARN}/{route}"),
+                                 "implicitDeny")
+        outside_scope = [
+            f"{API_ARN}/$default/{method}/reports" for method in ("GET", "HEAD", "OPTIONS", "PUT", "DELETE")
+        ] + [
+            f"{API_ARN}/prod/POST/reports",
+            f"{POST_ARN.replace('68tp2c1el7', 'anotherapi')}/reports",
+            f"{POST_ARN.replace('018872551527', '111122223333')}/reports",
+            f"{POST_ARN.replace('us-east-1', 'us-west-2')}/reports",
+        ]
+        for resource in outside_scope:
+            with self.subTest(resource=resource):
+                self.assertEqual(policy_decision(POLICY, "execute-api:Invoke", resource),
+                                 "explicitDeny")
+
+    def test_direct_service_decisions(self):
+        denied = (
+            ("sns:Publish", "arn:aws:sns:us-east-1:018872551527:dms-in-app-notification-events"),
+            ("lambda:InvokeFunction", "arn:aws:lambda:us-east-1:018872551527:function:dms-in-app-notification-handler"),
+            ("ssm:GetParameter", "arn:aws:ssm:us-east-1:018872551527:parameter/dms/production/database-url"),
+            ("secretsmanager:GetSecretValue", "*"),
+            ("kms:Decrypt", "*"),
+            ("dynamodb:GetItem", "*"),
+            ("sts:AssumeRole", "*"),
+            ("execute-api:ManageConnections", f"{POST_ARN}/reports"),
+            ("s3:GetObject", "arn:aws:s3:::dms-app-storage/task2/report-events/example"),
+            ("s3:PutObject", "arn:aws:s3:::other-bucket/profile-photos/example"),
+            ("s3:DeleteObject", "arn:aws:s3:::dms-app-storage/profile-photos/example"),
+            ("cognito-idp:AdminGetUser", "arn:aws:cognito-idp:us-east-1:018872551527:userpool/us-east-1_other"),
+        )
+        for action, resource in denied:
+            with self.subTest(action=action, resource=resource):
+                self.assertEqual(policy_decision(POLICY, action, resource), "explicitDeny")
+        for action in ("s3:GetObject", "s3:PutObject"):
+            self.assertEqual(policy_decision(POLICY, action,
+                                             "arn:aws:s3:::dms-app-storage/profile-photos/example"), "allowed")
+        self.assertEqual(policy_decision(POLICY, "cognito-idp:AdminGetUser",
+                                         "arn:aws:cognito-idp:us-east-1:018872551527:userpool/us-east-1_YqvbMAMv9"),
+                         "allowed")
 
     def test_invalid_expiration(self):
         for value in (0, -1, 60, 4000, 86400):

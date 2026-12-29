@@ -48,9 +48,10 @@ assertPlainPath(journalPath, "file");
 const journal = JSON.parse(readFileSync(join(repo, journalPath), "utf8"));
 if (
   journal.dialect !== "postgresql" ||
-  journal.entries?.length !== 10 ||
+  journal.entries?.length !== 11 ||
   journal.entries[8]?.tag !== "0009_public_patient_provisioning" ||
   journal.entries[9]?.tag !== "0010_profile_photo_uploads" ||
+  journal.entries[10]?.tag !== "0011_notification_outbox" ||
   journal.entries.some(({ tag }) => !/^[0-9]{4}_[a-z0-9_]+$/.test(tag))
 ) {
   throw new Error(
@@ -73,7 +74,7 @@ const archiveName = "dms-migrations.zip";
 assertPlainPath("artifacts/aws", "directory", true);
 mkdirSync(join(repo, "artifacts/aws"), { recursive: true });
 
-const output = mkdtempSync(join(repo, "artifacts/aws/dms-migrations-0010-"));
+const output = mkdtempSync(join(repo, "artifacts/aws/dms-migrations-0011-"));
 const archive = join(output, archiveName);
 // Windows and macOS ship a ZIP-capable bsdtar. Elsewhere, install bsdtar if tar is GNU tar.
 const tar = process.platform === "linux" ? "bsdtar" : "tar";

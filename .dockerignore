@@ -13,11 +13,16 @@
 !aws/
 !aws/task2-shared/
 !aws/task2-shared/assertions.mjs
+!aws/task2-shared/notification-events.mjs
 !aws/task2-shared/endpoint.mjs
 !aws/task2-shared/object-existence.mjs
 !aws/task2-shared/photo-image.mjs
 !aws/dms-report-read/
 !aws/dms-report-read/index.mjs
+!aws/dms-report-request/
+!aws/dms-report-request/patient-authorization.mjs
+!aws/report-job.mjs
+!aws/report-ownership.mjs
 !public/
 !public/**
 !report-release-inputs/

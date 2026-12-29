@@ -22,7 +22,16 @@
     {
       "Effect": "Allow",
       "Action": "execute-api:Invoke",
-      "Resource": "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/reports"
+      "Resource": [
+        "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/reports",
+        "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/report-reads/list",
+        "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/report-reads/download",
+        "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/report-email/preferences",
+        "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/photo-uploads/stage",
+        "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/photo-uploads/check",
+        "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/profile-photos/read",
+        "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/notification-events"
+      ]
     },
     {
       "Effect": "Deny",
@@ -53,7 +62,7 @@
     {
       "Effect": "Deny",
       "Action": "execute-api:*",
-      "NotResource": "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/reports"
+      "NotResource": "arn:aws:execute-api:us-east-1:018872551527:68tp2c1el7/$default/POST/*"
     }
   ]
 }
