@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { mealTypeEnum } from "@/db/schema/enums";
 
-const optionalNutrient = z
+const nutrientText = z
   .string()
   .trim()
   .refine(
@@ -9,9 +9,16 @@ const optionalNutrient = z
       value === "" ||
       /^(?:0*[0-9]{1,6}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})$/.test(value),
     "Enter a value from 0 to 999999.99 with up to two decimal places.",
-  )
+  );
+
+const optionalNutrient = nutrientText
   .optional()
   .transform((value) => value || null);
+
+// Left out = keep the saved value, blank = clear it.
+const submittedNutrient = nutrientText
+  .optional()
+  .transform((value) => (value === undefined ? undefined : value || null));
 
 export const mealSchema = z.strictObject({
   mealType: z.enum(mealTypeEnum.enumValues, { error: "Select a meal type." }),
@@ -47,10 +54,17 @@ export const mealSchema = z.strictObject({
 
 export type MealInput = z.output<typeof mealSchema>;
 
-export const logMealNowSchema = mealSchema.pick({
-  foodName: true,
-  mealType: true,
-  notes: true,
-});
+export const logMealNowSchema = mealSchema
+  .pick({
+    foodName: true,
+    mealType: true,
+    notes: true,
+  })
+  .extend({
+    calories: submittedNutrient,
+    carbohydratesG: submittedNutrient,
+    proteinG: submittedNutrient,
+    fatG: submittedNutrient,
+  });
 
 export type LogMealNowInput = z.output<typeof logMealNowSchema>;

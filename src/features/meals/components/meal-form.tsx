@@ -19,7 +19,7 @@ import {
   SelectValue,
 } from "@/shared/components/ui/select";
 import { Textarea } from "@/shared/components/ui/textarea";
-import { mealTypeLabels } from "../meal-fields";
+import { mealTypeLabels, nutrients } from "../meal-fields";
 import {
   type MealActionState,
   submitMeal,
@@ -30,6 +30,10 @@ const INITIAL_DRAFT = {
   foodName: "",
   mealType: "",
   notes: "",
+  calories: "",
+  carbohydratesG: "",
+  proteinG: "",
+  fatG: "",
 };
 const mealTypeOptions = Object.entries(mealTypeLabels).map(
   ([value, label]) => ({
@@ -167,6 +171,36 @@ export function MealForm({ edit }: { edit?: MealEdit }) {
             </Select>
           )}
         </FormField>
+        <fieldset className="space-y-2">
+          <legend className="font-medium">Nutrition (optional)</legend>
+          <p className="text-dms-secondary text-muted-foreground">
+            Add what you know from the food label or an estimate. Your
+            nutritionist sees these totals.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {nutrients.map(({ key, label, unit }) => (
+              <FormField
+                error={errors?.[key]?.[0]}
+                key={key}
+                label={`${label} (${unit})`}
+              >
+                {({ labelId: _labelId, ...field }) => (
+                  <Input
+                    {...field}
+                    className="h-11"
+                    inputMode="decimal"
+                    name={key}
+                    onChange={(event) =>
+                      setDraft({ ...draft, [key]: event.currentTarget.value })
+                    }
+                    readOnly={pending}
+                    value={draft[key]}
+                  />
+                )}
+              </FormField>
+            ))}
+          </div>
+        </fieldset>
         <FormField error={errors?.notes?.[0]} label="Notes (optional)">
           {({ labelId: _labelId, ...field }) => (
             <Textarea

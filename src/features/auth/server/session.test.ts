@@ -6485,18 +6485,57 @@ test("log meal now rejects blank or overlong descriptions, invalid meal types, a
     { patientId: otherProfileId },
     { userId: otherProviderId },
     { consumedAt: "2026-12-16T08:00" },
-    { calories: "350" },
-    { carbohydratesG: "50" },
-    { proteinG: "15" },
-    { fatG: "10" },
   ]) {
     assert.equal(
       (await submitMeal(idle, { ...mealNowInput, ...field })).status,
       "error",
     );
   }
+  for (const field of [
+    { calories: "-1" },
+    { carbohydratesG: "1e2" },
+    { proteinG: "0.001" },
+    { fatG: "1000000" },
+  ]) {
+    const result = await submitMeal(idle, { ...mealNowInput, ...field });
+    assert.equal(result.status, "error");
+    assert.ok(
+      result.fieldErrors?.[Object.keys(field)[0] as "calories"]?.length,
+    );
+  }
   assert.equal(queryUsers.mock.callCount(), 0);
   assert.equal(refresh.mock.callCount(), 0);
+});
+
+test("log meal now saves optional nutrition and stores blank values as null", async () => {
+  await signIn();
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.endsWith("for update")) return { rows: [[patientProfileId]] };
+    if (text.startsWith("insert")) {
+      assert.deepEqual(params, [
+        patientProfileId,
+        "LUNCH",
+        mealNowInput.foodName,
+        "450",
+        "62.5",
+        null,
+        "0",
+        null,
+      ]);
+      return { rows: [[newMealId]] };
+    }
+    return { rows: [] };
+  });
+  assert.deepEqual(
+    await submitMeal(idle, {
+      ...mealNowInput,
+      calories: " 450 ",
+      carbohydratesG: "62.5",
+      proteinG: "",
+      fatG: "0",
+    }),
+    { status: "saved" },
+  );
 });
 
 test("log meal now denies signed-out, non-patient and missing-origin requests", async () => {
@@ -6670,7 +6709,8 @@ test("log meal now uses the owned profile, server time and null nutrition and sh
     assert.match(markup, /dateTime="2026-12-16T08:00:00\.000Z"/);
     assert.doesNotMatch(markup, /1:45:00 PM|8:00:00 AM UTC/);
     assert.match(markup, /One bowl/);
-    assert.doesNotMatch(markup, /name="(?:calories|consumedAt|patientId)"/);
+    assert.doesNotMatch(markup, /name="(?:consumedAt|patientId)"/);
+    assert.match(markup, /name="calories"/);
   }
 });
 
@@ -6727,6 +6767,10 @@ test("meal edit and delete render the saved details, local time and non-submitti
           foodName: meal.foodName,
           mealType: meal.mealType,
           notes: meal.notes,
+          calories: "350",
+          carbohydratesG: "50",
+          proteinG: "15",
+          fatG: "10",
         },
         consumptionTime: createElement(
           "time",
@@ -6745,7 +6789,12 @@ test("meal edit and delete render the saved details, local time and non-submitti
     markup,
     /<time dateTime="2026-12-16T07:00:00\.000Z">.*12:45:00 PM/,
   );
-  assert.doesNotMatch(markup, /name="(?:consumedAt|calories|patientId)"/);
+  assert.doesNotMatch(markup, /name="(?:consumedAt|patientId)"/);
+  assert.match(
+    markup,
+    /name="calories"[^>]*value="350"|value="350"[^>]*name="calories"/,
+  );
+  assert.match(markup, /Nutrition \(optional\)/);
   assert.match(markup, /<button[^>]*type="button"[^>]*>Cancel<\/button>/);
 
   const onConfirm = mock.fn();
@@ -6805,7 +6854,7 @@ test("meal changes reject malformed IDs, invalid edits and protected fields with
     { userId: otherProviderId },
     { patientId: otherProfileId },
     { consumedAt: legacyMeal.consumedAt },
-    { calories: "0" },
+    { calories: "-5" },
   ]) {
     assert.equal(
       (

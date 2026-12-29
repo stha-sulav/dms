@@ -14,6 +14,11 @@ export type MealHistoryItem = {
   notes: string | null;
 } & Record<(typeof nutrients)[number]["key"], string | null>;
 
+// Postgres returns numeric(8,2) as "250.00"; show it as "250".
+function displayNutrient(value: string | null) {
+  return value === null ? "" : String(Number(value));
+}
+
 export function MealHistoryEntry({
   id,
   foodName,
@@ -46,7 +51,15 @@ export function MealHistoryEntry({
         <MealForm
           edit={{
             id,
-            initialDraft: { foodName, mealType, notes: notes ?? "" },
+            initialDraft: {
+              foodName,
+              mealType,
+              notes: notes ?? "",
+              calories: displayNutrient(nutrition.calories),
+              carbohydratesG: displayNutrient(nutrition.carbohydratesG),
+              proteinG: displayNutrient(nutrition.proteinG),
+              fatG: displayNutrient(nutrition.fatG),
+            },
             consumptionTime,
             onCancel: () => setView("history"),
             onSaved: () => setView("saved"),
@@ -88,7 +101,7 @@ export function MealHistoryEntry({
                 <div className="flex gap-1" key={key}>
                   <dt className="text-muted-foreground">{label}</dt>
                   <dd>
-                    {nutrition[key]} {unit}
+                    {displayNutrient(nutrition[key])} {unit}
                   </dd>
                 </div>
               ))}

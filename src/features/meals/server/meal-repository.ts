@@ -33,7 +33,7 @@ function ownedMealConditions(
 
 export async function recordMeal(
   userId: string,
-  { foodName, mealType, notes }: LogMealNowInput,
+  { foodName, mealType, notes, ...nutrition }: LogMealNowInput,
 ) {
   const { db } = await import("@/db");
   return db.transaction(async (tx) => {
@@ -48,10 +48,10 @@ export async function recordMeal(
         mealType,
         notes,
         consumedAt: sql`clock_timestamp()`,
-        calories: null,
-        carbohydratesG: null,
-        proteinG: null,
-        fatG: null,
+        calories: nutrition.calories ?? null,
+        carbohydratesG: nutrition.carbohydratesG ?? null,
+        proteinG: nutrition.proteinG ?? null,
+        fatG: nutrition.fatG ?? null,
       })
       .returning({ id: mealLogs.id });
     if (!saved) throw new Error("Meal insert affected no rows.");
@@ -98,15 +98,16 @@ export async function readRecentMeals(userId: string, range?: InstantRange) {
 export async function updateMeal(
   userId: string,
   mealId: string,
-  { foodName, mealType, notes }: LogMealNowInput,
+  meal: LogMealNowInput,
 ) {
   const { db } = await import("@/db");
-  const [meal] = await db
+  // Drizzle skips undefined keys, so nutrients the client left out stay as saved.
+  const [updated] = await db
     .update(mealLogs)
-    .set({ foodName, mealType, notes })
+    .set(meal)
     .where(ownedMealConditions(db, userId, mealId))
     .returning({ id: mealLogs.id });
-  return meal !== undefined;
+  return updated !== undefined;
 }
 
 export async function deleteMeal(userId: string, mealId: string) {

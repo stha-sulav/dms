@@ -16,14 +16,34 @@ type DayTotals = {
   key: string;
   label: string;
   meals: number;
-  calories: number;
-  carbs: number;
-  protein: number;
-  fat: number;
+  calories: number | null;
+  carbs: number | null;
+  protein: number | null;
+  fat: number | null;
   minutes: number;
 };
 
-const round = (value: number) => Math.round(value);
+// null stays null until a meal with a value arrives, so "not recorded" differs from 0.
+const add = (total: number | null, value: number | null) =>
+  value === null ? total : (total ?? 0) + value;
+
+function Amount({ value, unit }: { value: number | null; unit: string }) {
+  if (value === null)
+    return <span className="text-muted-foreground">Not recorded</span>;
+  return (
+    <>
+      {Math.round(value)} {unit}
+    </>
+  );
+}
+
+function mealNutrition({ calories, carbohydratesG }: MealEntry) {
+  const parts = [
+    calories !== null && `${Math.round(calories)} kcal`,
+    carbohydratesG !== null && `${Math.round(carbohydratesG)} g carbs`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "Nutrition not recorded";
+}
 
 export function NutritionDailyTotals({
   meals,
@@ -54,10 +74,10 @@ export function NutritionDailyTotals({
         key,
         label: labelFormat.format(date),
         meals: 0,
-        calories: 0,
-        carbs: 0,
-        protein: 0,
-        fat: 0,
+        calories: null,
+        carbs: null,
+        protein: null,
+        fat: null,
         minutes: 0,
       };
       days.set(key, day);
@@ -67,10 +87,10 @@ export function NutritionDailyTotals({
   for (const meal of meals) {
     const day = dayFor(meal.consumedAt);
     day.meals++;
-    day.calories += meal.calories ?? 0;
-    day.carbs += meal.carbohydratesG ?? 0;
-    day.protein += meal.proteinG ?? 0;
-    day.fat += meal.fatG ?? 0;
+    day.calories = add(day.calories, meal.calories);
+    day.carbs = add(day.carbs, meal.carbohydratesG);
+    day.protein = add(day.protein, meal.proteinG);
+    day.fat = add(day.fat, meal.fatG);
   }
   for (const session of exercise)
     dayFor(session.performedAt).minutes += session.durationMinutes;
@@ -123,16 +143,16 @@ export function NutritionDailyTotals({
                   </th>
                   <td className="px-3 py-2.5">{day.meals}</td>
                   <td className="whitespace-nowrap px-3 py-2.5">
-                    {round(day.calories)} kcal
+                    <Amount value={day.calories} unit="kcal" />
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5">
-                    {round(day.carbs)} g
+                    <Amount value={day.carbs} unit="g" />
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5">
-                    {round(day.protein)} g
+                    <Amount value={day.protein} unit="g" />
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5">
-                    {round(day.fat)} g
+                    <Amount value={day.fat} unit="g" />
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 pe-5">
                     {day.minutes} min
@@ -166,13 +186,7 @@ export function NutritionDailyTotals({
                   </p>
                 </div>
                 <p className="whitespace-nowrap text-[13px] text-muted-foreground tabular-nums">
-                  {meal.calories === null
-                    ? "–"
-                    : `${round(meal.calories)} kcal`}{" "}
-                  ·{" "}
-                  {meal.carbohydratesG === null
-                    ? "–"
-                    : `${round(meal.carbohydratesG)} g carbs`}
+                  {mealNutrition(meal)}
                 </p>
               </li>
             ))}

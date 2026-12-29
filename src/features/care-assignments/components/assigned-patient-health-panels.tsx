@@ -177,15 +177,25 @@ export async function DoctorHealthPanel({ id }: { id: string }) {
   );
 }
 
+// Meals logged without nutrition are left out, so blanks don't read as 0 kcal.
+function perMeal(values: (number | null)[]) {
+  const recorded = values.filter((v): v is number => v !== null);
+  if (recorded.length === 0) return undefined;
+  const sum = recorded.reduce((total, v) => total + v, 0);
+  return { average: Math.round(sum / recorded.length), count: recorded.length };
+}
+
+function recordedDetail(stats: ReturnType<typeof perMeal>, mealCount: number) {
+  return `${stats?.count ?? 0} of ${mealCount} ${mealCount === 1 ? "meal" : "meals"} recorded`;
+}
+
 export async function NutritionReviewPanel({ id }: { id: string }) {
   const result = await readAssignedPatientNutrition(id);
   if (result.status !== "ready")
     return <Unavailable title="Nutrition review" />;
   const { meals, exercise } = result;
-  const total = (values: (number | null)[]) =>
-    values.reduce<number>((sum, v) => sum + (v ?? 0), 0);
-  const calories = total(meals.map((m) => m.calories));
-  const carbs = total(meals.map((m) => m.carbohydratesG));
+  const calories = perMeal(meals.map((m) => m.calories));
+  const carbs = perMeal(meals.map((m) => m.carbohydratesG));
   const minutes = exercise.reduce((sum, e) => sum + e.durationMinutes, 0);
 
   return (
@@ -202,24 +212,22 @@ export async function NutritionReviewPanel({ id }: { id: string }) {
         />
         <StatisticCard
           icon={Flame}
-          label="Average daily calories"
-          value={
-            meals.length
-              ? `${Math.round(calories / NUTRITION_WINDOW_DAYS)} kcal`
-              : undefined
+          label="Average calories per meal"
+          value={calories && `${calories.average} kcal`}
+          emptyLabel={meals.length ? "Not recorded" : "No meals"}
+          detail={
+            meals.length ? recordedDetail(calories, meals.length) : undefined
           }
-          emptyLabel="No meals"
           tone="amber"
         />
         <StatisticCard
           icon={Droplet}
-          label="Average daily carbohydrates"
-          value={
-            meals.length
-              ? `${Math.round(carbs / NUTRITION_WINDOW_DAYS)} g`
-              : undefined
+          label="Average carbohydrates per meal"
+          value={carbs && `${carbs.average} g`}
+          emptyLabel={meals.length ? "Not recorded" : "No meals"}
+          detail={
+            meals.length ? recordedDetail(carbs, meals.length) : undefined
           }
-          emptyLabel="No meals"
           tone="sky"
         />
         <StatisticCard
