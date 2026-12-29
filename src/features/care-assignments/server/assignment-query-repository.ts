@@ -92,6 +92,7 @@ export async function findSelectorProfiles(subjects: readonly string[]) {
       userId: users.id,
       name: users.fullName,
       patientProfileId: patientProfiles.id,
+      photoKey: users.photoObjectKey,
     })
     .from(users)
     .leftJoin(patientProfiles, eq(patientProfiles.userId, users.id))

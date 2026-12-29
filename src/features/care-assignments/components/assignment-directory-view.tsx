@@ -60,7 +60,7 @@ const columns = [
     id: "patient",
     heading: "Patient",
     cell: (row: AssignmentSummary) => (
-      <span className="block max-w-48 whitespace-normal wrap-anywhere">
+      <span className="block min-w-32 max-w-48 whitespace-normal wrap-anywhere">
         {row.patientName}
       </span>
     ),
@@ -69,7 +69,7 @@ const columns = [
     id: "provider",
     heading: "Professional",
     cell: (row: AssignmentSummary) => (
-      <span className="block max-w-48 whitespace-normal wrap-anywhere">
+      <span className="block min-w-32 max-w-48 whitespace-normal wrap-anywhere">
         {row.providerName}
       </span>
     ),

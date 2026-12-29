@@ -2,6 +2,7 @@
 
 import { type FormEvent, useRef, useState, useTransition } from "react";
 import { FormField, FormSection } from "@/shared/components/form-layout";
+import { ProfileAvatar } from "@/shared/components/profile-avatar";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
 import type {
@@ -103,16 +104,28 @@ export function AssignmentAccountSelector({
                           ? "secondary"
                           : "outline"
                       }
-                      size="action"
                       aria-pressed={selection?.reference === row.reference}
                       disabled={disabled}
                       onClick={() => onSelect(row)}
-                      className="w-full justify-start wrap-anywhere"
+                      className="h-auto min-h-14 w-full justify-start gap-3 whitespace-normal px-3 py-2 text-left"
                     >
-                      {row.name}{" "}
-                      <span className="text-xs text-muted-foreground">
-                        Profile {row.profileCode}
+                      <ProfileAvatar
+                        url={row.photoUrl}
+                        className="size-10 shrink-0"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">
+                          {row.name}
+                        </span>
+                        <span className="block truncate font-normal text-muted-foreground text-xs">
+                          {row.email ?? `Profile ${row.profileCode}`}
+                        </span>
                       </span>
+                      {selection?.reference === row.reference && (
+                        <span className="shrink-0 rounded-full bg-primary px-2 py-0.5 font-semibold text-primary-foreground text-xs">
+                          Selected
+                        </span>
+                      )}
                     </Button>
                   </li>
                 ))}

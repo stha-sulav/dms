@@ -9,6 +9,7 @@ export type CareTeamMember = {
   role: ProfessionalRole;
   careScope: CareScope;
   assignedAt: string;
+  photoUrl?: string;
 };
 
 export type CareTeamPage =

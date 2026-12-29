@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
+import { directoryPhotoUrl } from "@/features/users/server/profile-photo-display";
 import { readSessionKey } from "@/server/config/session-config";
 import type {
   AccountRole,
@@ -222,6 +223,13 @@ async function listDirectory(
             profiles,
             identity ? references.sealAccount(identity) : null,
           );
+          const profile = identity && profiles?.get(identity.sub);
+          if (profile)
+            row.photoUrl = await directoryPhotoUrl(
+              profile.userId,
+              account.picture,
+              profile.photoKey,
+            );
           const operation = identity && provisioningBySubject.get(identity.sub);
           if (operation && operation.cognitoUsername === identity?.username) {
             row.provisioning = {

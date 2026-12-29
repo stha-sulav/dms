@@ -41,3 +41,18 @@ export async function accountPhotoDisplay(
     url: await profilePhotoUrl(id, legacyKey),
   } as const;
 }
+
+/** Photo URL for another account in an admin list; never throws. */
+export async function directoryPhotoUrl(
+  id: string,
+  picture: string | null | undefined,
+  legacyKey: string | null,
+) {
+  try {
+    const key = picture ? ownedCognitoPhotoKey(id, picture) : legacyKey;
+    return (await accountPhotoDisplay(id, key)).url;
+  } catch (error) {
+    reportServerError("Could not load directory profile picture", error);
+    return undefined;
+  }
+}

@@ -53,6 +53,7 @@ export type AccountConfirmation =
 export type DirectoryAccount = {
   name: string | null;
   email: string | null;
+  photoUrl?: string;
   role: AccountRole;
   enabled: AccountEnablement;
   confirmation: AccountConfirmation;

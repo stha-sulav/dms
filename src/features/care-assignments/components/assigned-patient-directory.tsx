@@ -103,7 +103,7 @@ export function AssignedPatientResults({
               cell: (patient) => (
                 <span className="flex items-center gap-3">
                   <InitialsAvatar className="size-9" name={patient.name} />
-                  <span className="block max-w-52 whitespace-normal font-medium wrap-anywhere">
+                  <span className="block min-w-32 max-w-52 whitespace-normal font-medium wrap-anywhere">
                     {patient.name}
                   </span>
                 </span>

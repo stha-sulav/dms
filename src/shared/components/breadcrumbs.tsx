@@ -63,7 +63,7 @@ export function Breadcrumbs({
         <BreadcrumbItem
           className={cn("min-w-0", collapseToParent && "hidden lg:inline-flex")}
         >
-          <BreadcrumbPage className="truncate font-bold font-heading text-[1.75rem] text-foreground leading-9 tracking-tight lg:text-[2rem] lg:leading-10">
+          <BreadcrumbPage className="line-clamp-2 font-bold font-heading text-foreground text-xl leading-7 tracking-tight sm:text-[1.75rem] sm:leading-9 lg:text-[2rem] lg:leading-10">
             {current}
           </BreadcrumbPage>
         </BreadcrumbItem>

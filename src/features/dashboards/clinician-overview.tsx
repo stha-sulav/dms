@@ -181,7 +181,7 @@ function PatientTable({
                     )}
                     name={patient.name}
                   />
-                  <span className="wrap-anywhere font-semibold text-sm">
+                  <span className="min-w-32 wrap-anywhere font-semibold text-sm">
                     {patient.name}
                   </span>
                 </div>

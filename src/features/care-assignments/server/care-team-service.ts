@@ -9,6 +9,7 @@ import {
   withDirectoryDeadline,
 } from "@/features/admin-users/server/cognito-directory-candidates";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
+import { directoryPhotoUrl } from "@/features/users/server/profile-photo-display";
 import { readSessionKey } from "@/server/config/session-config";
 import { reportServerError } from "@/server/report-server-error";
 import type { CareTeamPage } from "../care-team-types";
@@ -111,10 +112,20 @@ export async function listMyCareTeam(
         : null;
     return {
       status: "ready",
-      rows: rows.flatMap((row) => {
-        const match = verified.get(row.id);
-        return match ? [{ ...row, ...match }] : [];
-      }),
+      rows: await Promise.all(
+        rows.flatMap(({ userId, photoKey, ...row }) => {
+          const match = verified.get(row.id);
+          return match
+            ? [
+                directoryPhotoUrl(userId, null, photoKey).then((photoUrl) => ({
+                  ...row,
+                  ...match,
+                  ...(photoUrl ? { photoUrl } : {}),
+                })),
+              ]
+            : [];
+        }),
+      ),
       next,
     };
   } catch (error) {

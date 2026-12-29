@@ -18,6 +18,8 @@ export async function findProfilesBySubjects(subjects: readonly string[]) {
       name: users.fullName,
       hasPatientProfile: sql<boolean>`${patientProfiles.id} is not null`,
       onboardingComplete: sql<boolean>`${patientProfiles.onboardingCompletedAt} is not null`,
+      userId: users.id,
+      photoKey: users.photoObjectKey,
     })
     .from(users)
     .leftJoin(patientProfiles, eq(patientProfiles.userId, users.id))

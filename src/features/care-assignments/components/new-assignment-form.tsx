@@ -25,7 +25,7 @@ function SelectionSummary({ value }: { value: AccountOption | null }) {
     <>
       {value.name}{" "}
       <span className="text-muted-foreground">
-        (profile {value.profileCode})
+        ({value.email ?? `profile ${value.profileCode}`})
       </span>
     </>
   ) : (

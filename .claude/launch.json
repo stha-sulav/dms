@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dms-https",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["next", "dev", "--experimental-https", "--port", "3000"],
+      "port": 3000,
+      "url": "https://localhost:3000"
+    }
+  ]
+}

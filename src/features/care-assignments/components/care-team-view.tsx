@@ -65,7 +65,7 @@ function ProfessionalGroup({
               className="min-w-0 space-y-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-5"
             >
               <div className="flex min-w-0 items-start gap-3">
-                <ProfileAvatar className="size-10" />
+                <ProfileAvatar url={member.photoUrl} className="size-10" />
                 <div className="min-w-0 space-y-1">
                   <h3 className="text-dms-card-heading wrap-anywhere">
                     {member.name}

@@ -420,7 +420,9 @@ for (const target of [patient, doctor, nutritionist]) {
     assert.equal(result.rows.length, 1);
     const [option] = result.rows;
     assert.deepEqual(Object.keys(option).sort(), [
+      "email",
       "name",
+      "photoUrl",
       "profileCode",
       "reference",
     ]);

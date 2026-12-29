@@ -9,6 +9,7 @@ import {
   readDirectoryCandidates,
   withDirectoryDeadline,
 } from "@/features/admin-users/server/cognito-directory-candidates";
+import { directoryPhotoUrl } from "@/features/users/server/profile-photo-display";
 import { reportServerError } from "@/server/report-server-error";
 import type {
   AccountOption,
@@ -107,14 +108,15 @@ export function listEligibleAssignmentAccounts(
     const signal = AbortSignal.timeout(DIRECTORY_READ_DEADLINE_MS);
     const page = await readDirectoryCandidates(cognito, state, signal);
     if (page.status !== "ready") return { status: page.status };
-    const identities = page.accounts.flatMap((account) =>
+    const eligibleAccounts = page.accounts.flatMap((account) =>
       account.identity &&
       account.enabled !== "suspended" &&
       account.emailVerification !== "unverified" &&
       account.confirmation === "CONFIRMED"
-        ? [account.identity]
+        ? [{ ...account, identity: account.identity }]
         : [],
     );
+    const identities = eligibleAccounts.map(({ identity }) => identity);
     const profiles = await withDirectoryDeadline(
       () => findSelectorProfiles(identities.map(({ sub }) => sub)),
       signal,
@@ -122,12 +124,16 @@ export function listEligibleAssignmentAccounts(
     const bySubject = new Map(
       profiles.map((profile) => [profile.subject, profile]),
     );
-    const candidates = identities.flatMap((identity) => {
+    const candidates = eligibleAccounts.flatMap((account) => {
+      const { identity } = account;
       const profile = bySubject.get(identity.sub);
       const id =
         role === "PATIENT" ? profile?.patientProfileId : profile?.userId;
-      return profile && id && profile.name.toLowerCase().includes(search)
-        ? [{ identity, name: profile.name, id }]
+      const matches =
+        profile?.name.toLowerCase().includes(search) ||
+        account.email?.toLowerCase().includes(search);
+      return profile && id && matches
+        ? [{ identity, account, profile, name: profile.name, id }]
         : [];
     });
 
@@ -152,6 +158,12 @@ export function listEligibleAssignmentAccounts(
         if (eligibility[index]?.status === "eligible")
           rows.push({
             name: candidate.name,
+            email: candidate.account.email,
+            photoUrl: await directoryPhotoUrl(
+              candidate.profile.userId,
+              candidate.account.picture,
+              candidate.profile.photoKey,
+            ),
             profileCode: candidate.id.slice(-8),
             reference: refs.sealSelection(
               { id: candidate.id, subject: candidate.identity.sub },

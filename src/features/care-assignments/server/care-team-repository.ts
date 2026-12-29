@@ -127,6 +127,8 @@ export async function readEligibleCareTeam(
       id: relationships.id,
       name: users.fullName,
       assignedAt: assignmentTimestampUtc(relationships.assignedAt),
+      userId: users.id,
+      photoKey: users.photoObjectKey,
     })
     .from(relationships)
     .innerJoin(users, eq(relationships.providerId, users.id))

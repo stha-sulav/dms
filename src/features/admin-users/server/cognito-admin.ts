@@ -164,6 +164,7 @@ type ProviderAccount = {
   identity: DirectoryIdentity | null;
   name: string | null;
   email: string | null;
+  picture?: string | null;
   emailVerification: DirectoryAccount["emailVerification"];
   enabled: AccountEnablement;
   confirmation: AccountConfirmation;
@@ -183,7 +184,8 @@ function readAttributes(attributes: unknown) {
       name !== "sub" &&
       name !== "name" &&
       name !== "email" &&
-      name !== "email_verified"
+      name !== "email_verified" &&
+      name !== "picture"
     )
       continue;
     values.set(
@@ -219,6 +221,7 @@ function projectAccount(
     identity: identity.success ? identity.data : null,
     name: values.get("name") ?? null,
     email: values.get("email") ?? null,
+    picture: values.get("picture") ?? null,
     emailVerification:
       verification === "true"
         ? "verified"

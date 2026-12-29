@@ -33,6 +33,8 @@ export const initialAssignmentFilters: AssignmentFilters = {
 
 export type AccountOption = {
   name: string;
+  email: string | null;
+  photoUrl?: string;
   profileCode: string;
   reference: string;
 };

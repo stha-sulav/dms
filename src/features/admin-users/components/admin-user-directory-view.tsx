@@ -9,6 +9,7 @@ import { DataTable } from "@/shared/components/data-table";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
 import { FormField, FormSection } from "@/shared/components/form-layout";
 import { TableLoading } from "@/shared/components/loading-state";
+import { ProfileAvatar } from "@/shared/components/profile-avatar";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
 import {
@@ -37,26 +38,28 @@ const selectStyle =
   "h-11 w-full rounded-lg border border-input bg-card px-3 text-sm focus-visible:ring-3 focus-visible:ring-ring/50";
 const columns = [
   {
-    id: "name",
-    heading: "Name",
+    id: "account",
+    heading: "Account",
     cell: (row: DirectoryAccount) => (
-      <div className="min-w-28 max-w-60 whitespace-normal wrap-anywhere">
-        <p className="font-medium">{row.name ?? "Name unavailable"}</p>
-        {row.profile !== "present" && (
-          <p className="text-dms-secondary text-muted-foreground">
-            {profileLabels[row.profile]}
+      <div className="flex min-w-56 max-w-80 items-center gap-3">
+        <ProfileAvatar url={row.photoUrl} className="size-10 shrink-0" />
+        <div className="min-w-0">
+          <p className="truncate font-medium">
+            {row.name ?? "Name unavailable"}
           </p>
-        )}
+          <p
+            className="truncate text-dms-secondary text-muted-foreground"
+            title={row.email ?? undefined}
+          >
+            {row.email ?? "Email unavailable"}
+          </p>
+          {row.profile !== "present" && (
+            <p className="text-dms-secondary text-muted-foreground">
+              {profileLabels[row.profile]}
+            </p>
+          )}
+        </div>
       </div>
-    ),
-  },
-  {
-    id: "email",
-    heading: "Email",
-    cell: (row: DirectoryAccount) => (
-      <span className="block max-w-56 whitespace-normal wrap-anywhere">
-        {row.email ?? "Unavailable"}
-      </span>
     ),
   },
   {

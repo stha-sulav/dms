@@ -33,8 +33,10 @@ export function HeaderNotifications({ href }: { href: `/${string}` }) {
         {unread > 0 && (
           <span
             aria-hidden="true"
-            className="absolute top-2.5 right-2.5 size-2 rounded-full bg-primary ring-2 ring-card"
-          />
+            className="-top-1.5 -right-1.5 absolute grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 font-semibold text-[11px] text-white tabular-nums leading-none ring-2 ring-card"
+          >
+            {unread > 99 ? "99+" : unread}
+          </span>
         )}
       </PopoverTrigger>
       <PopoverContent
