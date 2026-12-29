@@ -67,6 +67,12 @@ def verify_sources(review, item):
             f"{name}/index.mjs": ROOT / "aws" / name / "index.mjs",
             **{file: ROOT / "aws" / file for file in REPORT_FILES[name]},
         }
+    if name == "dms-photo-resize" and "task2-shared/photo-image.mjs" in item["entries"]:
+        paths = {
+            "index.mjs": None,
+            f"{name}/index.mjs": ROOT / "aws" / name / "index.mjs",
+            "task2-shared/photo-image.mjs": ROOT / "aws" / "task2-shared" / "photo-image.mjs",
+        }
     if name in NEW_FUNCTIONS:
         paths["package.json"] = ROOT / "aws" / name / "package.json"
         for shared in ("assertions.mjs", "endpoint.mjs", "object-existence.mjs"):

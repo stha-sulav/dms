@@ -1,17 +1,23 @@
+import { createHash } from "node:crypto";
 import {
   GetObjectCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
 import sharp from "sharp";
+import {
+  maxPhotoBytes,
+  maxPhotoPixels,
+  openPhoto,
+  photoFailureType,
+  photoTypes,
+} from "../task2-shared/photo-image.mjs";
 
 const s3 = new S3Client({});
 const bucket = "dms-app-storage";
 const originals = "task2/originals/";
 const resized = "task2/resized/";
 const demoMaxBytes = 10 * 1024 * 1024;
-const profileMaxBytes = 768 * 1024;
-const maxPixels = 20_000_000;
 const uuid =
   "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const profileKey = new RegExp(`^${uuid}/${uuid}\\.(jpg|jpeg|png|webp)$`);
@@ -36,7 +42,7 @@ export async function handler(event, context) {
     const profile = profileKey.exec(name);
     const extension = profile?.[1] ?? demoKey.exec(name)?.[1].toLowerCase();
     if (!extension) continue;
-    const maxBytes = profile ? profileMaxBytes : demoMaxBytes;
+    const maxBytes = profile ? maxPhotoBytes : demoMaxBytes;
     if (object.size > maxBytes)
       throw new Error("Image exceeds the upload size limit");
 
@@ -49,34 +55,66 @@ export async function handler(event, context) {
         ...(profile && eventETag && { IfMatch: `"${eventETag}"` }),
       }),
     );
-    if (source.ContentLength > maxBytes)
+    if (
+      !Number.isSafeInteger(source.ContentLength) ||
+      source.ContentLength < 1 ||
+      source.ContentLength > maxBytes
+    ) {
+      source.Body?.destroy?.();
       throw new Error("Image exceeds the upload size limit");
+    }
     const sourceETag = withoutETagQuotes(source.ETag);
-    if (profile && (!sourceETag || (eventETag && sourceETag !== eventETag)))
+    if (profile && (!sourceETag || (eventETag && sourceETag !== eventETag))) {
+      source.Body?.destroy?.();
       throw new Error("Original image does not match the upload event");
-    const input = await source.Body.transformToByteArray();
-    if (input.length === 0 || input.length > maxBytes)
-      throw new Error("Image exceeds the upload size limit or is empty");
+    }
+    const bytes = await source.Body.transformToByteArray();
+    if (bytes.length !== source.ContentLength)
+      throw new Error("Image does not match its declared size");
+    const input = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
-    const image = sharp(input, {
-      limitInputPixels: maxPixels,
-      failOn: "warning",
-    });
-    const { format, width, height } = await image.metadata();
-    if (format !== (extension === "jpg" ? "jpeg" : extension))
-      throw new Error("Image content does not match its type");
-    if (!width || !height || width * height > maxPixels)
-      throw new Error("Image exceeds the pixel limit");
-    const output = await image
-      .rotate()
-      .resize({
-        width: 256,
-        height: 256,
-        fit: "inside",
-        withoutEnlargement: true,
-      })
-      .webp({ quality: 80 })
-      .toBuffer();
+    const direct = profile && source.Metadata?.["upload-size"] !== undefined;
+    const format = extension === "jpeg" ? "jpg" : extension;
+    let output;
+    let contentType = "image/webp";
+    try {
+      if (
+        direct &&
+        (source.ContentType !== photoTypes[format] ||
+          source.Metadata["upload-size"] !== String(input.length) ||
+          source.Metadata.sha256 !==
+            createHash("sha256").update(input).digest("hex"))
+      )
+        throw new Error("Image does not match authorized upload");
+      const photo = profile ? await openPhoto(input) : undefined;
+      const image =
+        photo?.image ??
+        sharp(input, {
+          limitInputPixels: maxPhotoPixels,
+          failOn: "warning",
+        });
+      if (
+        (photo?.format ?? (await image.metadata()).format) !==
+        (photo || format !== "jpg" ? format : "jpeg")
+      )
+        throw new Error("Image content does not match its type");
+      const outputSize = profile ? 512 : 256;
+      output = await image
+        .autoOrient()
+        .resize({
+          width: outputSize,
+          height: outputSize,
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .webp({ quality: 80 })
+        .toBuffer();
+    } catch (error) {
+      if (!direct) throw error;
+      // A terminal decode failure is source-bound like a successful result.
+      contentType = photoFailureType;
+      output = Buffer.from("{}");
+    }
 
     const outputKey = `${resized}${name}.webp`;
     try {
@@ -85,7 +123,7 @@ export async function handler(event, context) {
           Bucket: bucket,
           Key: outputKey,
           Body: output,
-          ContentType: "image/webp",
+          ContentType: contentType,
           CacheControl: "private, no-store",
           ...(profile && {
             IfNoneMatch: "*",

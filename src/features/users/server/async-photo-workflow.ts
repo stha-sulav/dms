@@ -10,8 +10,14 @@ import { sha256 } from "../../../../aws/task2-shared/assertions.mjs";
 import {
   inspectPhoto,
   photoKeys,
+  photoUploadHeaders,
+  signsPhotoUploadHeaders,
+  uploadExpiresSeconds,
 } from "../../../../aws/task2-shared/photo-image.mjs";
-import { PROFILE_PHOTO_MAX_BYTES } from "../profile-photo";
+import {
+  LEGACY_PROFILE_PHOTO_MAX_BYTES,
+  PROFILE_PHOTO_MAX_BYTES,
+} from "../profile-photo";
 import {
   finishUnsuccessfulPhoto,
   promotePhoto,
@@ -26,12 +32,17 @@ const source = z.object({
   sourceETag: z.string().regex(/^[a-f0-9]{32}(?:-[0-9]+)?$/),
   sourceVersion: z.string().optional(),
 });
-const check = z.object({ state: z.enum(["processing", "verified"]) });
+const check = z.object({ state: z.enum(["processing", "verified", "failed"]) });
 const location = z.object({ url: z.url(), expiresAt: z.iso.datetime() });
 const formats = z.enum(["jpg", "png", "webp"]);
+const uploadRequest = z.strictObject({
+  contentType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+  contentLength: z.number().int().min(1).max(PROFILE_PHOTO_MAX_BYTES),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
 const processing = {
   status: "processing",
-  message: "Your picture is processing. Check again shortly.",
+  message: "Your picture is processing.",
 } as const;
 const failed = {
   status: "error",
@@ -52,6 +63,64 @@ async function stage(upload: Upload, bytesBase64?: string) {
   );
 }
 
+export async function authorizeAsyncPhoto(
+  userId: string,
+  subject: string,
+  request: unknown,
+) {
+  const parsed = uploadRequest.safeParse(request);
+  if (!parsed.success)
+    return {
+      status: "error",
+      message: "Choose a JPEG, PNG, or WebP image up to 5 MiB.",
+    } as const;
+  const { contentType, contentLength, sha256 } = parsed.data;
+  const format =
+    contentType === "image/jpeg"
+      ? "jpg"
+      : contentType === "image/png"
+        ? "png"
+        : "webp";
+  const upload = await reservePhoto(userId, subject, format, sha256);
+  if (!upload) return failed;
+  try {
+    const permission = location.parse(
+      await callTask2("photoStage", userId, {
+        uploadId: upload.id,
+        format,
+        sha256,
+        contentLength,
+      }),
+    );
+    const headers = photoUploadHeaders(format, sha256, contentLength);
+    const url = new URL(
+      checkedObjectUrl(
+        permission.url,
+        photoKeys(userId, upload.id, format).original,
+        uploadExpiresSeconds,
+      ),
+    );
+    if (
+      !signsPhotoUploadHeaders(url, headers) ||
+      Date.parse(permission.expiresAt) <= Date.now() ||
+      Date.parse(permission.expiresAt) > upload.expiresAt.getTime()
+    )
+      throw new Task2ApiError(503);
+    return {
+      status: "authorized",
+      url: url.href,
+      headers,
+      pendingPhoto: {
+        id: upload.id,
+        expiresAt: upload.expiresAt.toISOString(),
+      },
+    } as const;
+  } catch {
+    await finishUnsuccessfulPhoto(upload, "FAILED");
+    return failed;
+  }
+}
+
 export async function startAsyncPhoto(
   userId: string,
   subject: string,
@@ -60,7 +129,7 @@ export async function startAsyncPhoto(
   if (
     !(file instanceof File) ||
     file.size === 0 ||
-    file.size > PROFILE_PHOTO_MAX_BYTES
+    file.size > LEGACY_PROFILE_PHOTO_MAX_BYTES
   )
     return {
       status: "error",
@@ -98,9 +167,19 @@ export async function startAsyncPhoto(
   return processing;
 }
 
-export async function checkAsyncPhoto(userId: string, subject: string) {
+export async function checkAsyncPhoto(
+  userId: string,
+  subject: string,
+  uploadId?: string,
+) {
   const row = await readPhotoState(userId);
   let upload = row?.latest;
+  if (uploadId !== undefined && upload?.id !== uploadId)
+    return {
+      status: "error",
+      message:
+        "This upload is no longer current. Reload Account to see your latest picture.",
+    } as const;
   if (upload?.status === "PROMOTED") return saved;
   if (
     !upload ||
@@ -126,6 +205,14 @@ export async function checkAsyncPhoto(userId: string, subject: string) {
       }),
     );
     if (result.state === "processing") return processing;
+    if (result.state === "failed") {
+      await finishUnsuccessfulPhoto(upload, "FAILED");
+      return {
+        status: "error",
+        message:
+          "Choose a valid JPEG, PNG, or WebP image up to 20 megapixels and 8,192 pixels per side.",
+      } as const;
+    }
     return (await promotePhoto(upload, subject)) ? saved : processing;
   } catch (error) {
     if (error instanceof Task2ApiError && error.status === 409) {

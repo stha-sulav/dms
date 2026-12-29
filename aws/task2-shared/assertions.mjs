@@ -13,7 +13,6 @@ export const routes = {
   photoCheck: "/photo-uploads/check",
   photoRead: "/profile-photos/read",
 };
-export const maxPhotoBytes = 768 * 1024;
 export const maxAssertionBodyBytes = 1024 * 1024 + 4096;
 export const isUuid = (value) =>
   typeof value === "string" &&

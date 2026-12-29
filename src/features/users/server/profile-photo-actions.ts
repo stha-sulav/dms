@@ -17,9 +17,11 @@ import {
 } from "@/server/aws/task2-api";
 import { cognitoProfileEnabled } from "@/server/config/profile-config";
 import { reportServerError } from "@/server/report-server-error";
+import { isUuid } from "../../../../aws/task2-shared/assertions.mjs";
 import { pictureReference } from "../profile-picture-reference";
 import { readPhotoState } from "./async-photo-repository";
 import {
+  authorizeAsyncPhoto,
   checkAsyncPhoto,
   clearAsyncPhoto,
   startAsyncPhoto,
@@ -35,6 +37,29 @@ import {
 export type ProfilePhotoState =
   | { status: "idle" }
   | { status: "saved" | "error" | "processing"; message: string };
+
+export async function authorizeProfilePhoto(
+  expectedSubject: string,
+  request: unknown,
+) {
+  const unavailable = {
+    status: "error",
+    message: "Could not authorize your upload. Try again.",
+  } as const;
+  if (!asyncPhotoWritesEnabled() || !(await hasActionOrigin()))
+    return unavailable;
+  try {
+    const access = await getPermissionAccess("profile:manage-own", {
+      requireEnabled: true,
+    });
+    if (access.status !== "allowed" || access.identity.sub !== expectedSubject)
+      return unavailable;
+    return await authorizeAsyncPhoto(access.user.id, expectedSubject, request);
+  } catch (error) {
+    reportServerError("Profile picture authorization failed", error);
+    return unavailable;
+  }
+}
 
 type PhotoStage =
   | "validate-image"
@@ -71,15 +96,29 @@ export async function submitProfilePhoto(
       const userId = access.user.id;
       if (asyncPhotoWritesEnabled()) {
         const files = form.getAll("photo");
+        const checks = form.getAll("uploadId");
+        const [uploadId] = checks;
+        if (
+          intent === "check" &&
+          checks.length > 0 &&
+          (checks.length !== 1 ||
+            typeof uploadId !== "string" ||
+            !isUuid(uploadId))
+        )
+          return couldNotSave;
         const result =
           intent === "remove"
             ? await clearAsyncPhoto(userId, expectedSubject)
             : intent === "check"
-              ? await checkAsyncPhoto(userId, expectedSubject)
+              ? await checkAsyncPhoto(
+                  userId,
+                  expectedSubject,
+                  typeof uploadId === "string" ? uploadId : undefined,
+                )
               : intent === "save" && files.length === 1
                 ? await startAsyncPhoto(userId, expectedSubject, files[0])
                 : couldNotSave;
-        refresh();
+        if (result.status !== "processing") refresh();
         return result;
       }
       if (await readPhotoState(userId))

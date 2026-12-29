@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
-import { PROFILE_PHOTO_MAX_BYTES } from "../profile-photo";
+import { LEGACY_PROFILE_PHOTO_MAX_BYTES } from "../profile-photo";
 import { normalizeProfilePhoto } from "./profile-photo-image";
 
 test("accepted image formats are decoded and normalized to a small metadata-free WebP", async () => {
@@ -31,7 +31,7 @@ test("an image above 16 megapixels is accepted when its file fits the upload lim
   })
     .png()
     .toBuffer();
-  assert.ok(image.length <= PROFILE_PHOTO_MAX_BYTES);
+  assert.ok(image.length <= LEGACY_PROFILE_PHOTO_MAX_BYTES);
   const output = await normalizeProfilePhoto(
     new File([new Uint8Array(image)], "large.png"),
   );
@@ -65,7 +65,10 @@ test("claimed MIME types cannot bypass content validation or the upload limit", 
     new File([new Uint8Array([255, 216, 255, 17])], "broken.jpeg", {
       type: "image/jpeg",
     }),
-    new File([new Uint8Array(PROFILE_PHOTO_MAX_BYTES + 1)], "large.webp"),
+    new File(
+      [new Uint8Array(LEGACY_PROFILE_PHOTO_MAX_BYTES + 1)],
+      "large.webp",
+    ),
     new File([], "empty.jpeg"),
     "some string",
   ]) {
