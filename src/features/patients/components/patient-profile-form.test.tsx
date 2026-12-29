@@ -18,13 +18,16 @@ const profile = {
 
 test("an existing draft prefills health fields but requires an explicit diabetes type at setup", () => {
   const draft = profileDraft(profile, true);
+  const {
+    targetGlucoseMin: _min,
+    targetGlucoseMax: _max,
+    ...editable
+  } = profile;
   assert.deepEqual(draft, {
-    ...profile,
+    ...editable,
     diabetesType: "",
     weightKg: "",
     contactNumber: "",
-    targetGlucoseMin: "",
-    targetGlucoseMax: "",
   });
   const markup = renderToStaticMarkup(
     <DiabetesFields

@@ -7,8 +7,6 @@ import {
   diagnosisBeforeBirth,
   type PatientProfileChanges,
   type PatientProfileErrors,
-  targetRangeIncomplete,
-  targetRangeOrder,
 } from "../schemas/patient-profile-schema";
 
 const profileColumns = {
@@ -19,29 +17,11 @@ const profileColumns = {
   weightKg: patientProfiles.weightKg,
 };
 
+// Set by the assigned doctor (see care-assignments target-range). Read-only here.
 const targetColumns = {
   targetGlucoseMin: patientProfiles.targetGlucoseMin,
   targetGlucoseMax: patientProfiles.targetGlucoseMax,
 };
-
-// Mirrors chk_patient_profiles_glucose_targets: both or neither, and max > min.
-function targetRangeErrors(
-  changes: PatientProfileChanges,
-  current: {
-    targetGlucoseMin?: string | null;
-    targetGlucoseMax?: string | null;
-  },
-): PatientProfileErrors | undefined {
-  const pick = (key: "targetGlucoseMin" | "targetGlucoseMax") =>
-    changes[key] === undefined ? (current[key] ?? null) : changes[key];
-  const min = pick("targetGlucoseMin");
-  const max = pick("targetGlucoseMax");
-  if (min === null && max === null) return;
-  if (min === null) return { targetGlucoseMin: [targetRangeIncomplete] };
-  if (max === null) return { targetGlucoseMax: [targetRangeIncomplete] };
-  if (Number(max) <= Number(min))
-    return { targetGlucoseMax: [targetRangeOrder] };
-}
 
 function selectProfile(connection: Pick<typeof db, "select">, userId: string) {
   return connection
@@ -138,10 +118,6 @@ export async function savePatientProfile(
         };
         return { status: "invalid", fieldErrors } as const;
       }
-
-      const targetErrors = targetRangeErrors(changes, current);
-      if (targetErrors)
-        return { status: "invalid", fieldErrors: targetErrors } as const;
 
       if (
         !isOnboarding &&

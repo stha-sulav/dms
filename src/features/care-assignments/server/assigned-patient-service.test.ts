@@ -37,6 +37,7 @@ import {
   getMyAssignedPatientOverview,
   listMyAssignedPatients,
 } from "./assigned-patient-service";
+import { saveTargetRange } from "./target-range-actions";
 
 const date = "2026-12-16T01:02:03.123456Z";
 const filters = { search: "" };
@@ -838,4 +839,43 @@ test("signed-out and invalid-origin professional searches are rejected before pa
   requestHeaders.delete("origin");
   assert.equal((await searchDoctorPatients(filters)).status, "forbidden");
   assert.equal(queryUsers.mock.callCount(), 0);
+});
+
+test("target range saves are validated and limited to doctors before any patient record is written", async () => {
+  const idle = { status: "idle" } as const;
+  const valid = {
+    patientId: first.profileId,
+    targetGlucoseMin: "80",
+    targetGlucoseMax: "160",
+  };
+  await signIn("DOCTOR");
+  for (const [change, field] of [
+    [{ targetGlucoseMax: "" }, "targetGlucoseMax"],
+    [{ targetGlucoseMin: "" }, "targetGlucoseMin"],
+    [{ targetGlucoseMax: "80" }, "targetGlucoseMax"],
+    [{ targetGlucoseMin: "-5" }, "targetGlucoseMin"],
+  ] as const) {
+    const result = await saveTargetRange(idle, { ...valid, ...change });
+    assert.equal(result.status, "error");
+    assert.ok(result.status === "error" && result.fieldErrors?.[field]?.length);
+  }
+  assert.equal(
+    (await saveTargetRange(idle, { ...valid, userId: first.userId })).status,
+    "error",
+  );
+  assert.equal(queryUsers.mock.callCount(), 0);
+
+  for (const role of ["NUTRITIONIST", "PATIENT"] as const) {
+    await signIn(role);
+    assert.equal((await saveTargetRange(idle, valid)).status, "error");
+  }
+  requestHeaders.delete("origin");
+  await signIn("DOCTOR");
+  assert.equal((await saveTargetRange(idle, valid)).status, "error");
+  assert.ok(
+    queryUsers.mock.calls.every(
+      ({ arguments: [query] }) =>
+        !/^update "patient_profiles"/.test(query.text),
+    ),
+  );
 });

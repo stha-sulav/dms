@@ -4820,7 +4820,7 @@ test("patient health actions reject protected fields, missing required inputs an
     "error",
   );
   assert.equal(
-    (await submitPatientProfile(idle, { targetGlucoseMin: "-90" })).status,
+    (await submitPatientProfile(idle, { targetGlucoseMin: "90" })).status,
     "error",
   );
   requestHeaders.delete("origin");
@@ -5070,44 +5070,6 @@ test("the health profile edit action returns current values and refreshes the pa
     },
   });
   assert.equal(refresh.mock.callCount(), 1);
-});
-
-test("the health profile target range needs both values with the highest above the lowest", async () => {
-  await signIn();
-  const saved = [...patientCompleteProfileRow];
-  saved[7] = "80.00";
-  saved[8] = "160.00";
-  let updates = 0;
-  queryUsers.mock.mockImplementation(async ({ text }, params) => {
-    if (text.endsWith("for update")) return { rows: [saved] };
-    if (text.startsWith("update")) {
-      updates++;
-      assert.match(text, /set "target_glucose_max" = \$1 /);
-      assert.deepEqual(params, ["150", applicationUser.id]);
-      return { rows: [[...saved.slice(0, 8), "150.00"]] };
-    }
-    return { rows: [] };
-  });
-  for (const [input, field] of [
-    [{ targetGlucoseMax: "" }, "targetGlucoseMax"],
-    [{ targetGlucoseMin: "" }, "targetGlucoseMin"],
-    [{ targetGlucoseMax: "80" }, "targetGlucoseMax"],
-    [{ targetGlucoseMin: "170" }, "targetGlucoseMax"],
-  ] as const) {
-    const result = await submitPatientProfile(idle, input);
-    assert.equal(result.status, "error");
-    assert.ok(result.status === "error" && result.fieldErrors?.[field]?.length);
-  }
-  assert.equal(updates, 0);
-  const response = await submitPatientProfile(idle, {
-    targetGlucoseMax: "150",
-  });
-  assert.equal(response.status, "saved");
-  assert.equal(
-    response.status === "saved" && response.profile.targetGlucoseMax,
-    "150.00",
-  );
-  assert.equal(updates, 1);
 });
 
 test("health database failures retain the dashboard and give generic feedback without marking setup complete", async () => {

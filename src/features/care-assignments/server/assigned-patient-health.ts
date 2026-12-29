@@ -2,17 +2,27 @@ import "server-only";
 
 import { and, desc, eq, gte } from "drizzle-orm";
 import { unstable_rethrow } from "next/navigation";
+import { careAssignments } from "@/db/schema/care-assignments";
 import { exerciseLogs } from "@/db/schema/exercise-logs";
 import { glucoseReadings } from "@/db/schema/glucose-readings";
 import { mealLogs } from "@/db/schema/meal-logs";
 import { medicationLogs } from "@/db/schema/medication-logs";
 import { patientProfiles } from "@/db/schema/patient-profiles";
 import { prescriptions } from "@/db/schema/prescriptions";
-import { getProviderRecordAccess } from "@/features/authorization/server/patient-record-access";
+import {
+  boundCareAssignmentScope,
+  getActiveCareAssignmentBinding,
+  getProviderRecordAccess,
+} from "@/features/authorization/server/patient-record-access";
 import { reportServerError } from "@/server/report-server-error";
 import type { AssignedPatientDetail } from "../assigned-patient-types";
 import type { ProfessionalRole } from "../assignment-types";
+import type { TargetRangeInput } from "../schemas/target-range-schema";
 import { getMyAssignedPatientOverview } from "./assigned-patient-service";
+import {
+  activeProviderAssignmentConditions,
+  lockMatchingParties,
+} from "./assignment-repository";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const HEALTH_WINDOW_DAYS = 14;
@@ -255,4 +265,43 @@ export async function readAssignedPatientNutrition(input: string): Promise<
     reportServerError("Load assigned patient nutrition failed", error);
     return { status: "unavailable" };
   }
+}
+
+/** The assigned doctor sets or clears the patient's glucose target range. */
+export async function writeTargetRange(input: TargetRangeInput) {
+  const binding = await getActiveCareAssignmentBinding(
+    input.patientId,
+    "health-records:monitor-assigned",
+  );
+  const { db } = await import("@/db");
+
+  return db.transaction(async (tx) => {
+    if (!(await lockMatchingParties(tx, binding))) return false;
+
+    // Revocation takes a conflicting lock on this exact assignment.
+    const [assignment] = await tx
+      .select({ id: careAssignments.id })
+      .from(careAssignments)
+      .where(
+        and(
+          eq(careAssignments.patientId, binding.patientProfileId),
+          ...activeProviderAssignmentConditions(
+            binding.provider.userId,
+            binding.careScope,
+          ),
+        ),
+      )
+      .for("share");
+    if (!assignment) return false;
+
+    const [updated] = await tx
+      .update(patientProfiles)
+      .set({
+        targetGlucoseMin: input.targetGlucoseMin,
+        targetGlucoseMax: input.targetGlucoseMax,
+      })
+      .where(boundCareAssignmentScope(binding, patientProfiles.id))
+      .returning({ id: patientProfiles.id });
+    return updated !== undefined;
+  });
 }

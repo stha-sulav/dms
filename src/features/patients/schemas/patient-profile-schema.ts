@@ -10,11 +10,6 @@ export const diabetesTypeLabels = {
   UNKNOWN: "Not sure",
 } satisfies Record<(typeof DIABETES_TYPES)[number], string>;
 
-export const targetRangeIncomplete =
-  "Enter both the lowest and highest target, or leave both blank.";
-export const targetRangeOrder =
-  "The highest target must be greater than the lowest target.";
-
 export const diagnosisBeforeBirth =
   "Diagnosis date must be on or after your date of birth.";
 
@@ -65,8 +60,6 @@ export function patientProfileSchemas(today: string) {
     ),
     heightCm: optionalMeasurement(3, "cm"),
     weightKg: optionalMeasurement(4, "kg"),
-    targetGlucoseMin: optionalMeasurement(3, "mg/dL"),
-    targetGlucoseMax: optionalMeasurement(3, "mg/dL"),
   });
   const clinical = fields.omit({ dateOfBirth: true, contactNumber: true });
 
@@ -99,6 +92,4 @@ export const PATIENT_PROFILE_FIELDS = [
   "diagnosisDate",
   "heightCm",
   "weightKg",
-  "targetGlucoseMin",
-  "targetGlucoseMax",
 ] as const satisfies readonly PatientProfileField[];

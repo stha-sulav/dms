@@ -22,7 +22,7 @@ export function HealthProfileDetails({
     ["Height", profile?.heightCm ? `${profile.heightCm} cm` : null],
     ["Weight", profile?.weightKg ? `${profile.weightKg} kg` : null],
     [
-      "Glucose target range",
+      "Glucose target range (set by your doctor)",
       profile?.targetGlucoseMin && profile?.targetGlucoseMax
         ? `${Number(profile.targetGlucoseMin)}–${Number(profile.targetGlucoseMax)} mg/dL`
         : null,

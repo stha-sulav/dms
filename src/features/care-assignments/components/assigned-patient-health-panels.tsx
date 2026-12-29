@@ -16,8 +16,9 @@ import {
 } from "../server/assigned-patient-health";
 import { NutritionDailyTotals } from "./nutrition-daily-totals";
 import { PatientProfileCard } from "./patient-profile-card";
+import { TargetRangeForm } from "./target-range-form";
 
-// Used only when the patient has not set their own target range in their health profile.
+// Used only until the doctor sets the patient's own target range below.
 const DEFAULT_TARGET_LOW = 70;
 const DEFAULT_TARGET_HIGH = 180;
 const RECENT_ROWS = 8;
@@ -77,10 +78,15 @@ export async function DoctorHealthPanel({ id }: { id: string }) {
       description={`Readings and medication doses from the last ${HEALTH_WINDOW_DAYS} days. ${
         hasOwnTarget
           ? `Patient's target range ${targetLow}–${targetHigh} mg/dL.`
-          : `The patient has not set a target range, so the standard ${targetLow}–${targetHigh} mg/dL is used.`
+          : `No target range is set for this patient yet, so the standard ${targetLow}–${targetHigh} mg/dL is used.`
       }`}
     >
       <PatientProfileCard profile={profile} />
+      <TargetRangeForm
+        max={profile.targetGlucoseMax}
+        min={profile.targetGlucoseMin}
+        patientId={id}
+      />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatisticCard
           icon={Droplet}

@@ -42,7 +42,8 @@ export function PatientProfileCard({
         Health profile
       </h2>
       <p className="mt-1 text-dms-secondary text-muted-foreground">
-        Reported by the patient.
+        Reported by the patient. The glucose target range is set by their
+        doctor.
       </p>
       <dl className="mt-4 grid gap-4 text-dms-secondary sm:grid-cols-2 lg:grid-cols-3">
         {fields.map(([label, value]) => (
