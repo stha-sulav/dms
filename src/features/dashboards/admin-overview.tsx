@@ -1,5 +1,4 @@
 ﻿import { Users } from "lucide-react";
-import { professionalProvisioningEnabled } from "@/features/admin-users/server/professional-provisioning";
 import {
   DashboardSection,
   QuickActions,
@@ -40,11 +39,6 @@ export function AdminOverview({
           Care Assignments
         </DashboardLink>
         <DashboardLink href="/admin/users">Manage users</DashboardLink>
-        {professionalProvisioningEnabled() && (
-          <DashboardLink href="/admin/users/new">
-            Create professional account
-          </DashboardLink>
-        )}
       </QuickActions>
     </DashboardSection>
   );

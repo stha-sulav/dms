@@ -8,8 +8,8 @@ import {
   getDashboardPath,
   hasPermission,
 } from "@/features/authorization/role-policy";
+import { synchronizeCognitoName } from "@/features/users/server/cognito-name-projection";
 import { readCognitoProfile } from "@/features/users/server/cognito-profile";
-import { projectCognitoName } from "@/features/users/server/user-repository";
 import {
   getApplicationProfile,
   synchronizeUser,
@@ -66,7 +66,10 @@ function reportSignInFailure(
 
 async function inspectSession(
   store: Awaited<ReturnType<typeof cookies>>,
-  freshAccount?: { requireVerifiedEmail?: boolean },
+  options?: {
+    freshAccount?: { requireVerifiedEmail?: boolean };
+    recoverName?: boolean;
+  },
 ) {
   const { access, id, refresh, session } = readSessionCookies(store);
   if (!session || !refresh) return { status: "signed-out" } as const;
@@ -84,14 +87,16 @@ async function inspectSession(
       case "verified": {
         if (verified.identity.sub !== metadata.sub)
           return { status: "signed-out" } as const;
-        const authorized = await authorizeSession(verified, access);
+        const authorized = await authorizeSession(verified, access, {
+          recoverName: options?.recoverName,
+        });
         if (authorized.status === "token-rejected")
           return { status: "signed-out" } as const;
         if (authorized.status === "stale-role") break;
-        if (freshAccount && authorized.status === "authenticated") {
+        if (options?.freshAccount && authorized.status === "authenticated") {
           const enabled = await checkCognitoAccountEnabled(
             verified,
-            freshAccount,
+            options.freshAccount,
           );
           if (enabled.status === "unavailable")
             return { status: "unavailable" } as const;
@@ -116,7 +121,13 @@ async function inspectSession(
 async function authorizeSession(
   verified: VerifiedTokens,
   accessToken: string,
-  newProfile?: { timezone?: string },
+  {
+    newProfile,
+    recoverName = true,
+  }: {
+    newProfile?: { timezone?: string };
+    recoverName?: boolean;
+  } = {},
 ) {
   const access = await checkCognitoAccess(verified, accessToken);
   if (access.status === "unavailable") {
@@ -152,13 +163,15 @@ async function authorizeSession(
         photoObjectKey: null,
       }
     : account.user;
-  if (useCognito && profile.name && profile.name !== account.user.fullName) {
-    await projectCognitoName(
-      user.id,
-      identity.sub,
-      account.user.fullName,
-      profile.name,
-    ).catch(() => false);
+  if (
+    recoverName &&
+    useCognito &&
+    profile.name &&
+    profile.name !== account.user.fullName
+  ) {
+    await synchronizeCognitoName(user.id, verified, accessToken, {
+      kind: "session",
+    });
   }
   const details: { cognitoProfile?: typeof profile & { usesSmsMfa: boolean } } =
     useCognito
@@ -195,7 +208,9 @@ export const getSession = cache(async (): Promise<Session> => {
 export async function getFreshEnabledSession(
   options: { requireVerifiedEmail?: boolean } = {},
 ): Promise<Session> {
-  const session = await inspectSession(await cookies(), options);
+  const session = await inspectSession(await cookies(), {
+    freshAccount: options,
+  });
   if (session.status === "authenticated") {
     const {
       accessToken: _accessToken,
@@ -215,7 +230,7 @@ export async function getPatientReportSession(expectedUserId: string) {
 }
 
 export async function getPatientReportAccess() {
-  const session = await inspectSession(await cookies(), {});
+  const session = await inspectSession(await cookies(), { freshAccount: {} });
   if (session.status === "signed-out")
     return { status: "unauthenticated" } as const;
   if (session.status === "renewable") return { status: "renewable" } as const;
@@ -225,7 +240,8 @@ export async function getPatientReportAccess() {
     session.status === "database-error"
   )
     return { status: "unavailable" } as const;
-  if (session.status !== "authenticated") return { status: "forbidden" } as const;
+  if (session.status !== "authenticated")
+    return { status: "forbidden" } as const;
   if (
     session.role !== "PATIENT" ||
     !hasPermission(session.role, "glucose:manage-own")
@@ -241,9 +257,12 @@ export async function getPatientReportAccess() {
   } as const;
 }
 
-export async function getCognitoProfileEditor(subject: string) {
+export async function getCognitoProfileEditor(
+  subject: string,
+  options?: { recoverName?: boolean },
+) {
   if (!cognitoProfileEnabled()) return undefined;
-  const session = await inspectSession(await cookies());
+  const session = await inspectSession(await cookies(), options);
   if (
     session.status !== "authenticated" ||
     session.identity.sub !== subject ||
@@ -351,7 +370,7 @@ async function completeSignIn(
   }
 
   const account = await authorizeSession(verified, tokens.accessToken, {
-    timezone,
+    newProfile: { timezone },
   });
   if (account.status !== "authenticated") {
     await revokeCognitoToken(tokens.refreshToken);

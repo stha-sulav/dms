@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { db } from "@/db";
 import { type User, users } from "@/db/schema/users";
 import { ensurePatientProfile } from "@/features/patients/server/patient-profile-repository";
@@ -47,24 +47,37 @@ export async function updateUserProfile(
 }
 
 export async function projectCognitoName(
-  id: string,
-  sub: string,
-  previousName: string,
-  name: string,
+  identity: { id: string; sub: string },
+  readCurrentName: () => Promise<string | undefined>,
 ) {
   const { db } = await import("@/db");
-  const [updated] = await db
-    .update(users)
-    .set({ fullName: name })
-    .where(
-      and(
-        eq(users.id, id),
-        eq(users.cognitoSub, sub),
-        eq(users.fullName, previousName),
-      ),
-    )
-    .returning({ id: users.id });
-  return Boolean(updated);
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL statement_timeout = '3s'`);
+    await tx.execute(sql`SET LOCAL idle_in_transaction_session_timeout = '8s'`);
+    const owner = and(
+      eq(users.id, identity.id),
+      eq(users.cognitoSub, identity.sub),
+    );
+    const [user] = await tx
+      .select({ fullName: users.fullName })
+      .from(users)
+      .where(owner)
+      .for("update");
+    if (!user) return "row-missing";
+
+    // Read Cognito after acquiring the lock so a delayed request cannot
+    // project a snapshot captured before another projection committed.
+    const name = await readCurrentName();
+    if (name === undefined) return "unconfirmed";
+    if (user.fullName === name) return "current";
+
+    const [updated] = await tx
+      .update(users)
+      .set({ fullName: name })
+      .where(and(owner, eq(users.fullName, user.fullName)))
+      .returning({ id: users.id });
+    return updated ? "updated" : "row-not-updated";
+  });
 }
 
 export interface UserSynchronizationQueries {

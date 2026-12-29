@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { Readable } from "node:stream";
-import { beforeEach, mock, test } from "node:test";
+import { beforeEach, mock, type TestContext, test } from "node:test";
 import {
   ChallengeNameType,
   CognitoIdentityProviderClient,
@@ -2801,6 +2801,52 @@ function profileForm(fullName = "  Synthetic Updated Name  ") {
   return data;
 }
 
+function mockNameProjection(state: { name: string }, write?: () => void) {
+  findUserByCognitoSub.mock.mockImplementation(async () => ({
+    ...applicationUser,
+    fullName: state.name,
+  }));
+  queryUsers.mock.mockImplementation(async ({ text }, values) => {
+    if (/^(begin|commit|rollback|SET LOCAL )/.test(text)) return { rows: [] };
+    if (text.startsWith('select "full_name"')) {
+      assert.match(
+        text,
+        /where \("users"\."id" = \$1 and "users"\."cognito_sub" = \$2\) for update$/,
+      );
+      assert.deepEqual(values, [applicationUser.id, sub]);
+      return { rows: [[state.name]] };
+    }
+    assert.match(text, /set "full_name" = \$1.*"users"\."full_name" = \$4/);
+    assert.deepEqual(values?.slice(1), [applicationUser.id, sub, state.name]);
+    write?.();
+    state.name = String(values?.[0]);
+    return { rows: [[applicationUser.id]] };
+  });
+}
+
+function mockCognitoName(t: TestContext) {
+  process.env.COGNITO_PROFILE_ENABLED = "true";
+  const current = { name: applicationUser.fullName, subject: sub };
+  getUser.mock.mockImplementation(async () => ({
+    Username: "synthetic-user",
+    UserAttributes: [
+      { Name: "sub", Value: current.subject },
+      { Name: "name", Value: current.name },
+    ],
+  }));
+  updateUserAttributes.mock.mockImplementation(async ({ input }) => {
+    current.name =
+      input.UserAttributes?.find(({ Name }) => Name === "name")?.Value ??
+      current.name;
+    return {};
+  });
+  t.after(() => {
+    delete process.env.COGNITO_PROFILE_ENABLED;
+    updateUserAttributes.mock.restore();
+  });
+  return current;
+}
+
 test("Cognito profile edits use the verified access token and override stale ID-token attributes", async (t) => {
   process.env.COGNITO_PROFILE_ENABLED = "true";
   t.after(() => {
@@ -2824,17 +2870,8 @@ test("Cognito profile edits use the verified access token and override stale ID-
       RefreshToken: refreshToken,
     }),
   );
-  let projected = applicationUser.fullName;
-  findUserByCognitoSub.mock.mockImplementation(async () => ({
-    ...applicationUser,
-    fullName: projected,
-  }));
-  queryUsers.mock.mockImplementation(async ({ text }, values) => {
-    assert.match(text, /set "full_name" = \$1/);
-    assert.deepEqual(values?.slice(1), [applicationUser.id, sub, projected]);
-    projected = String(values?.[0]);
-    return { rows: [[applicationUser.id]] };
-  });
+  const projected = { name: applicationUser.fullName };
+  mockNameProjection(projected);
   updateUserAttributes.mock.mockImplementationOnce(async ({ input }) => {
     assert.equal(input.AccessToken, getCookie("access").value);
     assert.deepEqual(input.UserAttributes, [
@@ -2854,12 +2891,16 @@ test("Cognito profile edits use the verified access token and override stale ID-
     profileForm("New Cognito Name"),
   );
   assert.equal(result.status, "saved");
+  assert.equal(projected.name, "New Cognito Name");
+  assert.deepEqual(
+    revalidatePath.mock.calls.map(({ arguments: args }) => args),
+    [["/patient/dashboard"], ["/admin/users"], ["/admin/users/[id]", "page"]],
+  );
   const initial = renderWithAppRouter(await AccountDetails());
   assert.match(initial, /New Cognito Name/);
   assert.match(initial, /2000-02-29/);
   assert.match(initial, /Asia\/Kathmandu/);
   assert.doesNotMatch(initial, /Older Signed Name|2001-01-01/);
-  assert.equal(projected, "New Cognito Name");
   await signIn(
     authResult({
       AccessToken: access(),
@@ -2885,6 +2926,141 @@ test("Cognito profile edits use the verified access token and override stale ID-
   assert.doesNotMatch(
     renderWithAppRouter(await AccountDetails()),
     /2000-02-29|2001-01-01|Asia\/Kathmandu/,
+  );
+});
+
+test("a PostgreSQL projection failure logs only a safe code and a later session retries", async (t) => {
+  mockCognitoName(t);
+  await signIn();
+  const projected = { name: applicationUser.fullName };
+  let fail = true;
+  mockNameProjection(projected, () => {
+    if (fail)
+      throw Object.assign(new Error("Synthetic private SQL and parameters"), {
+        code: "42501",
+      });
+  });
+  const warn = t.mock.method(console, "warn", () => {});
+  assert.equal(
+    (await submitProfile(sub, idle, profileForm("Retried Name"))).status,
+    "saved",
+  );
+  assert.equal(projected.name, applicationUser.fullName);
+  assert.deepEqual(
+    warn.mock.calls.map(({ arguments: args }) => args),
+    [
+      [
+        "Cognito name projection (account-save) PostgreSQL operation failed",
+        { code: "42501" },
+      ],
+    ],
+  );
+  assert.ok(
+    queryUsers.mock.calls.some(
+      ({ arguments: [{ text }] }) => text === "rollback",
+    ),
+  );
+  fail = false;
+  const session = await getSession();
+  assert.equal(session.status, "authenticated");
+  assert.equal(projected.name, "Retried Name");
+});
+
+test("failed Cognito name updates never write PostgreSQL even with preexisting name drift", async (t) => {
+  const current = mockCognitoName(t);
+  await signIn();
+  current.name = "Earlier Cognito Name";
+  updateUserAttributes.mock.mockImplementation(async () => {
+    throw new Error("Synthetic failure");
+  });
+  t.mock.method(console, "warn", () => {});
+  assert.equal((await submitProfile(sub, idle, profileForm())).status, "error");
+  assert.equal(queryUsers.mock.callCount(), 0);
+  assert.equal(revalidatePath.mock.callCount(), 0);
+});
+
+test("the post-save Cognito read rejects a different subject before projecting", async (t) => {
+  const current = mockCognitoName(t);
+  await signIn();
+  const projected = { name: applicationUser.fullName };
+  mockNameProjection(projected);
+  updateUserAttributes.mock.mockImplementation(async () => {
+    current.name = "Other Account Name";
+    current.subject = otherProfileId;
+    return {};
+  });
+  const warn = t.mock.method(console, "warn", () => {});
+  assert.equal((await submitProfile(sub, idle, profileForm())).status, "saved");
+  assert.equal(projected.name, applicationUser.fullName);
+  assert.deepEqual(
+    warn.mock.calls.map(({ arguments: args }) => args),
+    [
+      [
+        "Cognito name projection (account-save)",
+        { stage: "cognito-read", status: "denied" },
+      ],
+    ],
+  );
+});
+
+test("an earlier Account save finishing after a newer save cannot overwrite its projection", async (t) => {
+  const current = mockCognitoName(t);
+  await signIn();
+  const projected = { name: applicationUser.fullName };
+  mockNameProjection(projected);
+  const firstUpdated = Promise.withResolvers<void>();
+  const finishFirst = Promise.withResolvers<void>();
+  updateUserAttributes.mock.mockImplementationOnce(async () => {
+    current.name = "First Name";
+    firstUpdated.resolve();
+    await finishFirst.promise;
+    return {};
+  });
+  t.mock.method(console, "warn", () => {});
+  const first = submitProfile(sub, idle, profileForm("First Name"));
+  try {
+    await firstUpdated.promise;
+    assert.equal(
+      (await submitProfile(sub, idle, profileForm("Second Name"))).status,
+      "saved",
+    );
+  } finally {
+    finishFirst.resolve();
+  }
+  assert.equal((await first).status, "saved");
+  assert.equal(projected.name, "Second Name");
+  assert.equal(
+    queryUsers.mock.calls.filter(({ arguments: [{ text }] }) =>
+      text.startsWith("update "),
+    ).length,
+    1,
+  );
+});
+
+test("session recovery rereads Cognito after an outdated session snapshot", async (t) => {
+  const current = mockCognitoName(t);
+  await signIn();
+  current.name = "Current Name";
+  const projected = { name: current.name };
+  mockNameProjection(projected);
+  getUser.mock.mockImplementationOnce(async () => ({
+    Username: "synthetic-user",
+    UserAttributes: [
+      { Name: "sub", Value: sub },
+      { Name: "name", Value: "Outdated Name" },
+    ],
+  }));
+  assert.equal((await getSession()).status, "authenticated");
+  assert.equal(projected.name, "Current Name");
+  assert.ok(
+    queryUsers.mock.calls.some(({ arguments: [{ text }] }) =>
+      text.endsWith("for update"),
+    ),
+  );
+  assert.ok(
+    queryUsers.mock.calls.every(
+      ({ arguments: [{ text }] }) => !text.startsWith("update "),
+    ),
   );
 });
 
@@ -3243,8 +3419,10 @@ test("Cognito picture keeps the stable owner reference, preserves it on failed u
 
 for (const [role, path, workspace] of dashboardRoutes) {
   test(`${role} can update only their own display name while keeping their account time zone`, async () => {
+    assert.notEqual(process.env.COGNITO_PROFILE_ENABLED, "true");
     useCognitoRole(role);
     await signIn(authResult(), path);
+    const cognitoWrites = updateUserAttributes.mock.callCount();
     queryUsers.mock.mockImplementationOnce(async () => ({
       rows: [[applicationUser.id]],
     }));
@@ -3267,6 +3445,7 @@ for (const [role, path, workspace] of dashboardRoutes) {
       'update "users" set "full_name" = $1 where ("users"."id" = $2 and "users"."cognito_sub" = $3) returning "id"',
     );
     assert.deepEqual(params, [profile.fullName, applicationUser.id, sub]);
+    assert.equal(updateUserAttributes.mock.callCount(), cognitoWrites);
     assert.equal(refresh.mock.callCount(), 1);
 
     findUserByCognitoSub.mock.mockImplementation(async () => ({
@@ -5652,7 +5831,9 @@ async function reportGateway(
     "../../../../aws/dms-report-read/index.mjs"
   );
   process.env.TASK2_REPORT_READS_ENABLED = "true";
-  t.after(() => { delete process.env.TASK2_REPORT_READS_ENABLED; });
+  t.after(() => {
+    delete process.env.TASK2_REPORT_READS_ENABLED;
+  });
   if (newlyProvisioned) {
     lockUserByCognitoSub.mock.mockImplementationOnce(async () => undefined);
     createProfile.mock.mockImplementationOnce(async (claims) => ({
@@ -5686,7 +5867,8 @@ async function reportGateway(
   const gateway = createReportReadHandler(storage, {
     TASK2_API_ENABLED: "true",
     APP_ROLE_ARN: "arn:aws:iam::000000000000:role/Synthetic",
-    REPORT_OWNERSHIP_FUNCTION_ARN: "arn:aws:lambda:us-east-1:000000000000:function:dms-report-export",
+    REPORT_OWNERSHIP_FUNCTION_ARN:
+      "arn:aws:lambda:us-east-1:000000000000:function:dms-report-export",
     COGNITO_USER_POOL_ID: config.userPoolId,
     COGNITO_CLIENT_ID: config.clientId,
   });
@@ -5701,7 +5883,10 @@ async function reportGateway(
         headers.get("authorization") ?? "",
         /\/execute-api\/aws4_request, SignedHeaders=[^,]*x-dms-cognito-access-token/,
       );
-      assert.equal(headers.get("x-dms-cognito-access-token"), getCookie("access").value);
+      assert.equal(
+        headers.get("x-dms-cognito-access-token"),
+        getCookie("access").value,
+      );
       assert.equal(headers.has("x-dms-assertion"), false);
       assert.equal(init?.cache, "no-store");
       assert.equal(init?.redirect, "manual");
@@ -5790,7 +5975,9 @@ test("My Reports locates the requested download outside the current page", async
     },
   }));
   const markup = renderWithAppRouter(
-    await MyReports({ searchParams: Promise.resolve({ report: readyReportId }) }),
+    await MyReports({
+      searchParams: Promise.resolve({ report: readyReportId }),
+    }),
   );
   assert.equal(storage.get.mock.callCount(), 1);
   assert.deepEqual(storage.get.mock.calls[0]?.arguments[0], {
@@ -5814,11 +6001,16 @@ test("My Reports locates the requested download outside the current page", async
 
 test("My Reports lists reports after first sign-in provisions a patient", async (t) => {
   const { storage } = await reportGateway(t, true);
-  storage.query.mock.mockImplementationOnce(async () => ({ Items: [storedReport()] }));
+  storage.query.mock.mockImplementationOnce(async () => ({
+    Items: [storedReport()],
+  }));
   const result = await listMyReports();
   assert.equal(result.status, "listed");
   if (result.status === "listed")
-    assert.deepEqual(result.reports.map(({ id }) => id), [readyReportId]);
+    assert.deepEqual(
+      result.reports.map(({ id }) => id),
+      [readyReportId],
+    );
   assert.equal(storage.invoke.mock.callCount(), 1);
 });
 

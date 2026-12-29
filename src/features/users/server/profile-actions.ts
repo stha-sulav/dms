@@ -1,9 +1,10 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh, revalidatePath } from "next/cache";
 import { hasActionOrigin } from "@/features/auth/server/auth-action-origin";
 import { getCognitoProfileEditor } from "@/features/auth/server/session";
 import { validateAuthForm } from "@/features/auth/server/validate-auth-form";
+import { getDashboardPath } from "@/features/authorization/role-policy";
 import { getPermissionAccess } from "@/features/authorization/server/authorization";
 import { readPatientDiagnosisDate } from "@/features/patients/server/patient-profile-repository";
 import { cognitoProfileEnabled } from "@/server/config/profile-config";
@@ -14,6 +15,7 @@ import {
   type ProfileInput,
   profileSchema,
 } from "../schemas/profile-schema";
+import { synchronizeCognitoName } from "./cognito-name-projection";
 import { updateCognitoProfile } from "./cognito-profile";
 import { updateUserProfile } from "./user-repository";
 
@@ -33,6 +35,13 @@ const saveFailed = {
   message: "We couldn’t save your profile. Try again.",
 } as const;
 
+function refreshNameViews(role: Parameters<typeof getDashboardPath>[0]) {
+  const dashboard = getDashboardPath(role);
+  if (dashboard) revalidatePath(dashboard);
+  revalidatePath("/admin/users");
+  revalidatePath("/admin/users/[id]", "page");
+}
+
 export async function submitProfile(
   expectedSubject: string | undefined,
   _previousState: ProfileState,
@@ -42,7 +51,9 @@ export async function submitProfile(
 
   if (cognitoProfileEnabled()) {
     if (!expectedSubject) return saveFailed;
-    const editor = await getCognitoProfileEditor(expectedSubject);
+    const editor = await getCognitoProfileEditor(expectedSubject, {
+      recoverName: false,
+    });
     if (!editor) return saveFailed;
     const parsed = validateAuthForm(
       cognitoProfileSchema(
@@ -52,6 +63,7 @@ export async function submitProfile(
     );
     if (!parsed.success) return parsed.error;
     const { fullName, dateOfBirth, timezone } = parsed.data;
+    const nameChanged = fullName !== editor.profile.name;
     try {
       if (
         editor.role === "PATIENT" &&
@@ -71,7 +83,7 @@ export async function submitProfile(
           };
       }
       const changes = {
-        ...(fullName !== editor.profile.name && { name: fullName }),
+        ...(nameChanged && { name: fullName }),
         ...(dateOfBirth !== undefined &&
           dateOfBirth !== (editor.profile.birthdate ?? "") && {
             birthdate: dateOfBirth,
@@ -86,6 +98,18 @@ export async function submitProfile(
     } catch (error) {
       reportServerError("Save profile failed", error);
       return saveFailed;
+    }
+    if (nameChanged) {
+      await synchronizeCognitoName(
+        editor.userId,
+        editor.verified,
+        editor.token,
+        {
+          kind: "account-save",
+          expectedName: fullName,
+        },
+      );
+      refreshNameViews(editor.role);
     }
     refresh();
     return { status: "saved", profile: { fullName } };
@@ -112,6 +136,7 @@ export async function submitProfile(
     return saveFailed;
   }
 
+  refreshNameViews(access.role);
   refresh();
   return { status: "saved", profile: parsed.data };
 }
