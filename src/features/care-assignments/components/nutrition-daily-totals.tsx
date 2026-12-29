@@ -1,0 +1,184 @@
+"use client";
+
+import {
+  BrowserTime,
+  useBrowserTimezone,
+} from "@/shared/components/browser-time";
+import { patientDateTimeFormat } from "@/shared/lib/patient-date-time";
+import type {
+  ExerciseEntry,
+  MealEntry,
+} from "../server/assigned-patient-health";
+
+const RECENT_MEALS = 10;
+
+type DayTotals = {
+  key: string;
+  label: string;
+  meals: number;
+  calories: number;
+  carbs: number;
+  protein: number;
+  fat: number;
+  minutes: number;
+};
+
+const round = (value: number) => Math.round(value);
+
+export function NutritionDailyTotals({
+  meals,
+  exercise,
+}: {
+  meals: MealEntry[];
+  exercise: ExerciseEntry[];
+}) {
+  const zone = useBrowserTimezone();
+  if (!zone) return null;
+  const keyFormat = patientDateTimeFormat(zone, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const labelFormat = patientDateTimeFormat(zone, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  const days = new Map<string, DayTotals>();
+  const dayFor = (instant: string) => {
+    const date = new Date(instant);
+    const key = keyFormat.format(date);
+    let day = days.get(key);
+    if (!day) {
+      day = {
+        key,
+        label: labelFormat.format(date),
+        meals: 0,
+        calories: 0,
+        carbs: 0,
+        protein: 0,
+        fat: 0,
+        minutes: 0,
+      };
+      days.set(key, day);
+    }
+    return day;
+  };
+  for (const meal of meals) {
+    const day = dayFor(meal.consumedAt);
+    day.meals++;
+    day.calories += meal.calories ?? 0;
+    day.carbs += meal.carbohydratesG ?? 0;
+    day.protein += meal.proteinG ?? 0;
+    day.fat += meal.fatG ?? 0;
+  }
+  for (const session of exercise)
+    dayFor(session.performedAt).minutes += session.durationMinutes;
+  const rows = [...days.values()].sort((a, b) => b.key.localeCompare(a.key));
+
+  if (rows.length === 0)
+    return (
+      <p className="rounded-2xl border bg-card p-5 text-dms-secondary text-muted-foreground shadow-card">
+        This patient has not logged any meals or exercise in this period.
+      </p>
+    );
+
+  return (
+    <div className="grid items-start gap-6 xl:grid-cols-2">
+      <div className="min-w-0 overflow-hidden rounded-2xl border bg-card shadow-card">
+        <h3 className="border-b px-5 py-3 font-semibold text-sm">
+          Daily totals
+        </h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-muted/60 text-muted-foreground text-xs">
+              <tr>
+                {[
+                  "Day",
+                  "Meals",
+                  "Calories",
+                  "Carbs",
+                  "Protein",
+                  "Fat",
+                  "Exercise",
+                ].map((heading) => (
+                  <th
+                    className="whitespace-nowrap px-3 py-2.5 font-medium first:ps-5 last:pe-5"
+                    key={heading}
+                    scope="col"
+                  >
+                    {heading}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y tabular-nums">
+              {rows.map((day) => (
+                <tr key={day.key}>
+                  <th
+                    className="whitespace-nowrap px-3 py-2.5 ps-5 font-medium"
+                    scope="row"
+                  >
+                    {day.label}
+                  </th>
+                  <td className="px-3 py-2.5">{day.meals}</td>
+                  <td className="whitespace-nowrap px-3 py-2.5">
+                    {round(day.calories)} kcal
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5">
+                    {round(day.carbs)} g
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5">
+                    {round(day.protein)} g
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5">
+                    {round(day.fat)} g
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5 pe-5">
+                    {day.minutes} min
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="min-w-0 overflow-hidden rounded-2xl border bg-card shadow-card">
+        <h3 className="border-b px-5 py-3 font-semibold text-sm">
+          Recent meals
+        </h3>
+        {meals.length === 0 ? (
+          <p className="px-5 py-4 text-dms-secondary text-muted-foreground">
+            No meals logged in this period.
+          </p>
+        ) : (
+          <ul className="divide-y">
+            {meals.slice(0, RECENT_MEALS).map((meal) => (
+              <li
+                className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-5 py-3"
+                key={meal.consumedAt + meal.foodName}
+              >
+                <div className="min-w-0">
+                  <p className="font-medium wrap-anywhere">{meal.foodName}</p>
+                  <p className="text-[13px] text-muted-foreground">
+                    <BrowserTime instant={meal.consumedAt} />
+                  </p>
+                </div>
+                <p className="whitespace-nowrap text-[13px] text-muted-foreground tabular-nums">
+                  {meal.calories === null
+                    ? "–"
+                    : `${round(meal.calories)} kcal`}{" "}
+                  ·{" "}
+                  {meal.carbohydratesG === null
+                    ? "–"
+                    : `${round(meal.carbohydratesG)} g carbs`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

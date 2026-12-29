@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ProtectedAccessMessage } from "@/features/authorization/components/protected-access-message";
+import { assignedPatientDietPlansPath } from "@/features/diet-plans/diet-plan-paths";
 import { doctorPatientMedicalNotesPath } from "@/features/medical-notes/medical-note-paths";
 import { doctorPatientPrescriptionsPath } from "@/features/prescriptions/prescription-paths";
 import { EmptyState, ErrorState } from "@/shared/components/feedback-states";
@@ -19,6 +20,10 @@ import {
   listMyAssignedPatients,
 } from "../server/assigned-patient-service";
 import { AssignedPatientDirectory } from "./assigned-patient-directory";
+import {
+  DoctorHealthPanel,
+  NutritionReviewPanel,
+} from "./assigned-patient-health-panels";
 import {
   AssignmentDate,
   RelationshipStatus,
@@ -155,8 +160,26 @@ async function Overview({
             </Button>
           </>
         )}
+        {role === "NUTRITIONIST" && (
+          <Button
+            nativeButton={false}
+            render={
+              <Link href={assignedPatientDietPlansPath(id)} prefetch={false} />
+            }
+            size="action"
+          >
+            Open diet plans
+          </Button>
+        )}
         {back}
       </div>
+      <Suspense fallback={<TableLoading />}>
+        {role === "DOCTOR" ? (
+          <DoctorHealthPanel id={id} />
+        ) : (
+          <NutritionReviewPanel id={id} />
+        )}
+      </Suspense>
     </div>
   );
 }

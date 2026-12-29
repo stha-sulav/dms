@@ -1,0 +1,235 @@
+import { Activity, Droplet, Flame, Pill, Target, Utensils } from "lucide-react";
+import { GlucoseTrend } from "@/features/dashboards/glucose-trend";
+import { BrowserTime } from "@/shared/components/browser-time";
+import {
+  ChartContainer,
+  DashboardSection,
+  StatisticCard,
+} from "@/shared/components/dashboard-presentation";
+import { ErrorState } from "@/shared/components/feedback-states";
+import { cn } from "@/shared/lib/utils";
+import {
+  HEALTH_WINDOW_DAYS,
+  NUTRITION_WINDOW_DAYS,
+  readAssignedPatientHealth,
+  readAssignedPatientNutrition,
+} from "../server/assigned-patient-health";
+import { NutritionDailyTotals } from "./nutrition-daily-totals";
+
+// Common target range for adults with diabetes; shown as guidance, not a diagnosis.
+const TARGET_LOW = 70;
+const TARGET_HIGH = 180;
+const RECENT_ROWS = 8;
+
+const CONTEXT_LABELS: Record<string, string> = {
+  FASTING: "Fasting",
+  BEFORE_MEAL: "Before meal",
+  AFTER_MEAL: "After meal",
+  BEDTIME: "Bedtime",
+  RANDOM: "Random",
+};
+
+function glucoseBand(value: number) {
+  if (value < TARGET_LOW)
+    return { label: "Low", tone: "bg-destructive/10 text-destructive" };
+  if (value > TARGET_HIGH)
+    return {
+      label: "High",
+      tone: "bg-tint-amber text-tint-amber-foreground",
+    };
+  return {
+    label: "In range",
+    tone: "bg-success-soft text-success-foreground",
+  };
+}
+
+function Unavailable({ title }: { title: string }) {
+  return (
+    <ErrorState
+      title={`${title} temporarily unavailable`}
+      description="The patient's records could not be loaded. Reload this page to try again."
+    />
+  );
+}
+
+export async function DoctorHealthPanel({ id }: { id: string }) {
+  const result = await readAssignedPatientHealth(id);
+  if (result.status !== "ready") return <Unavailable title="Health summary" />;
+  const { glucose, adherence } = result;
+  const latest = glucose[0];
+  const average = glucose.length
+    ? Math.round(glucose.reduce((sum, r) => sum + r.value, 0) / glucose.length)
+    : undefined;
+  const inRange = glucose.filter(
+    (r) => r.value >= TARGET_LOW && r.value <= TARGET_HIGH,
+  ).length;
+  const outOfRange = glucose.length - inRange;
+  const doses = adherence.taken + adherence.missed + adherence.skipped;
+
+  return (
+    <DashboardSection
+      title="Health summary"
+      description={`Readings and medication doses from the last ${HEALTH_WINDOW_DAYS} days. Target range ${TARGET_LOW}–${TARGET_HIGH} mg/dL.`}
+    >
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatisticCard
+          icon={Droplet}
+          label="Latest reading"
+          value={latest ? `${latest.value} mg/dL` : undefined}
+          emptyLabel="No readings"
+          detail={latest && <BrowserTime instant={latest.measuredAt} />}
+        />
+        <StatisticCard
+          icon={Activity}
+          label={`${HEALTH_WINDOW_DAYS}-day average`}
+          value={average === undefined ? undefined : `${average} mg/dL`}
+          emptyLabel="No readings"
+          detail={`${glucose.length} ${glucose.length === 1 ? "reading" : "readings"}`}
+          tone="sky"
+        />
+        <StatisticCard
+          icon={Target}
+          label="Time in range"
+          value={
+            glucose.length
+              ? `${Math.round((inRange / glucose.length) * 100)}%`
+              : undefined
+          }
+          emptyLabel="No readings"
+          detail={`${outOfRange} out of range`}
+          tone={outOfRange > 0 ? "amber" : "primary"}
+        />
+        <StatisticCard
+          icon={Pill}
+          label="Medication adherence"
+          value={
+            doses
+              ? `${Math.round((adherence.taken / doses) * 100)}%`
+              : undefined
+          }
+          emptyLabel="No doses recorded"
+          detail={
+            doses
+              ? `${adherence.taken} taken · ${adherence.missed} missed · ${adherence.skipped} skipped`
+              : undefined
+          }
+          tone={adherence.missed > 0 ? "amber" : "primary"}
+        />
+      </div>
+
+      <ChartContainer
+        title="Glucose trend"
+        unavailableDescription="Reload this page to try again."
+      >
+        {glucose.length > 0 ? (
+          <GlucoseTrend
+            readings={[...glucose].reverse().map((r, index) => ({
+              id: String(index),
+              measuredAt: r.measuredAt,
+              glucoseMgDl: r.value,
+            }))}
+          />
+        ) : (
+          <p className="p-3 text-dms-secondary text-muted-foreground">
+            This patient has not logged any readings in the last{" "}
+            {HEALTH_WINDOW_DAYS} days.
+          </p>
+        )}
+      </ChartContainer>
+
+      {glucose.length > 0 && (
+        <div className="overflow-hidden rounded-2xl border bg-card shadow-card">
+          <h3 className="border-b px-5 py-3 font-semibold text-sm">
+            Recent readings
+          </h3>
+          <ul className="divide-y">
+            {glucose.slice(0, RECENT_ROWS).map((reading) => {
+              const band = glucoseBand(reading.value);
+              return (
+                <li
+                  className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-3"
+                  key={reading.measuredAt + reading.value}
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold tabular-nums">
+                      {reading.value} mg/dL
+                    </p>
+                    <p className="text-[13px] text-muted-foreground">
+                      {CONTEXT_LABELS[reading.context] ?? reading.context} ·{" "}
+                      <BrowserTime instant={reading.measuredAt} />
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      "whitespace-nowrap rounded-full px-2.5 py-0.5 font-semibold text-xs",
+                      band.tone,
+                    )}
+                  >
+                    {band.label}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </DashboardSection>
+  );
+}
+
+export async function NutritionReviewPanel({ id }: { id: string }) {
+  const result = await readAssignedPatientNutrition(id);
+  if (result.status !== "ready")
+    return <Unavailable title="Nutrition review" />;
+  const { meals, exercise } = result;
+  const total = (values: (number | null)[]) =>
+    values.reduce<number>((sum, v) => sum + (v ?? 0), 0);
+  const calories = total(meals.map((m) => m.calories));
+  const carbs = total(meals.map((m) => m.carbohydratesG));
+  const minutes = exercise.reduce((sum, e) => sum + e.durationMinutes, 0);
+
+  return (
+    <DashboardSection
+      title="Nutrition review"
+      description={`Meals and exercise the patient logged in the last ${NUTRITION_WINDOW_DAYS} days.`}
+    >
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatisticCard
+          icon={Utensils}
+          label="Meals logged"
+          value={meals.length}
+          detail={`${(meals.length / NUTRITION_WINDOW_DAYS).toFixed(1)} per day`}
+        />
+        <StatisticCard
+          icon={Flame}
+          label="Average daily calories"
+          value={
+            meals.length
+              ? `${Math.round(calories / NUTRITION_WINDOW_DAYS)} kcal`
+              : undefined
+          }
+          emptyLabel="No meals"
+          tone="amber"
+        />
+        <StatisticCard
+          icon={Droplet}
+          label="Average daily carbohydrates"
+          value={
+            meals.length
+              ? `${Math.round(carbs / NUTRITION_WINDOW_DAYS)} g`
+              : undefined
+          }
+          emptyLabel="No meals"
+          tone="sky"
+        />
+        <StatisticCard
+          icon={Activity}
+          label="Exercise"
+          value={`${minutes} min`}
+          detail={`${exercise.length} ${exercise.length === 1 ? "session" : "sessions"}`}
+        />
+      </div>
+      <NutritionDailyTotals meals={meals} exercise={exercise} />
+    </DashboardSection>
+  );
+}

@@ -810,7 +810,8 @@ for (const [role, directory, details, otherDirectory, otherDetails] of [
       assert.match(html, /cannot access|does not have access/);
       assert.ok(!html.includes(first.name));
     }
-    assert.equal(queryUsers.mock.callCount(), 4);
+    // 4 for list and overview, plus 4 for the health panel, which re-verifies the assignment before reading records.
+    assert.equal(queryUsers.mock.callCount(), 8);
   });
 }
 
