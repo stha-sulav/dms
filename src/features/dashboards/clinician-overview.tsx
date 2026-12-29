@@ -144,102 +144,72 @@ function PatientTable({
 }) {
   const recordLabel = isDoctor ? "Prescriptions" : "Diet plans";
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-left">
-        <caption className="sr-only">Recently assigned patients</caption>
-        <thead className="border-b bg-background">
-          <tr>
-            {["Patient", "Assigned", "Status"].map((heading) => (
-              <th
-                className="px-4 py-3 font-semibold text-muted-foreground text-xs tracking-wide first:ps-6"
-                key={heading}
-                scope="col"
-              >
-                {heading}
-              </th>
-            ))}
-            <th
-              className="px-4 py-3 pe-6 text-right font-semibold text-muted-foreground text-xs tracking-wide"
-              scope="col"
-            >
-              Action
-            </th>
-          </tr>
-        </thead>
-        <tbody className="divide-y">
-          {data.recentPatients.map((patient, index) => (
-            <tr
-              className="transition-colors duration-150 ease-out hover:bg-background"
-              key={patient.patientProfileId}
-            >
-              <td className="px-4 py-3.5 ps-6">
-                <div className="flex items-center gap-3">
-                  <InitialsAvatar
-                    className={cn(
-                      "size-9 text-xs",
-                      TONES[index % TONES.length],
-                    )}
-                    name={patient.name}
-                  />
-                  <span className="min-w-32 wrap-anywhere font-semibold text-sm">
-                    {patient.name}
-                  </span>
-                </div>
-              </td>
-              <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-muted-foreground">
-                <BrowserTime instant={patient.assignedAt} />
-              </td>
-              <td className="px-4 py-3.5">
-                <span className="inline-flex items-center rounded-full bg-success-soft px-2.5 py-0.5 font-semibold text-success-foreground text-xs">
+    <ul aria-label="Recently assigned patients" className="divide-y">
+      {data.recentPatients.map((patient, index) => (
+        <li
+          className="flex flex-wrap items-center gap-x-4 gap-y-3 px-6 py-4 transition-colors duration-150 ease-out hover:bg-background"
+          key={patient.patientProfileId}
+        >
+          <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
+            <InitialsAvatar
+              className={cn(
+                "size-10 shrink-0 text-xs",
+                TONES[index % TONES.length],
+              )}
+              name={patient.name}
+            />
+            <div className="min-w-0">
+              <p className="flex flex-wrap items-center gap-2">
+                <span className="truncate font-semibold text-sm">
+                  {patient.name}
+                </span>
+                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-success-soft px-2.5 py-0.5 font-semibold text-success-foreground text-xs">
                   Active
                 </span>
-              </td>
-              <td className="px-4 py-3.5 pe-6">
-                <div className="flex justify-end gap-2">
-                  <Button
-                    aria-label={`${recordLabel} for ${patient.name}`}
-                    className="min-h-10 px-3"
-                    nativeButton={false}
-                    render={
-                      <Link
-                        href={
-                          isDoctor
-                            ? doctorPatientPrescriptionsPath(
-                                patient.patientProfileId,
-                              )
-                            : assignedPatientDietPlansPath(
-                                patient.patientProfileId,
-                              )
-                        }
-                        prefetch={false}
-                      />
-                    }
-                    size="sm"
-                    variant="outline"
-                  >
-                    {recordLabel}
-                  </Button>
-                  <Button
-                    aria-label={`Patient overview for ${patient.name}`}
-                    className="min-h-10 px-3"
-                    nativeButton={false}
-                    render={
-                      <Link
-                        href={`${listPath}/${patient.patientProfileId}`}
-                        prefetch={false}
-                      />
-                    }
-                    size="sm"
-                  >
-                    Review
-                  </Button>
-                </div>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+              </p>
+              <p className="mt-0.5 text-[13px] text-muted-foreground">
+                Assigned <BrowserTime instant={patient.assignedAt} />
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <Button
+              aria-label={`${recordLabel} for ${patient.name}`}
+              className="min-h-10 px-3"
+              nativeButton={false}
+              render={
+                <Link
+                  href={
+                    isDoctor
+                      ? doctorPatientPrescriptionsPath(patient.patientProfileId)
+                      : assignedPatientDietPlansPath(patient.patientProfileId)
+                  }
+                  prefetch={false}
+                />
+              }
+              size="sm"
+              variant="outline"
+            >
+              {recordLabel}
+            </Button>
+            <Button
+              aria-label={`Patient overview for ${patient.name}`}
+              className="min-h-10 px-3"
+              nativeButton={false}
+              render={
+                <Link
+                  href={`${listPath}/${patient.patientProfileId}`}
+                  prefetch={false}
+                />
+              }
+              size="sm"
+            >
+              Review
+            </Button>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
