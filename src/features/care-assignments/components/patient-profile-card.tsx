@@ -3,6 +3,16 @@ import type { PatientHealthProfile } from "../server/assigned-patient-health";
 
 const formatNumber = (value: number) => String(Number(value.toFixed(2)));
 
+// Calendar dates have no time zone; format in UTC so the day never shifts.
+const dateFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const formatDate = (date: string | null) =>
+  date === null ? null : dateFormat.format(new Date(`${date}T00:00:00Z`));
+
 /** Patient-reported details, shown read-only to the assigned doctor or nutritionist. */
 export function PatientProfileCard({
   profile,
@@ -12,8 +22,8 @@ export function PatientProfileCard({
   const type = profile.diabetesType as keyof typeof diabetesTypeLabels | null;
   const fields: [string, string | null][] = [
     ["Diabetes type", type ? (diabetesTypeLabels[type] ?? type) : null],
-    ["Diagnosis date", profile.diagnosisDate],
-    ["Date of birth", profile.dateOfBirth],
+    ["Diagnosis date", formatDate(profile.diagnosisDate)],
+    ["Date of birth", formatDate(profile.dateOfBirth)],
     [
       "Height",
       profile.heightCm === null ? null : `${formatNumber(profile.heightCm)} cm`,

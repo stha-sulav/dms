@@ -48,6 +48,10 @@ export function PrescriptionForm({
   const [result, setResult] =
     useState<Awaited<ReturnType<typeof savePrescription>>>();
   const saving = useRef(false);
+  // Show only the saved times plus one empty box; more appear on request.
+  const [visibleSlots, setVisibleSlots] = useState(() =>
+    Math.max(1, prescription?.reminderTimes?.length ?? 0),
+  );
   const values = {
     medicationName: prescription?.medicationName ?? "",
     dosage: prescription?.dosage ?? "",
@@ -86,7 +90,10 @@ export function PrescriptionForm({
           : { operation: "create", patientId, details },
       );
       setResult(outcome);
-      if (outcome.status === "saved" && !prescription) reset();
+      if (outcome.status === "saved" && !prescription) {
+        reset();
+        setVisibleSlots(1);
+      }
     } catch {
       setResult({
         status: "error",
@@ -169,7 +176,7 @@ export function PrescriptionForm({
             reminder messages are not sent yet.
           </p>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {values.reminderTimes.map((time, index) => (
+            {values.reminderTimes.slice(0, visibleSlots).map((time, index) => (
               <div className="space-y-1" key={`slot-${index + 1}`}>
                 <Label className="sr-only" htmlFor={`${id}-reminder-${index}`}>
                   Reminder time {index + 1}
@@ -184,6 +191,15 @@ export function PrescriptionForm({
               </div>
             ))}
           </div>
+          {visibleSlots < MAX_REMINDER_TIMES && (
+            <Button
+              onClick={() => setVisibleSlots(visibleSlots + 1)}
+              type="button"
+              variant="outline"
+            >
+              Add another time
+            </Button>
+          )}
         </fieldset>
         <div className="space-y-2 sm:col-span-2">
           <Label htmlFor={`${id}-instructions`}>Instructions (optional)</Label>

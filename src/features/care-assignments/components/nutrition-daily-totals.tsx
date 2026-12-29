@@ -30,7 +30,12 @@ const add = (total: number | null, value: number | null) =>
 
 function Amount({ value, unit }: { value: number | null; unit: string }) {
   if (value === null)
-    return <span className="text-muted-foreground">Not recorded</span>;
+    return (
+      <span className="text-muted-foreground">
+        <span aria-hidden="true">–</span>
+        <span className="sr-only">Not recorded</span>
+      </span>
+    );
   return (
     <>
       {Math.round(value)} {unit}
@@ -143,18 +148,31 @@ export function NutritionDailyTotals({
                     {day.label}
                   </th>
                   <td className="px-3 py-2.5">{day.meals}</td>
-                  <td className="whitespace-nowrap px-3 py-2.5">
-                    <Amount value={day.calories} unit="kcal" />
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5">
-                    <Amount value={day.carbs} unit="g" />
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5">
-                    <Amount value={day.protein} unit="g" />
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5">
-                    <Amount value={day.fat} unit="g" />
-                  </td>
+                  {[day.calories, day.carbs, day.protein, day.fat].every(
+                    (value) => value === null,
+                  ) ? (
+                    <td
+                      className="px-3 py-2.5 text-muted-foreground"
+                      colSpan={4}
+                    >
+                      {day.meals ? "Nutrition not recorded" : "No meals logged"}
+                    </td>
+                  ) : (
+                    <>
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        <Amount value={day.calories} unit="kcal" />
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        <Amount value={day.carbs} unit="g" />
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        <Amount value={day.protein} unit="g" />
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        <Amount value={day.fat} unit="g" />
+                      </td>
+                    </>
+                  )}
                   <td className="whitespace-nowrap px-3 py-2.5 pe-5">
                     {day.minutes} min
                   </td>

@@ -81,12 +81,6 @@ export async function DoctorHealthPanel({ id }: { id: string }) {
           : `No target range is set for this patient yet, so the standard ${targetLow}–${targetHigh} mg/dL is used.`
       }`}
     >
-      <PatientProfileCard profile={profile} />
-      <TargetRangeForm
-        max={profile.targetGlucoseMax}
-        min={profile.targetGlucoseMin}
-        patientId={id}
-      />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatisticCard
           icon={Droplet}
@@ -194,6 +188,13 @@ export async function DoctorHealthPanel({ id }: { id: string }) {
           </ul>
         </div>
       )}
+
+      <PatientProfileCard profile={profile} />
+      <TargetRangeForm
+        max={profile.targetGlucoseMax}
+        min={profile.targetGlucoseMin}
+        patientId={id}
+      />
     </DashboardSection>
   );
 }
@@ -228,7 +229,6 @@ export async function NutritionReviewPanel({ id }: { id: string }) {
       title="Nutrition review"
       description={`Meals and exercise the patient logged in the last ${NUTRITION_WINDOW_DAYS} days.`}
     >
-      <PatientProfileCard profile={profile} />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatisticCard
           icon={Utensils}
@@ -266,6 +266,7 @@ export async function NutritionReviewPanel({ id }: { id: string }) {
         />
       </div>
       <NutritionDailyTotals meals={meals} exercise={exercise} />
+      <PatientProfileCard profile={profile} />
     </DashboardSection>
   );
 }

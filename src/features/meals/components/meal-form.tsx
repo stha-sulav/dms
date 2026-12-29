@@ -52,6 +52,10 @@ type MealEdit = {
 
 export function MealForm({ edit }: { edit?: MealEdit }) {
   const [draft, setDraft] = useState(edit?.initialDraft ?? INITIAL_DRAFT);
+  // Optional nutrition stays folded unless it already has values or an error.
+  const [showNutrition, setShowNutrition] = useState(() =>
+    nutrients.some(({ key }) => draft[key] !== ""),
+  );
   const [state, submit, pending] = useActionState<
     MealActionState,
     typeof INITIAL_DRAFT
@@ -75,6 +79,11 @@ export function MealForm({ edit }: { edit?: MealEdit }) {
   const handledFocusState = useRef<MealActionState | null>(null);
   const errors = state.status === "error" ? state.fieldErrors : undefined;
   const onSaved = edit?.onSaved;
+  const hasNutritionError = nutrients.some(({ key }) => errors?.[key]?.length);
+
+  useEffect(() => {
+    if (hasNutritionError) setShowNutrition(true);
+  }, [hasNutritionError]);
 
   useLayoutEffect(() => {
     if (!isEditing || pending || handledFocusState.current === state) return;
@@ -171,36 +180,45 @@ export function MealForm({ edit }: { edit?: MealEdit }) {
             </Select>
           )}
         </FormField>
-        <fieldset className="space-y-2">
-          <legend className="font-medium">Nutrition (optional)</legend>
-          <p className="text-dms-secondary text-muted-foreground">
-            Add what you know from the food label or an estimate. Your
-            nutritionist sees these totals.
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {nutrients.map(({ key, label, unit }) => (
-              <FormField
-                error={errors?.[key]?.[0]}
-                key={key}
-                label={`${label} (${unit})`}
-              >
-                {({ labelId: _labelId, ...field }) => (
-                  <Input
-                    {...field}
-                    className="h-11"
-                    inputMode="decimal"
-                    name={key}
-                    onChange={(event) =>
-                      setDraft({ ...draft, [key]: event.currentTarget.value })
-                    }
-                    readOnly={pending}
-                    value={draft[key]}
-                  />
-                )}
-              </FormField>
-            ))}
-          </div>
-        </fieldset>
+        <details
+          className="rounded-lg border px-4 py-2"
+          onToggle={(event) => setShowNutrition(event.currentTarget.open)}
+          open={showNutrition}
+        >
+          <summary className="flex min-h-11 cursor-pointer items-center font-medium text-primary">
+            Add nutrition details (optional)
+          </summary>
+          <fieldset className="space-y-2 pb-2">
+            <legend className="sr-only">Nutrition (optional)</legend>
+            <p className="text-dms-secondary text-muted-foreground">
+              Add what you know from the food label or an estimate. Your
+              nutritionist sees these totals.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {nutrients.map(({ key, label, unit }) => (
+                <FormField
+                  error={errors?.[key]?.[0]}
+                  key={key}
+                  label={`${label} (${unit})`}
+                >
+                  {({ labelId: _labelId, ...field }) => (
+                    <Input
+                      {...field}
+                      className="h-11"
+                      inputMode="decimal"
+                      name={key}
+                      onChange={(event) =>
+                        setDraft({ ...draft, [key]: event.currentTarget.value })
+                      }
+                      readOnly={pending}
+                      value={draft[key]}
+                    />
+                  )}
+                </FormField>
+              ))}
+            </div>
+          </fieldset>
+        </details>
         <FormField error={errors?.notes?.[0]} label="Notes (optional)">
           {({ labelId: _labelId, ...field }) => (
             <Textarea

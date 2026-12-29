@@ -46,6 +46,10 @@ type ExerciseEdit = {
 
 export function ExerciseForm({ edit }: { edit?: ExerciseEdit }) {
   const [draft, setDraft] = useState(edit?.initialDraft ?? INITIAL_DRAFT);
+  // Optional calories stay folded unless they already have a value or an error.
+  const [showCalories, setShowCalories] = useState(
+    () => draft.caloriesBurned !== "",
+  );
   const [state, submit, pending] = useActionState(
     edit ? submitExerciseCorrection.bind(null, edit.id) : submitExercise,
     { status: "idle" },
@@ -53,6 +57,11 @@ export function ExerciseForm({ edit }: { edit?: ExerciseEdit }) {
   const submitting = useRef(false);
   const errors = state.status === "error" ? state.fieldErrors : undefined;
   const onSaved = edit?.onSaved;
+  const hasCaloriesError = Boolean(errors?.caloriesBurned?.length);
+
+  useEffect(() => {
+    if (hasCaloriesError) setShowCalories(true);
+  }, [hasCaloriesError]);
 
   useEffect(() => {
     if (pending) return;
@@ -160,28 +169,39 @@ export function ExerciseForm({ edit }: { edit?: ExerciseEdit }) {
             </Select>
           )}
         </FormField>
-        <FormField
-          error={errors?.caloriesBurned?.[0]}
-          label="Calories burned (kcal, optional)"
-          description="From your fitness tracker or an estimate. Your nutritionist sees this."
+        <details
+          className="rounded-lg border px-4 py-2"
+          onToggle={(event) => setShowCalories(event.currentTarget.open)}
+          open={showCalories}
         >
-          {({ labelId: _labelId, ...field }) => (
-            <Input
-              {...field}
-              className="h-11"
-              inputMode="decimal"
-              name="caloriesBurned"
-              onChange={(event) =>
-                setDraft({
-                  ...draft,
-                  caloriesBurned: event.currentTarget.value,
-                })
-              }
-              readOnly={pending}
-              value={draft.caloriesBurned}
-            />
-          )}
-        </FormField>
+          <summary className="flex min-h-11 cursor-pointer items-center font-medium text-primary">
+            Add calories burned (optional)
+          </summary>
+          <div className="pb-2">
+            <FormField
+              error={errors?.caloriesBurned?.[0]}
+              label="Calories burned (kcal, optional)"
+              description="From your fitness tracker or an estimate. Your nutritionist sees this."
+            >
+              {({ labelId: _labelId, ...field }) => (
+                <Input
+                  {...field}
+                  className="h-11"
+                  inputMode="decimal"
+                  name="caloriesBurned"
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      caloriesBurned: event.currentTarget.value,
+                    })
+                  }
+                  readOnly={pending}
+                  value={draft.caloriesBurned}
+                />
+              )}
+            </FormField>
+          </div>
+        </details>
         <FormField error={errors?.notes?.[0]} label="Notes (optional)">
           {({ labelId: _labelId, ...field }) => (
             <Textarea
