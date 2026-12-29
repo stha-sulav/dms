@@ -2,6 +2,8 @@ import { z } from "zod";
 import { prescriptionStatusEnum } from "@/db/schema/enums";
 
 const prescriptionIdSchema = z.uuid();
+export const MAX_REMINDER_TIMES = 4;
+const reminderTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const prescriptionFields = {
   medicationName: z
     .string()
@@ -24,6 +26,24 @@ const prescriptionFields = {
       .refine(validYear, "Enter an end date in year 0001 or later."),
   ]),
   instructions: z.string().trim(),
+  // Daily times shown to the patient. Blank slots are dropped. Left out = keep saved times.
+  reminderTimes: z
+    .array(
+      z
+        .string()
+        .trim()
+        .refine(
+          (value) => value === "" || reminderTime.test(value),
+          "Enter reminder times as HH:MM.",
+        ),
+    )
+    .max(MAX_REMINDER_TIMES)
+    .optional()
+    .transform((times) =>
+      times === undefined
+        ? undefined
+        : [...new Set(times.filter(Boolean))].sort(),
+    ),
 };
 
 const prescriptionDetailsSchema = z

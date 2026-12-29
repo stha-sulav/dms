@@ -12,7 +12,18 @@ const required = {
   dateOfBirth: "2000-02-29",
   diabetesType: "UNKNOWN",
 } as const;
-const initializedRow = [null, "UNKNOWN", null, null, null, null, null];
+// Columns: birth, type, diagnosis, height, weight, completed, contact, target min, target max.
+const initializedRow = [
+  null,
+  "UNKNOWN",
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+];
 const completedAt = "2026-12-16T12:00:00.000Z";
 const completedRow = [
   required.dateOfBirth,
@@ -21,6 +32,8 @@ const completedRow = [
   null,
   null,
   completedAt,
+  null,
+  null,
   null,
 ];
 const updateSql = /^update "patient_profiles"/;
@@ -47,6 +60,8 @@ test("profile reads use the verified internal user ID, omit protected fields and
       heightCm: null,
       weightKg: null,
       contactNumber: null,
+      targetGlucoseMin: null,
+      targetGlucoseMax: null,
     },
   });
   queryUsers.mock.mockImplementationOnce(async () => ({ rows: [] }));
@@ -55,10 +70,7 @@ test("profile reads use the verified internal user ID, omit protected fields and
     arguments: [query, params],
   } of queryUsers.mock.calls) {
     assert.match(query.text, /where "patient_profiles"."user_id" = \$1$/);
-    assert.doesNotMatch(
-      query.text.split(" from ")[0],
-      /user_id|cognito|target_glucose/,
-    );
+    assert.doesNotMatch(query.text.split(" from ")[0], /user_id|cognito/);
     assert.deepEqual(params, [userId]);
   }
 });
@@ -207,6 +219,8 @@ test("profile edits patch only supplied fields and preserve the stored completio
     "75.00",
     completedAt,
     null,
+    null,
+    null,
   ];
   const updated = [
     required.dateOfBirth,
@@ -215,6 +229,8 @@ test("profile edits patch only supplied fields and preserve the stored completio
     null,
     "76.50",
     completedAt,
+    null,
+    null,
     null,
   ];
   queryUsers.mock.mockImplementation(async ({ text }, params) => {
@@ -245,6 +261,8 @@ test("profile edits patch only supplied fields and preserve the stored completio
         heightCm: null,
         weightKg: "76.50",
         contactNumber: null,
+        targetGlucoseMin: null,
+        targetGlucoseMax: null,
       },
     },
   );
@@ -261,6 +279,8 @@ test("date edits are checked against the latest stored dates while the row is lo
             null,
             null,
             completedAt,
+            null,
+            null,
             null,
           ],
         ]

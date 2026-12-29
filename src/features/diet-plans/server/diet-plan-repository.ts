@@ -20,6 +20,15 @@ import { recordDietPlanPublication } from "@/features/notifications/server/diet-
 import { calendarDateInZone } from "@/shared/lib/patient-date-time";
 import type { DietPlanInput } from "../diet-plan-schema";
 
+// Which saved statuses each requested status may be written over.
+// Drafts are never cancelled, so a cancelled plan is always one the patient already saw.
+const editableFrom = {
+  DRAFT: ["DRAFT"],
+  ACTIVE: ["DRAFT", "ACTIVE"],
+  COMPLETED: ["ACTIVE"],
+  CANCELLED: ["ACTIVE"],
+} as const;
+
 const PAGE_SIZE = 10;
 const manageDietPlans = "diet-plans:manage-assigned";
 const viewDietPlans = "diet-plans:view-own-applicable";
@@ -222,10 +231,7 @@ export async function writeDietPlan(input: DietPlanInput) {
         eq(dietPlans.id, input.planId),
         eq(dietPlans.nutritionistId, binding.provider.userId),
         boundCareAssignmentScope(binding, dietPlans.patientId),
-        inArray(
-          dietPlans.status,
-          input.status === "DRAFT" ? ["DRAFT"] : ["DRAFT", "ACTIVE"],
-        ),
+        inArray(dietPlans.status, editableFrom[input.status]),
         sql`${dietPlans.updatedAt} = ${input.version}::timestamptz`,
       );
       let isPublication = false;

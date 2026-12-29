@@ -30,6 +30,8 @@ export function profileDraft(
     diagnosisDate: profile?.diagnosisDate ?? "",
     heightCm: profile?.heightCm ?? "",
     weightKg: profile?.weightKg ?? "",
+    targetGlucoseMin: profile?.targetGlucoseMin ?? "",
+    targetGlucoseMax: profile?.targetGlucoseMax ?? "",
   };
 }
 
@@ -49,6 +51,11 @@ const diabetesTypeOptions = DIABETES_TYPES.map((value) => ({
 const measurements = [
   { name: "heightCm", label: "Height (cm)" },
   { name: "weightKg", label: "Weight (kg)" },
+] as const;
+
+const targets = [
+  { name: "targetGlucoseMin", label: "Lowest target (mg/dL)" },
+  { name: "targetGlucoseMax", label: "Highest target (mg/dL)" },
 ] as const;
 
 export function BirthField({
@@ -190,6 +197,30 @@ export function DiabetesFields({
           </FormField>
         ))}
       </div>
+      <fieldset className="space-y-2">
+        <legend className="font-medium">Glucose target range (optional)</legend>
+        <p className="text-dms-secondary text-muted-foreground">
+          Use the range your doctor gave you. Your doctor sees readings outside
+          it as low or high.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {targets.map(({ name, label }) => (
+            <FormField key={name} error={errors?.[name]?.[0]} label={label}>
+              {({ labelId: _labelId, ...field }) => (
+                <Input
+                  {...field}
+                  className="h-11"
+                  inputMode="decimal"
+                  name={name}
+                  onChange={(event) => change(name, event.currentTarget.value)}
+                  readOnly={disabled}
+                  value={draft[name]}
+                />
+              )}
+            </FormField>
+          ))}
+        </div>
+      </fieldset>
     </FormSection>
   );
 }

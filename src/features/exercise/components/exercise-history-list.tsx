@@ -27,6 +27,7 @@ type ExerciseHistoryItem = {
   intensity: keyof typeof exerciseIntensityLabels;
   performedAt: string;
   notes: string | null;
+  caloriesBurned?: string | null;
 };
 
 function ExerciseHistoryEntry({
@@ -37,8 +38,20 @@ function ExerciseHistoryEntry({
   onDelete: (trigger: HTMLButtonElement) => void;
 }) {
   const [view, setView] = useState<"history" | "edit" | "saved">("history");
-  const { id, activityName, durationMinutes, intensity, performedAt, notes } =
-    entry;
+  const {
+    id,
+    activityName,
+    durationMinutes,
+    intensity,
+    performedAt,
+    notes,
+    caloriesBurned,
+  } = entry;
+  // numeric(8,2) arrives as "250.00"; show "250".
+  const burned =
+    caloriesBurned === null || caloriesBurned === undefined
+      ? ""
+      : String(Number(caloriesBurned));
   const performedLabel = useBrowserTimeLabel(performedAt);
   const performedTime = (
     <time dateTime={performedAt}>{performedLabel ?? "\u2026"}</time>
@@ -55,6 +68,7 @@ function ExerciseHistoryEntry({
               activityName,
               durationMinutes: String(durationMinutes),
               intensity,
+              caloriesBurned: burned,
               notes: notes ?? "",
             },
             performedTime,
@@ -69,7 +83,8 @@ function ExerciseHistoryEntry({
               <p className="wrap-anywhere font-medium">{activityName}</p>
               <p className="text-dms-secondary text-muted-foreground">
                 {durationMinutes} min · {exerciseIntensityLabels[intensity]}{" "}
-                intensity · {performedTime}
+                intensity{burned && ` · ${burned} kcal burned`} ·{" "}
+                {performedTime}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

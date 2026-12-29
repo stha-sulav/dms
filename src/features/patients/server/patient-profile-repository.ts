@@ -7,6 +7,8 @@ import {
   diagnosisBeforeBirth,
   type PatientProfileChanges,
   type PatientProfileErrors,
+  targetRangeIncomplete,
+  targetRangeOrder,
 } from "../schemas/patient-profile-schema";
 
 const profileColumns = {
@@ -17,12 +19,37 @@ const profileColumns = {
   weightKg: patientProfiles.weightKg,
 };
 
+const targetColumns = {
+  targetGlucoseMin: patientProfiles.targetGlucoseMin,
+  targetGlucoseMax: patientProfiles.targetGlucoseMax,
+};
+
+// Mirrors chk_patient_profiles_glucose_targets: both or neither, and max > min.
+function targetRangeErrors(
+  changes: PatientProfileChanges,
+  current: {
+    targetGlucoseMin?: string | null;
+    targetGlucoseMax?: string | null;
+  },
+): PatientProfileErrors | undefined {
+  const pick = (key: "targetGlucoseMin" | "targetGlucoseMax") =>
+    changes[key] === undefined ? (current[key] ?? null) : changes[key];
+  const min = pick("targetGlucoseMin");
+  const max = pick("targetGlucoseMax");
+  if (min === null && max === null) return;
+  if (min === null) return { targetGlucoseMin: [targetRangeIncomplete] };
+  if (max === null) return { targetGlucoseMax: [targetRangeIncomplete] };
+  if (Number(max) <= Number(min))
+    return { targetGlucoseMax: [targetRangeOrder] };
+}
+
 function selectProfile(connection: Pick<typeof db, "select">, userId: string) {
   return connection
     .select({
       ...profileColumns,
       completedAt: patientProfiles.onboardingCompletedAt,
       contactNumber: patientProfiles.contactNumber,
+      ...targetColumns,
     })
     .from(patientProfiles)
     .where(eq(patientProfiles.userId, userId));
@@ -112,6 +139,10 @@ export async function savePatientProfile(
         return { status: "invalid", fieldErrors } as const;
       }
 
+      const targetErrors = targetRangeErrors(changes, current);
+      if (targetErrors)
+        return { status: "invalid", fieldErrors: targetErrors } as const;
+
       if (
         !isOnboarding &&
         Object.values(changes).every((value) => value === undefined)
@@ -131,6 +162,7 @@ export async function savePatientProfile(
           ...profileColumns,
           completedAt: patientProfiles.onboardingCompletedAt,
           contactNumber: patientProfiles.contactNumber,
+          ...targetColumns,
         });
 
       if (!updated) throw new Error("Patient profile update affected no rows.");

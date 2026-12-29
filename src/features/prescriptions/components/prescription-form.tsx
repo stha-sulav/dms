@@ -7,9 +7,13 @@ import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
 import { Label } from "@/shared/components/ui/label";
 import { Textarea } from "@/shared/components/ui/textarea";
+import { MAX_REMINDER_TIMES } from "../prescription-schema";
 import { savePrescription } from "../server/prescription-actions";
 import type { PrescriptionDetails } from "../server/prescription-repository";
-import { prescriptionStatusLabels } from "./prescription-details";
+import {
+  prescriptionStatusLabels,
+  reminderLabel,
+} from "./prescription-details";
 
 type FormValues = Pick<
   Prescription,
@@ -18,7 +22,14 @@ type FormValues = Pick<
   startDate: string;
   endDate: string;
   instructions: string;
+  reminderTimes: string[];
 };
+
+const reminderSlots = (saved: string[] | undefined) =>
+  Array.from(
+    { length: MAX_REMINDER_TIMES },
+    (_, index) => (saved?.[index] && reminderLabel(saved[index])) || "",
+  );
 
 const textFields = [
   { name: "medicationName", label: "Medication name", maxLength: 255 },
@@ -44,6 +55,7 @@ export function PrescriptionForm({
     startDate: prescription?.startDate ?? "",
     endDate: prescription?.endDate ?? "",
     instructions: prescription?.instructions ?? "",
+    reminderTimes: reminderSlots(prescription?.reminderTimes),
     status: prescription?.status ?? "ACTIVE",
   } satisfies FormValues;
   const {
@@ -145,6 +157,34 @@ export function PrescriptionForm({
             {...register("endDate")}
           />
         </div>
+        <fieldset className="space-y-2 sm:col-span-2">
+          <legend className="font-medium text-sm">
+            Daily reminder times (optional)
+          </legend>
+          <p
+            className="text-sm text-muted-foreground"
+            id={`${id}-reminder-help`}
+          >
+            The patient sees these times on their prescription. Automatic
+            reminder messages are not sent yet.
+          </p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {values.reminderTimes.map((time, index) => (
+              <div className="space-y-1" key={`slot-${index + 1}`}>
+                <Label className="sr-only" htmlFor={`${id}-reminder-${index}`}>
+                  Reminder time {index + 1}
+                </Label>
+                <Input
+                  aria-describedby={`${id}-reminder-help`}
+                  defaultValue={time}
+                  id={`${id}-reminder-${index}`}
+                  type="time"
+                  {...register(`reminderTimes.${index}`)}
+                />
+              </div>
+            ))}
+          </div>
+        </fieldset>
         <div className="space-y-2 sm:col-span-2">
           <Label htmlFor={`${id}-instructions`}>Instructions (optional)</Label>
           <Textarea

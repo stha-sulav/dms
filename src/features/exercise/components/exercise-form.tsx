@@ -28,6 +28,7 @@ const INITIAL_DRAFT = {
   activityName: "",
   durationMinutes: "",
   intensity: "",
+  caloriesBurned: "",
   notes: "",
 };
 
@@ -157,6 +158,28 @@ export function ExerciseForm({ edit }: { edit?: ExerciseEdit }) {
                 ))}
               </SelectContent>
             </Select>
+          )}
+        </FormField>
+        <FormField
+          error={errors?.caloriesBurned?.[0]}
+          label="Calories burned (kcal, optional)"
+          description="From your fitness tracker or an estimate. Your nutritionist sees this."
+        >
+          {({ labelId: _labelId, ...field }) => (
+            <Input
+              {...field}
+              className="h-11"
+              inputMode="decimal"
+              name="caloriesBurned"
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  caloriesBurned: event.currentTarget.value,
+                })
+              }
+              readOnly={pending}
+              value={draft.caloriesBurned}
+            />
           )}
         </FormField>
         <FormField error={errors?.notes?.[0]} label="Notes (optional)">

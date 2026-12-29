@@ -15,10 +15,11 @@ import {
   readAssignedPatientNutrition,
 } from "../server/assigned-patient-health";
 import { NutritionDailyTotals } from "./nutrition-daily-totals";
+import { PatientProfileCard } from "./patient-profile-card";
 
-// Common target range for adults with diabetes; shown as guidance, not a diagnosis.
-const TARGET_LOW = 70;
-const TARGET_HIGH = 180;
+// Used only when the patient has not set their own target range in their health profile.
+const DEFAULT_TARGET_LOW = 70;
+const DEFAULT_TARGET_HIGH = 180;
 const RECENT_ROWS = 8;
 
 const CONTEXT_LABELS: Record<string, string> = {
@@ -29,10 +30,10 @@ const CONTEXT_LABELS: Record<string, string> = {
   RANDOM: "Random",
 };
 
-function glucoseBand(value: number) {
-  if (value < TARGET_LOW)
+function glucoseBand(value: number, low: number, high: number) {
+  if (value < low)
     return { label: "Low", tone: "bg-destructive/10 text-destructive" };
-  if (value > TARGET_HIGH)
+  if (value > high)
     return {
       label: "High",
       tone: "bg-tint-amber text-tint-amber-foreground",
@@ -55,13 +56,17 @@ function Unavailable({ title }: { title: string }) {
 export async function DoctorHealthPanel({ id }: { id: string }) {
   const result = await readAssignedPatientHealth(id);
   if (result.status !== "ready") return <Unavailable title="Health summary" />;
-  const { glucose, adherence } = result;
+  const { glucose, adherence, profile } = result;
+  const hasOwnTarget =
+    profile.targetGlucoseMin !== null && profile.targetGlucoseMax !== null;
+  const targetLow = profile.targetGlucoseMin ?? DEFAULT_TARGET_LOW;
+  const targetHigh = profile.targetGlucoseMax ?? DEFAULT_TARGET_HIGH;
   const latest = glucose[0];
   const average = glucose.length
     ? Math.round(glucose.reduce((sum, r) => sum + r.value, 0) / glucose.length)
     : undefined;
   const inRange = glucose.filter(
-    (r) => r.value >= TARGET_LOW && r.value <= TARGET_HIGH,
+    (r) => r.value >= targetLow && r.value <= targetHigh,
   ).length;
   const outOfRange = glucose.length - inRange;
   const doses = adherence.taken + adherence.missed + adherence.skipped;
@@ -69,8 +74,13 @@ export async function DoctorHealthPanel({ id }: { id: string }) {
   return (
     <DashboardSection
       title="Health summary"
-      description={`Readings and medication doses from the last ${HEALTH_WINDOW_DAYS} days. Target range ${TARGET_LOW}–${TARGET_HIGH} mg/dL.`}
+      description={`Readings and medication doses from the last ${HEALTH_WINDOW_DAYS} days. ${
+        hasOwnTarget
+          ? `Patient's target range ${targetLow}–${targetHigh} mg/dL.`
+          : `The patient has not set a target range, so the standard ${targetLow}–${targetHigh} mg/dL is used.`
+      }`}
     >
+      <PatientProfileCard profile={profile} />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatisticCard
           icon={Droplet}
@@ -144,7 +154,7 @@ export async function DoctorHealthPanel({ id }: { id: string }) {
           </h3>
           <ul className="divide-y">
             {glucose.slice(0, RECENT_ROWS).map((reading) => {
-              const band = glucoseBand(reading.value);
+              const band = glucoseBand(reading.value, targetLow, targetHigh);
               return (
                 <li
                   className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-3"
@@ -158,6 +168,11 @@ export async function DoctorHealthPanel({ id }: { id: string }) {
                       {CONTEXT_LABELS[reading.context] ?? reading.context} ·{" "}
                       <BrowserTime instant={reading.measuredAt} />
                     </p>
+                    {reading.notes && (
+                      <p className="wrap-anywhere whitespace-pre-wrap text-[13px]">
+                        Note: {reading.notes}
+                      </p>
+                    )}
                   </div>
                   <span
                     className={cn(
@@ -193,16 +208,21 @@ export async function NutritionReviewPanel({ id }: { id: string }) {
   const result = await readAssignedPatientNutrition(id);
   if (result.status !== "ready")
     return <Unavailable title="Nutrition review" />;
-  const { meals, exercise } = result;
+  const { meals, exercise, profile } = result;
   const calories = perMeal(meals.map((m) => m.calories));
   const carbs = perMeal(meals.map((m) => m.carbohydratesG));
   const minutes = exercise.reduce((sum, e) => sum + e.durationMinutes, 0);
+  const burned = exercise.filter((e) => e.caloriesBurned !== null);
+  const burnedTotal = Math.round(
+    burned.reduce((sum, e) => sum + (e.caloriesBurned ?? 0), 0),
+  );
 
   return (
     <DashboardSection
       title="Nutrition review"
       description={`Meals and exercise the patient logged in the last ${NUTRITION_WINDOW_DAYS} days.`}
     >
+      <PatientProfileCard profile={profile} />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatisticCard
           icon={Utensils}
@@ -234,7 +254,9 @@ export async function NutritionReviewPanel({ id }: { id: string }) {
           icon={Activity}
           label="Exercise"
           value={`${minutes} min`}
-          detail={`${exercise.length} ${exercise.length === 1 ? "session" : "sessions"}`}
+          detail={`${exercise.length} ${exercise.length === 1 ? "session" : "sessions"}${
+            burned.length ? ` · ${burnedTotal} kcal burned` : ""
+          }`}
         />
       </div>
       <NutritionDailyTotals meals={meals} exercise={exercise} />

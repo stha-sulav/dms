@@ -6,6 +6,7 @@ import { exerciseLogs } from "@/db/schema/exercise-logs";
 import { glucoseReadings } from "@/db/schema/glucose-readings";
 import { mealLogs } from "@/db/schema/meal-logs";
 import { medicationLogs } from "@/db/schema/medication-logs";
+import { patientProfiles } from "@/db/schema/patient-profiles";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { getProviderRecordAccess } from "@/features/authorization/server/patient-record-access";
 import { reportServerError } from "@/server/report-server-error";
@@ -24,6 +25,16 @@ export type GlucosePoint = {
   value: number;
   context: string;
   measuredAt: string;
+  notes: string | null;
+};
+export type PatientHealthProfile = {
+  diabetesType: string | null;
+  diagnosisDate: string | null;
+  dateOfBirth: string | null;
+  heightCm: number | null;
+  weightKg: number | null;
+  targetGlucoseMin: number | null;
+  targetGlucoseMax: number | null;
 };
 export type AdherenceCounts = {
   taken: number;
@@ -37,14 +48,42 @@ export type MealEntry = {
   proteinG: number | null;
   fatG: number | null;
   consumedAt: string;
+  notes: string | null;
 };
 export type ExerciseEntry = {
   activityName: string;
   durationMinutes: number;
   caloriesBurned: number | null;
   performedAt: string;
+  notes: string | null;
 };
 type Failure = Exclude<AssignedPatientDetail, { status: "ready" }>;
+
+// Patient-reported profile. Read only after verifiedPatient() confirms the assignment.
+async function readProfile(patientId: string): Promise<PatientHealthProfile> {
+  const { db } = await import("@/db");
+  const [row] = await db
+    .select({
+      diabetesType: patientProfiles.diabetesType,
+      diagnosisDate: patientProfiles.diagnosisDate,
+      dateOfBirth: patientProfiles.dateOfBirth,
+      heightCm: patientProfiles.heightCm,
+      weightKg: patientProfiles.weightKg,
+      targetGlucoseMin: patientProfiles.targetGlucoseMin,
+      targetGlucoseMax: patientProfiles.targetGlucoseMax,
+    })
+    .from(patientProfiles)
+    .where(eq(patientProfiles.id, patientId));
+  return {
+    diabetesType: row?.diabetesType ?? null,
+    diagnosisDate: row?.diagnosisDate ?? null,
+    dateOfBirth: row?.dateOfBirth ?? null,
+    heightCm: num(row?.heightCm ?? null),
+    weightKg: num(row?.weightKg ?? null),
+    targetGlucoseMin: num(row?.targetGlucoseMin ?? null),
+    targetGlucoseMax: num(row?.targetGlucoseMax ?? null),
+  };
+}
 
 /** Re-checks the specific permission and the live assignment before any read. */
 async function verifiedPatient(
@@ -59,10 +98,13 @@ async function verifiedPatient(
   return { status: "ready", id: input };
 }
 
-export async function readAssignedPatientHealth(
-  input: string,
-): Promise<
-  | { status: "ready"; glucose: GlucosePoint[]; adherence: AdherenceCounts }
+export async function readAssignedPatientHealth(input: string): Promise<
+  | {
+      status: "ready";
+      profile: PatientHealthProfile;
+      glucose: GlucosePoint[];
+      adherence: AdherenceCounts;
+    }
   | Failure
 > {
   try {
@@ -74,12 +116,14 @@ export async function readAssignedPatientHealth(
     if (patient.status !== "ready") return patient;
     const since = new Date(Date.now() - HEALTH_WINDOW_DAYS * DAY_MS);
     const { db } = await import("@/db");
-    const [glucose, logs] = await Promise.all([
+    const [profile, glucose, logs] = await Promise.all([
+      readProfile(patient.id),
       db
         .select({
           value: glucoseReadings.glucoseMgDl,
           context: glucoseReadings.context,
           measuredAt: glucoseReadings.measuredAt,
+          notes: glucoseReadings.notes,
         })
         .from(glucoseReadings)
         .where(
@@ -113,10 +157,12 @@ export async function readAssignedPatientHealth(
     }
     return {
       status: "ready",
+      profile,
       glucose: glucose.map((row) => ({
         value: Number(row.value),
         context: row.context,
         measuredAt: row.measuredAt.toISOString(),
+        notes: row.notes,
       })),
       adherence,
     };
@@ -127,10 +173,14 @@ export async function readAssignedPatientHealth(
   }
 }
 
-export async function readAssignedPatientNutrition(
-  input: string,
-): Promise<
-  { status: "ready"; meals: MealEntry[]; exercise: ExerciseEntry[] } | Failure
+export async function readAssignedPatientNutrition(input: string): Promise<
+  | {
+      status: "ready";
+      profile: PatientHealthProfile;
+      meals: MealEntry[];
+      exercise: ExerciseEntry[];
+    }
+  | Failure
 > {
   try {
     const patient = await verifiedPatient(
@@ -141,7 +191,8 @@ export async function readAssignedPatientNutrition(
     if (patient.status !== "ready") return patient;
     const since = new Date(Date.now() - NUTRITION_WINDOW_DAYS * DAY_MS);
     const { db } = await import("@/db");
-    const [meals, exercise] = await Promise.all([
+    const [profile, meals, exercise] = await Promise.all([
+      readProfile(patient.id),
       db
         .select({
           foodName: mealLogs.foodName,
@@ -150,6 +201,7 @@ export async function readAssignedPatientNutrition(
           proteinG: mealLogs.proteinG,
           fatG: mealLogs.fatG,
           consumedAt: mealLogs.consumedAt,
+          notes: mealLogs.notes,
         })
         .from(mealLogs)
         .where(
@@ -166,6 +218,7 @@ export async function readAssignedPatientNutrition(
           durationMinutes: exerciseLogs.durationMinutes,
           caloriesBurned: exerciseLogs.caloriesBurned,
           performedAt: exerciseLogs.performedAt,
+          notes: exerciseLogs.notes,
         })
         .from(exerciseLogs)
         .where(
@@ -179,6 +232,7 @@ export async function readAssignedPatientNutrition(
     ]);
     return {
       status: "ready",
+      profile,
       meals: meals.map((row) => ({
         foodName: row.foodName,
         calories: num(row.calories),
@@ -186,12 +240,14 @@ export async function readAssignedPatientNutrition(
         proteinG: num(row.proteinG),
         fatG: num(row.fatG),
         consumedAt: row.consumedAt.toISOString(),
+        notes: row.notes,
       })),
       exercise: exercise.map((row) => ({
         activityName: row.activityName,
         durationMinutes: row.durationMinutes,
         caloriesBurned: num(row.caloriesBurned),
         performedAt: row.performedAt.toISOString(),
+        notes: row.notes,
       })),
     };
   } catch (error) {

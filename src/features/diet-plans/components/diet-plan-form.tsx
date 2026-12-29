@@ -137,8 +137,12 @@ export function DietPlanForm({
           </FormField>
           <FormField
             error={fieldErrors?.status}
-            label="Visibility"
-            description="Patients can see active plans."
+            label="Status"
+            description={
+              plan?.status === "ACTIVE"
+                ? "Mark the plan completed when it ends, or cancelled if it stops early. Either one locks it in the patient's history."
+                : "Patients can see active plans."
+            }
           >
             {({ labelId: _, ...field }) => (
               <select
@@ -151,6 +155,12 @@ export function DietPlanForm({
                   <option value="DRAFT">Draft</option>
                 )}
                 <option value="ACTIVE">Active</option>
+                {plan?.status === "ACTIVE" && (
+                  <>
+                    <option value="COMPLETED">Completed</option>
+                    <option value="CANCELLED">Cancelled</option>
+                  </>
+                )}
               </select>
             )}
           </FormField>

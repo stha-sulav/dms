@@ -12,6 +12,8 @@ const profile = {
   heightCm: "171.00",
   weightKg: null,
   contactNumber: null,
+  targetGlucoseMin: null,
+  targetGlucoseMax: null,
 } as const;
 
 test("an existing draft prefills health fields but requires an explicit diabetes type at setup", () => {
@@ -21,6 +23,8 @@ test("an existing draft prefills health fields but requires an explicit diabetes
     diabetesType: "",
     weightKg: "",
     contactNumber: "",
+    targetGlucoseMin: "",
+    targetGlucoseMax: "",
   });
   const markup = renderToStaticMarkup(
     <DiabetesFields

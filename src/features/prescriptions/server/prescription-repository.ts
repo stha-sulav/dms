@@ -30,6 +30,7 @@ const fields = {
   endDate: prescriptions.endDate,
   status: prescriptions.status,
   version: assignmentTimestampUtc(prescriptions.updatedAt),
+  reminderTimes: prescriptions.reminderTimes,
 };
 
 function paginated<T>(rows: T[]) {

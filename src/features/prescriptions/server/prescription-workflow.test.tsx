@@ -19,11 +19,13 @@ import {
 } from "@/features/auth/server/session-test-setup.mjs";
 import type { ApplicationRole } from "@/features/authorization/role-policy";
 import { getSidebarNavigation } from "@/features/navigation/sidebar-navigation";
+import { PrescriptionSummary } from "../components/prescription-details";
 import {
   DoctorPatientPrescriptions,
   PatientPrescriptions,
 } from "../components/prescription-pages";
 import { localPrescriptionDate } from "../prescription-period";
+import { savePrescriptionSchema } from "../prescription-schema";
 import { savePrescription } from "./prescription-actions";
 import {
   readDoctorPrescriptions,
@@ -249,6 +251,7 @@ function mockDatabase() {
           ...row.fields,
           row.status,
           row.version,
+          [],
           people.find(({ id }) => id === row.doctor)?.name,
           row.status !== "ACTIVE" ||
           (row.fields[5] && String(row.fields[5]) < String(today))
@@ -269,7 +272,7 @@ function mockDatabase() {
             row.patient === patient.id &&
             row.doctor === actor.id,
         )
-        .map((row) => [row.id, ...row.fields, row.status, row.version]),
+        .map((row) => [row.id, ...row.fields, row.status, row.version, []]),
     };
   });
 }
@@ -575,4 +578,42 @@ test("prescriptions are available in the doctor and patient navigation only", ()
   );
   assert.deepEqual(links("NUTRITIONIST"), []);
   assert.deepEqual(links("ADMIN"), []);
+});
+
+test("reminder times are optional, drop blanks, sort, dedupe and reject invalid values", () => {
+  const parse = (reminderTimes: unknown) =>
+    savePrescriptionSchema.safeParse({
+      ...create,
+      details: { ...details, reminderTimes },
+    });
+  const parsed = parse(["20:00", "", "08:00", "20:00"]);
+  assert.ok(parsed.success);
+  assert.deepEqual(parsed.data.details.reminderTimes, ["08:00", "20:00"]);
+  const omitted = savePrescriptionSchema.safeParse(create);
+  assert.ok(omitted.success);
+  assert.equal(omitted.data.details.reminderTimes, undefined);
+  for (const invalid of [
+    ["24:00"],
+    ["8am"],
+    ["08:00", "09:00", "10:00", "11:00", "12:00"],
+  ])
+    assert.equal(parse(invalid).success, false);
+
+  const markup = renderToStaticMarkup(
+    <PrescriptionSummary
+      prescription={{
+        id: uuid(1),
+        medicationName: "Synthetic medication A",
+        dosage: "1 tablet",
+        frequency: "Twice daily",
+        instructions: null,
+        startDate: "2099-12-01",
+        endDate: null,
+        status: "ACTIVE",
+        version: originalVersion,
+        reminderTimes: ["08:00:00", "20:00:00"],
+      }}
+    />,
+  );
+  assert.match(markup, /Daily reminder times[\s\S]*08:00, 20:00/);
 });

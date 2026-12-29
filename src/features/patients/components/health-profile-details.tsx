@@ -21,6 +21,12 @@ export function HealthProfileDetails({
     ["Diagnosis date", profile?.diagnosisDate],
     ["Height", profile?.heightCm ? `${profile.heightCm} cm` : null],
     ["Weight", profile?.weightKg ? `${profile.weightKg} kg` : null],
+    [
+      "Glucose target range",
+      profile?.targetGlucoseMin && profile?.targetGlucoseMax
+        ? `${Number(profile.targetGlucoseMin)}–${Number(profile.targetGlucoseMax)} mg/dL`
+        : null,
+    ],
   ];
   return (
     <dl className="grid gap-4 text-dms-secondary sm:grid-cols-2">

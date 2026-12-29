@@ -11,6 +11,7 @@ import type {
 } from "../server/assigned-patient-health";
 
 const RECENT_MEALS = 10;
+const RECENT_EXERCISE = 5;
 
 type DayTotals = {
   key: string;
@@ -184,6 +185,11 @@ export function NutritionDailyTotals({
                   <p className="text-[13px] text-muted-foreground">
                     <BrowserTime instant={meal.consumedAt} />
                   </p>
+                  {meal.notes && (
+                    <p className="wrap-anywhere whitespace-pre-wrap text-[13px]">
+                      Note: {meal.notes}
+                    </p>
+                  )}
                 </div>
                 <p className="whitespace-nowrap text-[13px] text-muted-foreground tabular-nums">
                   {mealNutrition(meal)}
@@ -193,6 +199,41 @@ export function NutritionDailyTotals({
           </ul>
         )}
       </div>
+
+      {exercise.length > 0 && (
+        <div className="min-w-0 overflow-hidden rounded-2xl border bg-card shadow-card xl:col-span-2">
+          <h3 className="border-b px-5 py-3 font-semibold text-sm">
+            Recent exercise
+          </h3>
+          <ul className="divide-y">
+            {exercise.slice(0, RECENT_EXERCISE).map((session) => (
+              <li
+                className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-5 py-3"
+                key={session.performedAt + session.activityName}
+              >
+                <div className="min-w-0">
+                  <p className="wrap-anywhere font-medium">
+                    {session.activityName}
+                  </p>
+                  <p className="text-[13px] text-muted-foreground">
+                    <BrowserTime instant={session.performedAt} />
+                  </p>
+                  {session.notes && (
+                    <p className="wrap-anywhere whitespace-pre-wrap text-[13px]">
+                      Note: {session.notes}
+                    </p>
+                  )}
+                </div>
+                <p className="whitespace-nowrap text-[13px] text-muted-foreground tabular-nums">
+                  {session.durationMinutes} min
+                  {session.caloriesBurned !== null &&
+                    ` · ${Math.round(session.caloriesBurned)} kcal burned`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

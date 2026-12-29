@@ -72,17 +72,19 @@ const itemSchema = z.strictObject({
 const common = {
   patientId: z.uuid(),
   details: detailsSchema,
-  status: z.enum(["DRAFT", "ACTIVE"]),
 };
 
 export const saveDietPlanSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     ...common,
+    status: z.enum(["DRAFT", "ACTIVE"]),
     operation: z.literal("create"),
     items: z.array(itemSchema),
   }),
   z.strictObject({
     ...common,
+    // An active plan can be finished as completed or cancelled; both end editing.
+    status: z.enum(["DRAFT", "ACTIVE", "COMPLETED", "CANCELLED"]),
     operation: z.literal("edit"),
     planId: z.uuid(),
     version: z.iso.datetime(),

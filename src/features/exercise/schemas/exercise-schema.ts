@@ -3,6 +3,19 @@ import { exerciseIntensityEnum } from "@/db/schema/enums";
 
 const durationError = "Enter a positive whole number of minutes.";
 
+// Left out = keep the saved value (older clients), blank = clear it.
+const caloriesBurned = z
+  .string()
+  .trim()
+  .refine(
+    (value) =>
+      value === "" ||
+      /^(?:0*[0-9]{1,6}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})$/.test(value),
+    "Enter a value from 0 to 999999.99 with up to two decimal places.",
+  )
+  .optional()
+  .transform((value) => (value === undefined ? undefined : value || null));
+
 export const logExerciseSchema = z.strictObject({
   activityName: z
     .string({ error: "Enter an activity name." })
@@ -26,6 +39,7 @@ export const logExerciseSchema = z.strictObject({
   intensity: z.enum(exerciseIntensityEnum.enumValues, {
     error: "Select an intensity.",
   }),
+  caloriesBurned,
   notes: z
     .string()
     .refine((value) => !value.includes("\0"), "Enter notes as plain text.")

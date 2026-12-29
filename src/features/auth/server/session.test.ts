@@ -4665,9 +4665,12 @@ const patientOnboardingInput = {
   dateOfBirth: "2000-02-29",
   diabetesType: "UNKNOWN",
 } as const;
+// Columns: birth, type, diagnosis, height, weight, completed, contact, target min, target max.
 const patientInitialProfileRow = [
   null,
   "UNKNOWN",
+  null,
+  null,
   null,
   null,
   null,
@@ -4681,6 +4684,8 @@ const patientCompleteProfileRow = [
   null,
   null,
   "2026-12-16T12:00:00.000Z",
+  null,
+  null,
   null,
 ];
 
@@ -4815,7 +4820,7 @@ test("patient health actions reject protected fields, missing required inputs an
     "error",
   );
   assert.equal(
-    (await submitPatientProfile(idle, { targetGlucoseMin: "90" })).status,
+    (await submitPatientProfile(idle, { targetGlucoseMin: "-90" })).status,
     "error",
   );
   requestHeaders.delete("origin");
@@ -4955,7 +4960,9 @@ test("the contact number is normalized, cleared, and restricted to the signed-in
       contactNumber = params?.[0] === null ? null : String(params?.[0]);
     }
     return {
-      rows: [[...patientCompleteProfileRow.slice(0, -1), contactNumber]],
+      rows: [
+        [...patientCompleteProfileRow.slice(0, 6), contactNumber, null, null],
+      ],
     };
   });
   const saved = await submitPatientProfile(idle, { contactNumber: contact });
@@ -5058,9 +5065,49 @@ test("the health profile edit action returns current values and refreshes the pa
       heightCm: "172.00",
       weightKg: null,
       contactNumber: null,
+      targetGlucoseMin: null,
+      targetGlucoseMax: null,
     },
   });
   assert.equal(refresh.mock.callCount(), 1);
+});
+
+test("the health profile target range needs both values with the highest above the lowest", async () => {
+  await signIn();
+  const saved = [...patientCompleteProfileRow];
+  saved[7] = "80.00";
+  saved[8] = "160.00";
+  let updates = 0;
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text.endsWith("for update")) return { rows: [saved] };
+    if (text.startsWith("update")) {
+      updates++;
+      assert.match(text, /set "target_glucose_max" = \$1 /);
+      assert.deepEqual(params, ["150", applicationUser.id]);
+      return { rows: [[...saved.slice(0, 8), "150.00"]] };
+    }
+    return { rows: [] };
+  });
+  for (const [input, field] of [
+    [{ targetGlucoseMax: "" }, "targetGlucoseMax"],
+    [{ targetGlucoseMin: "" }, "targetGlucoseMin"],
+    [{ targetGlucoseMax: "80" }, "targetGlucoseMax"],
+    [{ targetGlucoseMin: "170" }, "targetGlucoseMax"],
+  ] as const) {
+    const result = await submitPatientProfile(idle, input);
+    assert.equal(result.status, "error");
+    assert.ok(result.status === "error" && result.fieldErrors?.[field]?.length);
+  }
+  assert.equal(updates, 0);
+  const response = await submitPatientProfile(idle, {
+    targetGlucoseMax: "150",
+  });
+  assert.equal(response.status, "saved");
+  assert.equal(
+    response.status === "saved" && response.profile.targetGlucoseMax,
+    "150.00",
+  );
+  assert.equal(updates, 1);
 });
 
 test("health database failures retain the dashboard and give generic feedback without marking setup complete", async () => {
@@ -7083,16 +7130,19 @@ test("exercise validation rejects bad fields and client-supplied storage values"
       );
     }
   }
-  for (const field of [
-    "patientId",
-    "userId",
-    "performedAt",
-    "caloriesBurned",
-  ]) {
+  for (const field of ["patientId", "userId", "performedAt"]) {
     assert.equal(
       (await submitExercise(idle, { ...exerciseInput, [field]: "1" })).status,
       "error",
     );
+  }
+  for (const caloriesBurned of ["-1", "1e2", "0.001", "1000000"]) {
+    const result = await submitExercise(idle, {
+      ...exerciseInput,
+      caloriesBurned,
+    });
+    assert.equal(result.status, "error");
+    assert.ok(result.fieldErrors?.caloriesBurned?.length);
   }
   assert.equal(queryUsers.mock.callCount(), 0);
   assert.equal(refresh.mock.callCount(), 0);
@@ -7359,6 +7409,7 @@ test("exercise edit and deletion confirmation show the saved activity and origin
           activityName: activity.activityName,
           durationMinutes: String(activity.durationMinutes),
           intensity: activity.intensity,
+          caloriesBurned: "120.5",
           notes: activity.notes,
         },
         performedTime: createElement(
@@ -7381,10 +7432,8 @@ test("exercise edit and deletion confirmation show the saved activity and origin
   );
   assert.match(markup, /Save changes/);
   assert.match(markup, /<button[^>]*type="button"[^>]*>Cancel<\/button>/);
-  assert.doesNotMatch(
-    markup,
-    /name="(?:performedAt|caloriesBurned|patientId)"/,
-  );
+  assert.doesNotMatch(markup, /name="(?:performedAt|patientId)"/);
+  assert.match(markup, /name="caloriesBurned"/);
 
   const onConfirm = mock.fn();
   for (const pending of [false, true]) {
@@ -7436,12 +7485,7 @@ test("exercise changes reject invalid edits, protected fields and malformed IDs 
     assert.equal(result.status, "error");
     assert.ok(result.fieldErrors?.[field]?.length);
   }
-  for (const field of [
-    "performedAt",
-    "caloriesBurned",
-    "patientId",
-    "userId",
-  ]) {
+  for (const field of ["performedAt", "patientId", "userId"]) {
     assert.equal(
       (
         await submitExerciseCorrection(legacyExercise.id, idle, {

@@ -1124,3 +1124,28 @@ test("dismissed report notifications stay hidden and preserve their original ded
   });
   assert.doesNotMatch(await renderNotificationInbox(), /Your report is ready/);
 });
+
+test("an active plan can be completed or cancelled, which ends editing, but a draft cannot", async () => {
+  await signIn(author);
+  assert.equal((await saveDietPlan(create)).status, "saved");
+  assert.equal(
+    (await saveDietPlan({ ...create, status: "ACTIVE" })).status,
+    "saved",
+  );
+  const [draft, active] = storage.plans;
+  for (const status of ["COMPLETED", "CANCELLED"])
+    assert.equal(
+      (await saveDietPlan({ ...edit(draft), status })).status,
+      "error",
+    );
+  assert.equal(
+    (await saveDietPlan({ ...edit(active), status: "COMPLETED" })).status,
+    "saved",
+  );
+  assert.equal(storage.plans[1].values[6], "COMPLETED");
+  assert.equal(
+    (await saveDietPlan({ ...edit(storage.plans[1]), status: "ACTIVE" }))
+      .status,
+    "error",
+  );
+});

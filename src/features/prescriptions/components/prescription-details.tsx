@@ -8,6 +8,9 @@ export const prescriptionStatusLabels = {
   CANCELLED: "Cancelled",
 } satisfies Record<Prescription["status"], string>;
 
+// Postgres time values arrive as "08:00:00".
+export const reminderLabel = (time: string) => time.slice(0, 5);
+
 export function PrescriptionSummary({
   prescription,
   prescriber,
@@ -23,6 +26,7 @@ export function PrescriptionSummary({
     startDate,
     endDate,
     instructions,
+    reminderTimes,
   } = prescription;
   return (
     <>
@@ -55,6 +59,14 @@ export function PrescriptionSummary({
             ) : (
               "No end date recorded"
             )}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Daily reminder times</dt>
+          <dd>
+            {reminderTimes?.length
+              ? reminderTimes.map(reminderLabel).join(", ")
+              : "No reminder times set"}
           </dd>
         </div>
         {prescriber && (

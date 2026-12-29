@@ -33,7 +33,13 @@ function ownedExerciseConditions(
 
 export async function recordExercise(
   userId: string,
-  { activityName, durationMinutes, intensity, notes }: LogExerciseInput,
+  {
+    activityName,
+    durationMinutes,
+    intensity,
+    notes,
+    caloriesBurned,
+  }: LogExerciseInput,
 ) {
   const { db } = await import("@/db");
   return db.transaction(async (tx) => {
@@ -47,7 +53,7 @@ export async function recordExercise(
         activityName,
         durationMinutes,
         intensity,
-        caloriesBurned: null,
+        caloriesBurned: caloriesBurned ?? null,
         performedAt: sql`clock_timestamp()`,
         notes,
       })
@@ -75,6 +81,7 @@ export async function readRecentExercise(userId: string, range?: InstantRange) {
       intensity: exerciseLogs.intensity,
       performedAt: exerciseLogs.performedAt,
       notes: exerciseLogs.notes,
+      caloriesBurned: exerciseLogs.caloriesBurned,
     })
     .from(exerciseLogs)
     .where(
@@ -93,12 +100,13 @@ export async function readRecentExercise(userId: string, range?: InstantRange) {
 export async function updateExercise(
   userId: string,
   exerciseId: string,
-  { activityName, durationMinutes, intensity, notes }: LogExerciseInput,
+  exercise: LogExerciseInput,
 ) {
   const { db } = await import("@/db");
+  // Drizzle skips undefined keys, so a left-out caloriesBurned stays as saved.
   const [updated] = await db
     .update(exerciseLogs)
-    .set({ activityName, durationMinutes, intensity, notes })
+    .set(exercise)
     .where(ownedExerciseConditions(db, userId, exerciseId))
     .returning({ id: exerciseLogs.id });
   return updated !== undefined;
