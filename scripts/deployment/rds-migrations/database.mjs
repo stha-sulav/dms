@@ -181,9 +181,11 @@ export function loadMigrations(config = migrationConfig) {
   const files = readMigrationFiles(config);
   if (
     journal.dialect !== "postgresql" ||
-    files.length !== 10 ||
+    (files.length !== 10 && files.length !== 11) ||
     journal.entries[8]?.tag !== "0009_public_patient_provisioning" ||
     journal.entries[9]?.tag !== "0010_profile_photo_uploads" ||
+    (files.length === 11 &&
+      journal.entries[10]?.tag !== "0011_notification_outbox") ||
     files.some(
       (file, i) =>
         !Number.isSafeInteger(file.folderMillis) ||
@@ -250,6 +252,16 @@ export async function inspectHistory(client, migrations) {
 
 export async function checkPrivileges(client, identity, history) {
   if (!history.pending.length) return;
+  const pendingNotifications = history.pending.some(
+    ({ tag }) => tag === "0011_notification_outbox",
+  );
+  if (
+    pendingNotifications &&
+    (history.applied.length !== 10 || history.pending.length !== 1)
+  )
+    throw new DeploymentError(
+      "Use the previously verified package to reach 0010 before applying 0011.",
+    );
   if (identity.replica || identity.default_read_only) {
     throw new DeploymentError(
       "Pending migrations require a writable primary database.",
@@ -271,9 +283,15 @@ export async function checkPrivileges(client, identity, history) {
            ELSE true END AS ledger,
            CASE WHEN $1 AND to_regclass('public.users') IS NOT NULL THEN
              has_column_privilege('public.users', 'id', 'REFERENCES')
-           ELSE true END AS photo_user_reference
+           ELSE true END AS photo_user_reference,
+           CASE WHEN $2 THEN has_column_privilege('public.users', 'id', 'REFERENCES')
+             AND has_column_privilege('public.care_assignments', 'id', 'REFERENCES')
+           ELSE true END AS notification_references
   `,
-    [history.pending.some(({ tag }) => tag === "0010_profile_photo_uploads")],
+    [
+      history.pending.some(({ tag }) => tag === "0010_profile_photo_uploads"),
+      pendingNotifications,
+    ],
   );
   const missing = Object.keys(access).filter((role) => !access[role]);
   if (missing.length) {
@@ -289,6 +307,7 @@ export async function checkPrivileges(client, identity, history) {
     "0007_profile_details": ["users", "patient_profiles"],
     "0008_cognito_profile_cutover": ["patient_profiles"],
     "0009_public_patient_provisioning": ["public_patient_provisioning"],
+    "0011_notification_outbox": ["users"],
   };
   const {
     rows: [ownership],

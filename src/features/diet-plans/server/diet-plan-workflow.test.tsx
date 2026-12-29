@@ -109,6 +109,7 @@ type NoticeRow = {
   createdAt: string;
   readAt: string | null;
   dismissedAt?: string;
+  message?: string;
 };
 type Storage = { plans: PlanRow[]; items: ItemRow[]; notices: NoticeRow[] };
 let storage: Storage;
@@ -392,7 +393,9 @@ function mockPostgres() {
         (row) =>
           row.userId === params[0] &&
           row.status === params[1] &&
-          !row.dismissedAt,
+          !row.dismissedAt &&
+          (!text.includes("not coalesce(starts_with") ||
+            !row.key.startsWith("dms-app:USER_FIRST_LOGIN:")),
       );
       if (text.startsWith("select count(*)")) {
         assert.match(text, /"notifications"\."read_at" is null/);
@@ -404,7 +407,8 @@ function mockPostgres() {
         text,
         /order by "notifications"\."created_at" desc, "notifications"\."id" desc/,
       );
-      assert.doesNotMatch(text, /"title"|"message"/);
+      assert.doesNotMatch(text, /"title"/);
+      if (actor.role !== "ADMIN") assert.doesNotMatch(text, /"message"/);
       return {
         rows: visible
           .sort(
@@ -416,7 +420,7 @@ function mockPostgres() {
             Number(params[3] ?? 0),
             Number(params[3] ?? 0) + Number(params[2]),
           )
-          .map(({ id, createdAt, readAt, key }) => [
+          .map(({ id, createdAt, readAt, key, message }) => [
             id,
             key.startsWith("diet-plan-published:")
               ? "DIET_PLAN_UPDATE"
@@ -424,6 +428,10 @@ function mockPostgres() {
             createdAt,
             readAt,
             key,
+            actor.role === "ADMIN" &&
+            key.startsWith("dms-app:USER_FIRST_LOGIN:")
+              ? message
+              : null,
           ]),
       };
     }
@@ -436,7 +444,9 @@ function mockPostgres() {
         (row) =>
           row.userId === params[0] &&
           row.status === params[1] &&
-          !row.dismissedAt,
+          !row.dismissedAt &&
+          (!text.includes("not coalesce(starts_with") ||
+            !row.key.startsWith("dms-app:USER_FIRST_LOGIN:")),
       );
       if (params.length === 2) {
         assert.match(text, /set "read_at" = now\(\).*"read_at" is null/);
@@ -531,7 +541,12 @@ beforeEach(async () => {
   });
   listGroups.mock.mockImplementation(async ({ input }) => ({
     Groups: [
-      { GroupName: people.find(({ id }) => id === input.Username)?.role },
+      {
+        GroupName:
+          input.Username === actor.id
+            ? actor.role
+            : people.find(({ id }) => id === input.Username)?.role,
+      },
     ],
   }));
   mockPostgres();
@@ -1123,4 +1138,44 @@ test("dismissed report notifications stay hidden and preserve their original ded
     inbox: { page: 1, items: [], hasNext: false },
   });
   assert.doesNotMatch(await renderNotificationInbox(), /Your report is ready/);
+});
+
+test("admin-only onboarding notices disappear on demotion and cannot be read or dismissed", async () => {
+  const notice: NoticeRow = {
+    id: uuid(890),
+    userId: patientA.id,
+    key: `dms-app:USER_FIRST_LOGIN:${uuid(891)}:${patientA.id}`,
+    status: "SENT",
+    createdAt: version,
+    readAt: null,
+    message:
+      "<b>Synthetic patient</b> (Patient) completed their first sign-in.",
+  };
+  storage.notices.push(notice);
+  const request = new Request("https://dms.example/api/notifications?page=1");
+  await signIn({ ...patientA, role: "ADMIN" });
+  const before = await (await getNotificationFeed(request)).json();
+  assert.equal(before.unreadCount, 1);
+  assert.equal(before.items[0].message, notice.message);
+  assert.match(
+    await renderNotificationInbox(),
+    /&lt;b&gt;Synthetic patient&lt;\/b&gt;/,
+  );
+
+  await signIn(patientA);
+  const after = await (await getNotificationFeed(request)).json();
+  assert.equal(after.unreadCount, 0);
+  assert.deepEqual(after.items, []);
+  assert.deepEqual(after.inbox.items, []);
+  assert.equal(
+    await changeNotification({ type: "read", id: notice.id }),
+    false,
+  );
+  assert.equal(
+    await changeNotification({ type: "dismiss", id: notice.id }),
+    false,
+  );
+  assert.equal(await changeNotification({ type: "read-all" }), true);
+  assert.equal(notice.readAt, null);
+  assert.equal(notice.dismissedAt, undefined);
 });

@@ -30,6 +30,8 @@ Migration 0010 adds the two asynchronous profile photo tables. The owner migrati
 
 ## Elastic Beanstalk source bundle
 
+The optional in-app notification release uses a dedicated SNS topic and an IAM-authorized route on the existing HTTP API. See the [notification flags, packaging, and owner rollout](docs/deployment/in-app-notifications.md).
+
 Run `npm.cmd run build:aws` in Windows PowerShell with Docker Desktop running. The default build produces one application ZIP and a SHA-256 file. Follow the [standard Elastic Beanstalk deployment guide](docs/deployment/eb-standard.md).
 
 For `Dms-app-env`, the [persistent HTTPS runbook](docs/deployment/eb-standard-https.md) covers certificate generation, Secrets Manager, client trust, and renewal.

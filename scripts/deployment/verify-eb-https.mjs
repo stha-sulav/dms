@@ -24,6 +24,7 @@ const installHttps = ["/usr/bin/python3", "-I", "-B", ".platform/aws-isolation/i
 const configure = "/etc/dms-eb-https/configure";
 const protectedProxy = "/etc/dms-aws-isolation/proxy";
 const nginxConfigPath = `${protectedProxy}/nginx.conf`;
+const nginxPidPath = "/run/dms-nginx/nginx.pid";
 const proxyBuffers = [
   "proxy_buffer_size 32k;",
   "proxy_buffers 8 32k;",
@@ -48,6 +49,33 @@ function run(command, ...args) {
 
 function nginx(...args) {
   run("nginx", "-c", nginxConfigPath, ...args);
+}
+
+function nginxWorkers() {
+  const master = readFileSync(nginxPidPath, "utf8").trim();
+  assert.match(master, /^[1-9][0-9]*$/);
+  const workers = readdirSync("/proc").filter((pid) => {
+    if (!/^[1-9][0-9]*$/.test(pid)) return false;
+    try {
+      const status = readFileSync(`/proc/${pid}/status`, "utf8");
+      return status.match(/^PPid:[ \t]+(\d+)$/m)?.[1] === master;
+    } catch (error) {
+      if (error.code === "ENOENT" || error.code === "ESRCH") return false;
+      throw error;
+    }
+  });
+  assert.ok(workers.length > 0, "Expected the pre-reload Nginx worker PIDs");
+  return workers;
+}
+
+async function waitForPreviousNginxWorkers(workers) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const remaining = workers.filter((pid) => statSync(`/proc/${pid}`, { throwIfNoEntry: false }));
+    if (remaining.length === 0) return;
+    assert.ok(Date.now() < deadline, `Pre-reload Nginx workers did not exit: ${remaining.join(", ")}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
 }
 
 function verifyPlatformFiles(directory) {
@@ -254,6 +282,7 @@ try {
     { mode: 0o755 },
   );
   writeFileSync(fixtureConfigure, readFileSync(configure, "utf8").replace("/usr/bin/systemctl", stub), { mode: 0o755 });
+  const previousWorkers = nginxWorkers();
   run(fixtureConfigure, "reload");
   const nginxConfig = execFileSync("nginx", ["-c", nginxConfigPath, "-T"], { encoding: "utf8" });
   const bufferDirectives = nginxConfig.match(
@@ -266,7 +295,8 @@ try {
   );
   assert.match(nginxConfig, /^[ \t]*proxy_buffering[ \t]+off;/m);
 
-  // A successful master signal precedes the new workers binding the TLS port.
+  // New TLS workers can answer while the old workers still accept HTTP in fallback mode.
+  await waitForPreviousNginxWorkers(previousWorkers);
   let secure;
   for (let attempt = 0; attempt < 50; attempt += 1) {
     try {
@@ -306,7 +336,7 @@ try {
   nginx("-s", "quit");
   for (
     let attempt = 0;
-    statSync("/run/dms-nginx/nginx.pid", { throwIfNoEntry: false });
+    statSync(nginxPidPath, { throwIfNoEntry: false });
     attempt += 1
   ) {
     assert.ok(attempt < 50, "Nginx did not stop");
@@ -317,7 +347,7 @@ try {
   assert.equal((await request("/api/health")).status, 200);
 } finally {
   upstream.close();
-  if (statSync("/run/dms-nginx/nginx.pid", { throwIfNoEntry: false }))
+  if (statSync(nginxPidPath, { throwIfNoEntry: false }))
     nginx("-s", "quit");
 }
 console.log(

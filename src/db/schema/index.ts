@@ -8,6 +8,7 @@ export * from "./glucose-readings";
 export * from "./meal-logs";
 export * from "./medical-notes";
 export * from "./medication-logs";
+export * from "./notification-outbox";
 export * from "./notifications";
 export * from "./patient-profiles";
 export * from "./prescriptions";

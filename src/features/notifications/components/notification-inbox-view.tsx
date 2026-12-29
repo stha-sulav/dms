@@ -10,6 +10,7 @@ import type { NotificationPage } from "../notification-feed";
 import { notificationsPath } from "../notifications-path";
 import { NotificationActionForm } from "./mark-notification-read-form";
 import { useNotificationFeed } from "./notification-feed-provider";
+import { NotificationIcon } from "./notification-icon";
 
 export function NotificationInboxView({
   initialPage,
@@ -77,12 +78,13 @@ export function NotificationInboxView({
       ) : (
         <ul className="space-y-3">
           {inbox.items.map(
-            ({ id, title, message, href, createdAt, unread }) => (
+            ({ id, title, message, href, createdAt, unread, icon }) => (
               <li
                 key={id}
                 className={`rounded-xl border bg-card p-4 sm:p-6 ${unread ? "border-s-primary border-s-4" : ""}`}
               >
                 <div className="flex flex-wrap items-center gap-2">
+                  {icon && <NotificationIcon icon={icon} />}
                   <h2 className="text-dms-card-heading">{title}</h2>
                   {unread && <Badge variant="secondary">Unread</Badge>}
                 </div>

@@ -71,6 +71,13 @@
       "when": 1798105607138,
       "tag": "0010_profile_photo_uploads",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798545600000,
+      "tag": "0011_notification_outbox",
+      "breakpoints": true
     }
   ]
 }

@@ -8,6 +8,8 @@ import {
 } from "@/db/schema/care-assignments";
 import { patientProfiles } from "@/db/schema/patient-profiles";
 import { users } from "@/db/schema/users";
+import { recordAssignmentNotification } from "@/features/notifications/server/notification-capture";
+import { wakeNotificationDispatcher } from "@/features/notifications/server/notification-dispatcher";
 import type {
   AssignmentId,
   CareScope,
@@ -168,15 +170,27 @@ function postgresFailure(error: unknown): {
 }
 
 async function mutate(
-  execute: (tx: Transaction, markWrite: () => void) => Promise<MutationResult>,
+  execute: (
+    tx: Transaction,
+    markWrite: () => void,
+    markNotification: () => void,
+  ) => Promise<MutationResult>,
 ): Promise<MutationResult> {
   let wrote = false;
+  let notificationInserted = false;
+  let result: MutationResult;
   try {
     const { db } = await import("@/db");
-    return await db.transaction((tx) =>
-      execute(tx, () => {
-        wrote = true;
-      }),
+    result = await db.transaction((tx) =>
+      execute(
+        tx,
+        () => {
+          wrote = true;
+        },
+        () => {
+          notificationInserted = true;
+        },
+      ),
     );
   } catch (error) {
     const { code, constraint } = postgresFailure(error);
@@ -188,6 +202,8 @@ async function mutate(
       (typeof code === "string" && /^23[0-9A-Z]{3}$/.test(code));
     return { status: wrote && !rolledBack ? "unconfirmed" : "unavailable" };
   }
+  if (notificationInserted) wakeNotificationDispatcher();
+  return result;
 }
 
 export function insertPendingAssignment(
@@ -216,7 +232,7 @@ export function activatePendingAssignment(
   parties: AssignmentParties,
   careScope: CareScope,
 ) {
-  return mutate(async (tx, markWrite) => {
+  return mutate(async (tx, markWrite, markNotification) => {
     if (!(await lockMatchingParties(tx, parties))) return { status: "stale" };
     markWrite();
     const [assignment] = await tx
@@ -233,7 +249,10 @@ export function activatePendingAssignment(
         ),
       )
       .returning();
-    return assignment ? { status: "success", assignment } : { status: "stale" };
+    if (!assignment) return { status: "stale" };
+    if (await recordAssignmentNotification(tx, assignment, "activated"))
+      markNotification();
+    return { status: "success", assignment };
   });
 }
 
@@ -241,7 +260,7 @@ export function revokeCurrentAssignment(
   id: AssignmentId,
   expectedStatus: CurrentAssignmentStatus,
 ) {
-  return mutate(async (tx, markWrite) => {
+  return mutate(async (tx, markWrite, markNotification) => {
     markWrite();
     const [assignment] = await tx
       .update(careAssignments)
@@ -257,7 +276,14 @@ export function revokeCurrentAssignment(
         ),
       )
       .returning();
-    if (assignment) return { status: "success", assignment };
+    if (assignment) {
+      if (
+        expectedStatus === "ACTIVE" &&
+        (await recordAssignmentNotification(tx, assignment, "revoked"))
+      )
+        markNotification();
+      return { status: "success", assignment };
+    }
     const [current] = await tx
       .select()
       .from(careAssignments)

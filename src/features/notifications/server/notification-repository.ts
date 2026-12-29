@@ -2,6 +2,7 @@ import "server-only";
 
 import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
 import { notifications } from "@/db/schema/notifications";
+import type { ApplicationRole } from "@/features/authorization/role-policy";
 import {
   getPermissionAccess,
   requirePermission,
@@ -13,11 +14,14 @@ const PAGE_SIZE = 20;
 const PREVIEW_SIZE = 5;
 const permission = "notifications:access-own";
 
-function visibleTo(recipientId: string) {
+function visibleTo(recipientId: string, role: ApplicationRole) {
   return and(
     eq(notifications.userId, recipientId),
     eq(notifications.status, "SENT"),
     isNull(notifications.dismissedAt),
+    role === "ADMIN"
+      ? undefined
+      : sql`not coalesce(starts_with(${notifications.deduplicationKey}, 'dms-app:USER_FIRST_LOGIN:'), false)`,
   );
 }
 
@@ -26,6 +30,7 @@ type Database = typeof import("@/db").db;
 function readVisible(
   db: Pick<Database, "select">,
   recipientId: string,
+  role: ApplicationRole,
   limit: number,
   offset: number,
 ) {
@@ -36,21 +41,31 @@ function readVisible(
       createdAt: notifications.createdAt,
       readAt: notifications.readAt,
       deduplicationKey: notifications.deduplicationKey,
+      onboardingMessage:
+        role === "ADMIN"
+          ? sql<string | null>`
+        case when ${notifications.type} = 'SYSTEM'
+          and starts_with(${notifications.deduplicationKey}, 'dms-app:USER_FIRST_LOGIN:')
+          then ${notifications.message} end
+      `
+          : sql<null>`null`,
     })
     .from(notifications)
-    .where(visibleTo(recipientId))
+    .where(visibleTo(recipientId, role))
     .orderBy(desc(notifications.createdAt), desc(notifications.id))
     .limit(limit)
     .offset(offset);
 }
 
 function toItems(rows: Awaited<ReturnType<typeof readVisible>>) {
-  return rows.map(({ id, type, createdAt, readAt, deduplicationKey }) => ({
-    id,
-    ...notificationPreview(type, deduplicationKey),
-    createdAt: createdAt.toISOString(),
-    unread: readAt === null,
-  }));
+  return rows.map(
+    ({ id, type, createdAt, readAt, deduplicationKey, onboardingMessage }) => ({
+      id,
+      ...notificationPreview(type, deduplicationKey, onboardingMessage),
+      createdAt: createdAt.toISOString(),
+      unread: readAt === null,
+    }),
+  );
 }
 
 function toPage(rows: Awaited<ReturnType<typeof readVisible>>, page: number) {
@@ -68,6 +83,7 @@ export async function readMyNotifications(page: number) {
   const rows = await readVisible(
     db,
     access.user.id,
+    access.role,
     PAGE_SIZE + 1,
     (page - 1) * PAGE_SIZE,
   );
@@ -87,10 +103,16 @@ export async function readMyNotificationFeed(page?: number) {
       const [{ unreadCount }] = await tx
         .select({ unreadCount: count() })
         .from(notifications)
-        .where(and(visibleTo(recipientId), isNull(notifications.readAt)));
+        .where(
+          and(
+            visibleTo(recipientId, access.role),
+            isNull(notifications.readAt),
+          ),
+        );
       const rows = await readVisible(
         tx,
         recipientId,
+        access.role,
         page === 1 ? PAGE_SIZE + 1 : PREVIEW_SIZE,
         0,
       );
@@ -99,6 +121,7 @@ export async function readMyNotificationFeed(page?: number) {
           ? await readVisible(
               tx,
               recipientId,
+              access.role,
               PAGE_SIZE + 1,
               (page - 1) * PAGE_SIZE,
             )
@@ -119,7 +142,7 @@ export async function readMyNotificationFeed(page?: number) {
 export async function updateMyNotifications(change: NotificationChange) {
   const recipient = await requirePermission(permission);
   const { db } = await import("@/db");
-  const visible = visibleTo(recipient.id);
+  const visible = visibleTo(recipient.id, recipient.role);
   if (change.type === "read-all") {
     await db
       .update(notifications)

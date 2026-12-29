@@ -3,12 +3,13 @@ import "server-only";
 import { and, eq, sql } from "drizzle-orm";
 import type { db } from "@/db";
 import { type User, users } from "@/db/schema/users";
+import { onboardingCutover } from "@/features/notifications/server/notification-capture";
 import { ensurePatientProfile } from "@/features/patients/server/patient-profile-repository";
 
 export type ApplicationUser = Pick<
   User,
   "id" | "cognitoSub" | "fullName" | "timezone" | "photoObjectKey"
->;
+> & { notificationOnboardingCutover?: Date | null };
 
 const userColumns = {
   id: users.id,
@@ -20,7 +21,12 @@ const userColumns = {
 
 function selectBySubject(connection: Pick<typeof db, "select">, sub: string) {
   return connection
-    .select(userColumns)
+    .select({
+      ...userColumns,
+      ...(onboardingCutover() && {
+        notificationOnboardingCutover: users.notificationOnboardingCutover,
+      }),
+    })
     .from(users)
     .where(eq(users.cognitoSub, sub));
 }
@@ -86,6 +92,7 @@ export interface UserSynchronizationQueries {
     cognitoSub: string;
     fullName: string;
     timezone?: string;
+    notificationOnboardingCutover?: Date;
   }): Promise<ApplicationUser | undefined>;
   ensurePatientProfile(userId: string): Promise<void>;
 }
@@ -106,7 +113,13 @@ export async function withUserSynchronization<T>(
             .insert(users)
             .values(identity)
             .onConflictDoNothing({ target: users.cognitoSub })
-            .returning(userColumns);
+            .returning({
+              ...userColumns,
+              ...(identity.notificationOnboardingCutover && {
+                notificationOnboardingCutover:
+                  users.notificationOnboardingCutover,
+              }),
+            });
           return user;
         },
         ensurePatientProfile: (userId) => ensurePatientProfile(tx, userId),

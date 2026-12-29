@@ -231,6 +231,66 @@ test("revocation loses safely to an opposing status update", async () => {
   });
 });
 
+test("active assignment events are recorded inside the mutation and roll back on enqueue failure", async (t) => {
+  const previous = process.env.DMS_NOTIFICATION_ASSIGNMENTS_ENABLED;
+  process.env.DMS_NOTIFICATION_ASSIGNMENTS_ENABLED = "true";
+  t.after(() => {
+    if (previous === undefined)
+      delete process.env.DMS_NOTIFICATION_ASSIGNMENTS_ENABLED;
+    else process.env.DMS_NOTIFICATION_ASSIGNMENTS_ENABLED = previous;
+  });
+  const events: unknown[][] = [];
+  let fail = false;
+  let transaction = false;
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text === "begin") transaction = true;
+    if (text === "commit" || text === "rollback") transaction = false;
+    if (transactionCommand(text)) return { rows: [] };
+    if (text.endsWith("for share"))
+      return { rows: [[parties.patientProfileId]] };
+    if (text.trimStart().startsWith("INSERT INTO public.notification_outbox")) {
+      assert.equal(transaction, true);
+      assert.match(
+        text,
+        /ON CONFLICT \(event_type, assignment_id\) DO NOTHING/,
+      );
+      if (fail)
+        throw Object.assign(new Error("outbox constraint"), { code: "23514" });
+      events.push(params);
+      return { rows: [] };
+    }
+    if (text.startsWith("update"))
+      return {
+        rows: [
+          params[0] === "ACTIVE"
+            ? row("ACTIVE")
+            : row("REVOKED", "MEDICAL", revokedAt),
+        ],
+      };
+    assert.fail("Unexpected database query");
+  });
+  assert.equal(
+    (await activatePendingAssignment(id, parties, "MEDICAL")).status,
+    "success",
+  );
+  assert.equal(
+    (await revokeCurrentAssignment(id, "PENDING")).status,
+    "success",
+  );
+  assert.equal((await revokeCurrentAssignment(id, "ACTIVE")).status, "success");
+  assert.deepEqual(events, [
+    ["PATIENT_DOCTOR_ASSIGNED", id],
+    ["PATIENT_DOCTOR_ASSIGNMENT_REVOKED", id],
+  ]);
+  fail = true;
+  assert.equal(
+    (await activatePendingAssignment(id, parties, "MEDICAL")).status,
+    "unavailable",
+  );
+  assert.equal(queryUsers.mock.calls.at(-1)?.arguments[0].text, "rollback");
+  assert.equal(transaction, false);
+});
+
 test("known pre-write failure is unavailable and loss of commit confirmation is unconfirmed", async () => {
   let commitAttempt = false;
   queryUsers.mock.mockImplementationOnce(async () => {
@@ -253,4 +313,77 @@ test("known pre-write failure is unavailable and loss of commit confirmation is 
     status: "unconfirmed",
   });
   assert.equal(commitAttempt, true);
+});
+
+test("assignment activation and revocation wake only after a committed outbox insert", async (t) => {
+  const flagNames = [
+    "DMS_NOTIFICATION_ASSIGNMENTS_ENABLED",
+    "DMS_NOTIFICATION_DISPATCH_ENABLED",
+  ] as const;
+  for (const name of flagNames) {
+    const previous = process.env[name];
+    process.env[name] = "true";
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  const wake = t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  let commit = Promise.withResolvers<void>();
+  let reachedCommit = Promise.withResolvers<void>();
+  let inserted = true;
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (text === "commit") {
+      reachedCommit.resolve();
+      await commit.promise;
+      return { rows: [] };
+    }
+    if (transactionCommand(text)) return { rows: [] };
+    if (text.endsWith("for share"))
+      return { rows: [[parties.patientProfileId]] };
+    if (text.includes("INSERT INTO public.notification_outbox"))
+      return { rows: [], rowCount: Number(inserted) };
+    return { rows: [row(params[0] as string)] };
+  });
+
+  for (const mutate of [
+    () => activatePendingAssignment(id, parties, "MEDICAL"),
+    () => revokeCurrentAssignment(id, "ACTIVE"),
+  ]) {
+    const result = mutate();
+    await reachedCommit.promise;
+    const previousWakes = wake.mock.callCount();
+    commit.resolve();
+    assert.equal((await result).status, "success");
+    assert.equal(wake.mock.callCount(), previousWakes + 1);
+    assert.equal(wake.mock.calls.at(-1)?.arguments[1], 0);
+    // Run the fake timer with dispatch disabled to reset the shared worker.
+    process.env.DMS_NOTIFICATION_DISPATCH_ENABLED = "false";
+    const callback = wake.mock.calls.at(-1)?.arguments[0];
+    assert.equal(typeof callback, "function");
+    if (typeof callback === "function") callback();
+    process.env.DMS_NOTIFICATION_DISPATCH_ENABLED = "true";
+    commit = Promise.withResolvers<void>();
+    reachedCommit = Promise.withResolvers<void>();
+  }
+  assert.equal(wake.mock.callCount(), 2);
+
+  const rolledBack = activatePendingAssignment(id, parties, "MEDICAL");
+  await reachedCommit.promise;
+  commit.reject(
+    Object.assign(new Error("Synthetic rollback"), { code: "40001" }),
+  );
+  assert.equal((await rolledBack).status, "unavailable");
+  assert.equal(queryUsers.mock.calls.at(-1)?.arguments[0].text, "rollback");
+  assert.equal(wake.mock.callCount(), 2);
+
+  inserted = false;
+  commit = Promise.withResolvers<void>();
+  commit.resolve();
+  assert.equal((await revokeCurrentAssignment(id, "ACTIVE")).status, "success");
+  assert.equal(
+    wake.mock.callCount(),
+    2,
+    "A duplicate insert does not wake the worker",
+  );
 });

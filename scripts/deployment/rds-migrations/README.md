@@ -21,16 +21,16 @@ npm ci --omit=dev
 npm run db:preflight
 ```
 
-Review preflight before applying migrations. The Task 2 upgrade must show 16 application tables, nine compatible ledger entries, a matching 0009 catalog and exactly `0010_profile_photo_uploads` pending. Stop if any count, hash, timestamp, catalog or privilege differs. A fresh installation is a separate operation with ten pending migrations. The package fetches `/dms/production/database-url` through the instance role and keeps it in process memory. A URL can omit `sslmode` or set it to `verify-full`. The runner enforces the supplied CA and hostname in either case.
+For notification rollout, preflight must show 18 application tables, ten compatible ledger entries and only `0011_notification_outbox` pending. The SQL additionally requires the existing nullable `notifications.dismissed_at` column. If the target is earlier than 0010, use the verified prior package and its original runbook first. Stop if catalog, history or access differs. The package fetches `/dms/production/database-url` through the instance role and keeps it in process memory. The runner verifies the supplied CA and hostname.
 
 ```bash
 npm run db:migrate
 npm run db:verify
 ```
 
-Verification expects ten migration records and the full 18-table catalog. The migrator checks the starting catalog under the session advisory lock and checks the resulting catalog after Drizzle commits. Keep other migration tools and manual schema changes outside the migration window. Capture an owner-verified snapshot and point-in-time recovery marker before applying 0010.
+Verification expects eleven migration records and 19 application tables. The migrator checks the starting catalog under the existing advisory lock and checks the resulting catalog after Drizzle commits. Capture an owner-verified snapshot and point-in-time recovery marker before applying 0011.
 
-If the command fails or loses its connection, keep photo flags off and run preflight again. A matching 0009 baseline with exactly 0010 pending permits a retry after the cause is resolved. Ten entries and a matching 0010 baseline indicate the commit completed. Run `db:verify` and review the output before advancing. A catalog or ledger mismatch requires owner investigation. Preserve the evidence and use the approved snapshot recovery process with a separate instance if needed. Never edit the ledger or drop photo tables as an application rollback step.
+If the command fails or loses its connection, keep notification flags off and run preflight again. A matching 0010 baseline with exactly 0011 pending permits a retry after the cause is resolved. Eleven matching entries indicate the commit completed. Run `db:verify` before advancing. Resolve catalog or ledger mismatches with the owner. Application rollback retains both the outbox and the ledger.
 
 ## Instance role permissions
 
@@ -38,4 +38,4 @@ If the command fails or loses its connection, keep photo flags off and run prefl
 - `kms:Decrypt` on the customer-managed key if the parameter uses one. Its key policy must permit the role. The AWS-managed `aws/ssm` key does not require a separate grant. [AWS Parameter Store permissions](https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-how-to-retrieve.html)
 - If the owner stages the ZIP and checksum in `dms-app-storage`, the downloading principal needs `s3:GetObject` for those exact object keys. A customer-managed S3 encryption key also requires `kms:Decrypt`. [S3 GetObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
 
-The PostgreSQL role needs `CONNECT`, database `CREATE`, `USAGE` and `CREATE` on the relevant schemas, `USAGE` on PL/pgSQL, and ownership of tables that pending migrations alter. A pre-existing Drizzle ledger also requires read and insert access and sequence usage. For 0010 the role needs `REFERENCES` on `public.users.id`. If the web uses a dedicated role, grant it `SELECT`, `INSERT` and `UPDATE` on the two photo tables and verify the existing access required to lock the owning `users` row.
+The existing migration principal needs the usual ledger access and ownership of `public.users`, plus `REFERENCES` on `public.users.id` and `public.care_assignments.id`. See the [notification rollout](../../../docs/deployment/in-app-notifications.md) for the web and handler database privileges.

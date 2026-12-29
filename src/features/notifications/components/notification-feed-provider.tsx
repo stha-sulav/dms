@@ -110,7 +110,7 @@ export function NotificationFeedProvider({
   const refresh = useCallback(() => poll.current?.refresh(), []);
   const watchInbox = useCallback((page: number) => {
     inboxPage.current = page;
-    poll.current?.refreshAfterActive();
+    poll.current?.refresh();
     return () => {
       if (inboxPage.current === page) inboxPage.current = undefined;
     };
@@ -121,7 +121,7 @@ export function NotificationFeedProvider({
     setIsChanging(true);
     try {
       const updated = await changeNotification(input);
-      if (updated) poll.current?.refreshAfterActive();
+      if (updated) poll.current?.refresh();
       return updated;
     } catch {
       return false;

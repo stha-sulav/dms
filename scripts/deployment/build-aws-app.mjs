@@ -133,6 +133,7 @@ function prepareContext(context, protectedRelease) {
   directory(join(root, "aws"));
   const task2Sources = [
     "task2-shared/assertions.mjs",
+    "task2-shared/notification-events.mjs",
     "task2-shared/endpoint.mjs",
     "task2-shared/object-existence.mjs",
     "task2-shared/photo-image.mjs",

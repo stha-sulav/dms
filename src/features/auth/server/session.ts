@@ -2,12 +2,14 @@ import "server-only";
 
 import { io } from "next/cache";
 import { cookies } from "next/headers";
+import { after } from "next/server";
 import { cache } from "react";
 import { professionalProvisioningEnabled } from "@/features/admin-users/server/professional-provisioning";
 import {
   getDashboardPath,
   hasPermission,
 } from "@/features/authorization/role-policy";
+import { completeNotificationOnboarding } from "@/features/notifications/server/notification-capture";
 import { synchronizeCognitoName } from "@/features/users/server/cognito-name-projection";
 import { readCognitoProfile } from "@/features/users/server/cognito-profile";
 import {
@@ -103,9 +105,9 @@ async function inspectSession(
           if (enabled.status !== "enabled")
             return { status: "denied" } as const;
         }
-        return authorized.status === "authenticated"
-          ? { ...authorized, accessToken: access, verified }
-          : authorized;
+        if (authorized.status !== "authenticated") return authorized;
+        scheduleNotificationOnboarding(authorized, verified.username);
+        return { ...authorized, accessToken: access, verified };
       }
       case "expired":
         break;
@@ -191,6 +193,31 @@ async function authorizeSession(
 type Session =
   | Awaited<ReturnType<typeof authorizeSession>>
   | { status: "renewable" | "signed-out" | "unavailable" };
+
+function scheduleNotificationOnboarding(
+  account: Extract<Session, { status: "authenticated" }>,
+  username: string,
+) {
+  const cutover = account.user.notificationOnboardingCutover;
+  if (!cutover || account.role === "ADMIN" || !account.identity.emailVerified)
+    return;
+  try {
+    const occurredAt = new Date();
+    after(() =>
+      completeNotificationOnboarding({
+        userId: account.user.id,
+        sub: account.identity.sub,
+        name: account.user.fullName,
+        role: account.role,
+        username,
+        cutover,
+        occurredAt,
+      }),
+    );
+  } catch {
+    console.warn("Notification onboarding capture deferred");
+  }
+}
 
 export const getSession = cache(async (): Promise<Session> => {
   const session = await inspectSession(await cookies());
@@ -385,8 +412,10 @@ async function completeSignIn(
     return { status: "unsupported-role" } as const;
   }
   try {
-    if (setSessionCookies(store, tokens, verified, refreshExpiresAt, key))
+    if (setSessionCookies(store, tokens, verified, refreshExpiresAt, key)) {
+      scheduleNotificationOnboarding(account, verified.username);
       return { status: "authenticated", dashboardPath } as const;
+    }
   } catch {
     // If a write failed partway through, clear the partially written session.
     try {

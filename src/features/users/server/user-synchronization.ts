@@ -3,6 +3,7 @@ import "server-only";
 import { DrizzleQueryError } from "drizzle-orm";
 import { emailSchema } from "@/features/auth/schemas/email-schema";
 import type { ApplicationRole } from "@/features/authorization/role-policy";
+import { onboardingCutover } from "@/features/notifications/server/notification-capture";
 import type { AuthenticatedIdentity } from "@/server/auth/cognito-tokens";
 import { validNamedTimezone } from "@/shared/lib/patient-date-time";
 import {
@@ -103,6 +104,7 @@ export async function synchronizeUser(
   const sub = identity.sub.toLowerCase();
   const fullName = identity.name?.trim();
   const timezone = validNamedTimezone(browserTimezone);
+  const cutover = onboardingCutover(role);
 
   for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt++) {
     try {
@@ -120,6 +122,7 @@ export async function synchronizeUser(
             cognitoSub: sub,
             fullName,
             ...(timezone ? { timezone } : {}),
+            ...(cutover && { notificationOnboardingCutover: cutover }),
           });
           return created ? provisionProfile(queries, created, role) : "retry";
         },
