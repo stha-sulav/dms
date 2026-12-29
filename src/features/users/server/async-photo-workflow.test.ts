@@ -3,7 +3,10 @@ import { generateKeyPairSync } from "node:crypto";
 import { beforeEach, test } from "node:test";
 import sharp from "sharp";
 import { asyncPhotoWritesEnabled } from "@/server/aws/task2-api";
-import { photoKeys } from "../../../../aws/task2-shared/photo-image.mjs";
+import {
+  photoKeys,
+  photoUploadHeaders,
+} from "../../../../aws/task2-shared/photo-image.mjs";
 import {
   promotePhoto,
   readActivePhoto,
@@ -14,6 +17,7 @@ import {
 } from "./async-photo-repository";
 import {
   asyncPhotoDisplay,
+  authorizeAsyncPhoto,
   checkAsyncPhoto,
   startAsyncPhoto,
 } from "./async-photo-workflow";
@@ -257,6 +261,8 @@ test("Account recovery verifies an ambiguous upload and preserves active reads d
   });
   let uncertain = true;
   let mismatch = false;
+  let directResult: "processing" | "verified" | "failed" = "processing";
+  const directUploads = new Set();
   const reconcileFailures = [404, 503];
   const requests: string[] = [];
   t.mock.method(
@@ -267,6 +273,34 @@ test("Account recovery verifies an ambiguous upload and preserves active reads d
       requests.push(path);
       const input = JSON.parse(String(init?.body));
       if (path === "/photo-uploads/stage") {
+        if (input.contentLength) {
+          assert.equal(input.contentLength, 5 * 1024 * 1024);
+          assert.equal(input.bytesBase64, undefined);
+          directUploads.add(input.uploadId);
+          const key = photoKeys(user, input.uploadId, input.format).original;
+          const url = new URL(
+            `https://dms-app-storage.s3.us-east-1.amazonaws.com/${key}`,
+          );
+          url.searchParams.set("X-Amz-Expires", "120");
+          url.searchParams.set("X-Amz-Signature", "fixture");
+          const headers = photoUploadHeaders(
+            input.format,
+            input.sha256,
+            input.contentLength,
+          );
+          url.searchParams.set(
+            "X-Amz-SignedHeaders",
+            ["host", "content-length", ...Object.keys(headers)]
+              .sort()
+              .join(";"),
+          );
+          return Response.json({
+            url: url.href,
+            expiresAt: new Date(Date.now() + 120_000).toISOString(),
+          });
+        }
+        if (directUploads.has(input.uploadId))
+          return Response.json({ sourceETag, sourceVersion });
         if (uncertain) {
           assert.equal(input.bytesBase64, image.toString("base64"));
           uncertain = false;
@@ -279,10 +313,13 @@ test("Account recovery verifies an ambiguous upload and preserves active reads d
         }
         return Response.json({ sourceETag, sourceVersion }, { status: 201 });
       }
-      if (path === "/photo-uploads/check")
+      if (path === "/photo-uploads/check") {
+        if (directUploads.has(input.uploadId))
+          return Response.json({ state: directResult });
         return mismatch
           ? new Response(null, { status: 409 })
           : Response.json({ state: "verified" });
+      }
       assert.equal(path, "/profile-photos/read");
       const resized = photoKeys(user, input.uploadId, "jpg").resized;
       return Response.json({
@@ -313,11 +350,65 @@ test("Account recovery verifies an ambiguous upload and preserves active reads d
   assert.equal((await checkAsyncPhoto(user, subject)).status, "error");
   assert.equal((await readActivePhoto(user))?.id, active.id);
 
+  const selection = {
+    contentType: "image/jpeg",
+    contentLength: 5 * 1024 * 1024,
+    sha256: "1".repeat(64),
+  };
+  assert.equal(
+    (
+      await authorizeAsyncPhoto(user, subject, {
+        ...selection,
+        contentLength: selection.contentLength + 1,
+      })
+    ).status,
+    "error",
+  );
+  assert.equal(
+    (await authorizeAsyncPhoto(user, otherSubject, selection)).status,
+    "error",
+  );
+  const direct = await authorizeAsyncPhoto(user, subject, selection);
+  assert.equal(direct.status, "authorized");
+  if (direct.status !== "authorized") return;
+  const restored = (await readPhotoState(user))?.latest;
+  assert.equal(restored?.id, direct.pendingPhoto.id);
+  assert.equal(restored?.status, "STAGING");
+  assert.equal(
+    (await checkAsyncPhoto(user, subject, direct.pendingPhoto.id)).status,
+    "processing",
+  );
+  assert.equal((await readActivePhoto(user))?.id, active.id);
+  const latest = await authorizeAsyncPhoto(user, subject, selection);
+  assert.equal(latest.status, "authorized");
+  if (latest.status !== "authorized") return;
+  assert.equal(
+    (await checkAsyncPhoto(user, subject, direct.pendingPhoto.id)).status,
+    "error",
+  );
+  directResult = "failed";
+  assert.equal(
+    (await checkAsyncPhoto(user, subject, latest.pendingPhoto.id)).status,
+    "error",
+  );
+  assert.equal((await readPhotoState(user))?.latest?.status, "FAILED");
+  assert.equal((await readActivePhoto(user))?.id, active.id);
+  const successful = await authorizeAsyncPhoto(user, subject, selection);
+  assert.equal(successful.status, "authorized");
+  if (successful.status !== "authorized") return;
+  directResult = "verified";
+  assert.equal(
+    (await checkAsyncPhoto(user, subject, successful.pendingPhoto.id)).status,
+    "saved",
+  );
+
   process.env.TASK2_ASYNC_PHOTOS_ENABLED = "false";
   assert.equal(asyncPhotoWritesEnabled(), false);
   const display = await asyncPhotoDisplay(user);
   assert.ok(
-    display.override && display.hasPhoto && display.url?.includes(active.id),
+    display.override &&
+      display.hasPhoto &&
+      display.url?.includes(successful.pendingPhoto.id),
   );
   assert.equal((await accountPhotoDisplay(other, null)).override, false);
   assert.deepEqual(requests, [
@@ -326,6 +417,15 @@ test("Account recovery verifies an ambiguous upload and preserves active reads d
     "/photo-uploads/stage",
     "/photo-uploads/stage",
     "/photo-uploads/check",
+    "/photo-uploads/stage",
+    "/photo-uploads/check",
+    "/photo-uploads/stage",
+    "/photo-uploads/stage",
+    "/photo-uploads/check",
+    "/photo-uploads/stage",
+    "/photo-uploads/stage",
+    "/photo-uploads/check",
+    "/photo-uploads/stage",
     "/photo-uploads/stage",
     "/photo-uploads/check",
     "/profile-photos/read",

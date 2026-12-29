@@ -22,6 +22,7 @@ import {
   submitProfile,
 } from "@/features/users/server/profile-actions";
 import {
+  authorizeProfilePhoto,
   type ProfilePhotoState,
   submitProfilePhoto,
 } from "@/features/users/server/profile-photo-actions";
@@ -58,7 +59,8 @@ export async function AccountDetails() {
         return undefined;
       })
     : undefined;
-  const photoStatus = pendingPhoto?.latest?.status;
+  const latestPhoto = pendingPhoto?.latest;
+  const photoStatus = latestPhoto?.status;
   const pendingPhone = cognito
     ? await hasPendingPhoneChange(
         profileSubject,
@@ -114,13 +116,24 @@ export async function AccountDetails() {
                   ? photo.hasPhoto
                   : Boolean(cognito?.picture || photoKey)
               }
-              hasPendingPhoto={
-                photoStatus === "STAGING" || photoStatus === "PROCESSING"
+              pendingPhoto={
+                latestPhoto?.status === "STAGING" ||
+                latestPhoto?.status === "PROCESSING"
+                  ? {
+                      id: latestPhoto.id,
+                      expiresAt: latestPhoto.expiresAt.toISOString(),
+                    }
+                  : undefined
               }
               lastUploadFailed={
                 photoStatus === "FAILED" || photoStatus === "EXPIRED"
               }
               saveAction={savePhotoAction}
+              authorizeAction={
+                asyncPhotoWritesEnabled()
+                  ? authorizeProfilePhoto.bind(null, profileSubject)
+                  : undefined
+              }
             />
             <div className="min-w-0">
               <h2 className="text-dms-h2 tracking-tight wrap-anywhere">

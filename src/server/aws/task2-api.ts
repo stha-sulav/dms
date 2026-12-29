@@ -148,7 +148,7 @@ async function signedPost(
   return response.json();
 }
 
-export function checkedObjectUrl(value: string, key: string) {
+export function checkedObjectUrl(value: string, key: string, expiresIn = 60) {
   const url = new URL(value);
   if (
     url.origin !== "https://dms-app-storage.s3.us-east-1.amazonaws.com" ||
@@ -156,7 +156,7 @@ export function checkedObjectUrl(value: string, key: string) {
     url.password ||
     url.hash ||
     url.pathname !== `/${key}` ||
-    url.searchParams.get("X-Amz-Expires") !== "60" ||
+    url.searchParams.get("X-Amz-Expires") !== String(expiresIn) ||
     !url.searchParams.has("X-Amz-Signature")
   )
     throw new Task2ApiError(503);

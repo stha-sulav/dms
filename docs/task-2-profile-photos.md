@@ -1,28 +1,49 @@
-# Asynchronous profile photos
+﻿# Profile photo uploads and completion
 
-The current Account workflow keeps an unconfirmed original retryable until expiry and keeps the active photo until a replacement is verified. A bounded full-key S3 list can confirm absence after a HEAD denial. [Current Task 2 integration](task-2-approved-integration.md)
+## Application behavior
 
-## Audit and local changes
+Account accepts JPEG, PNG and WebP originals up to exactly 5,242,880 bytes when the existing asynchronous write flag is enabled. The browser hashes the selected file and sends its SHA-256, size and MIME type to an authenticated Account action. The action registers the latest upload UUID in the existing RDS tables and calls the existing `POST /photo-uploads/stage` route. The route still uses AWS_IAM and the owner-bound Ed25519 application assertion.
 
-| Area | Existing behavior | Local result |
-| --- | --- | --- |
-| Account upload | The signed-in Account action validates origin, session ownership, content and a 768 KiB limit. Sharp normalizes the photo to WebP at up to 512 × 512. The action writes a unique legacy key and conditionally replaces the PostgreSQL or Cognito active reference. | The Account form and synchronous flow still serve Task 1. [Account action](../src/features/users/server/profile-photo-actions.ts) |
-| Resize worker | The supplied S3 handler reads from `task2/originals/`, runs Sharp with a 20-megapixel limit, and writes a WebP at up to 256 × 256 under `task2/resized/`. This overlaps with the Account action's resize and encoding. The worker previously allowed overwrites of its outputs. | The handler now validates the owner's UUID path, detected image format and dimensions, and enforces a 768 KiB limit for owner-scoped uploads. It reads the event version where present and checks source ETags. The deterministic resized object is create-only and carries the source ETag and optional version. Flat demo filenames retain their output naming and prior 10 MiB limit. [Resize handler](../aws/dms-photo-resize/index.mjs) |
-| Active photo and delivery | PostgreSQL has one active `photo_object_key`. The Cognito mode uses a validated private picture reference. The avatar signer checks the legacy owner prefix and issues a 60-second URL. | The existing private delivery and default avatar remain available. Account has no pending upload record or asynchronous promotion path. [Photo display](../src/features/users/server/profile-photo-display.ts) |
+Photo Operations returns a two-minute presigned S3 PUT for the exact UUID-scoped original. The signature covers the object path, Content-Length, Content-Type, SHA-256 checksum, matching metadata, Cache-Control and `If-None-Match: *`. A raw File body gives Fetch the length to send in Content-Length. S3 validates the checksum against the received bytes and rejects uploads to an existing object. The old Base64 branch retains its 768 KiB limit for older application versions. [Fetch HTTP-network-or-cache algorithm](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch) · [S3 PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html)
 
-The worker ignores events outside `task2/originals/`, including output events. On a create-only write conflict for an owner-scoped key, it leaves the existing object in place. Each upload has a distinct output key, so out-of-order completion cannot overwrite the other upload's output. Choosing the active photo remains an application responsibility.
+Photo Operations checks the exact original's length, MIME type, ETag, optional version and S3-reported checksum before recording source metadata. The worker checks the content and SHA-256, applies EXIF orientation, and fits the first image inside 512 × 512 WebP without enlarging it. The profile worker permits 20 million decoded pixels and at most 8,192 pixels per side. At 40 million pixels, a single RGBA buffer can use about 153 MiB at 8 bits per channel or 305 MiB at 16 bits per channel, before decoder allocations and Lambda runtime overhead. The 20-million-pixel limit stays in place pending a measured peak-memory and duration test on the deployed worker configuration.
 
-## IAM blocker and proposed integration
+The worker writes a private, source-bound result with a create-only PUT. A terminal invalid image produces a source-bound failure marker. Photo Operations checks the original ETag and version binding and signs private reads only for WebP results. Account promotes through the existing generation check only after Photo Operations verifies the result. The previous active photo remains visible while a replacement processes and after a failed attempt. Legacy and previously promoted photos remain readable.
 
-The web session denies S3 operations outside `profile-photos/*`. Direct original upload, resized-object checks and private resized-object delivery are therefore unavailable to the web tier. The session also denies API Gateway invocations outside its existing report request route. [Isolation policy](../.platform/aws-isolation/session-policy.json)
+Account checks automatically after upload and resumes from RDS on page refresh. Checks start after 1.5 seconds and back off to 10 seconds, up to 12 automatic attempts per polling run. Manual **Check again** remains available. The page sends only one status request at a time and the database generation prevents stale results from promoting across tabs. Closing Account pauses browser checks. Returning to Account resumes an unexpired attempt. A page reload during transfer can reconcile a PUT that reached S3. An interrupted transfer that never reached S3 requires the user to select the file again.
 
-For owner approval, use a dedicated photo API with exact upload, status and private-read routes. Keep direct Task 2 S3 access outside the web tier. The photo API role needs only original writes and resized reads under their respective prefixes. The resize role needs original reads and resized writes, including original version reads if the bucket emits versions. The server derives the owner and unique upload ID from the authenticated request and sends validated original bytes. The API must reject browser-supplied owner claims and S3 keys.
+## Owner release checks
 
-To complete promotion, persist one latest pending upload per account, with its upload ID, source ETag and status. Register the selection before staging the original so a slower upload cannot replace a later one. Keep the active photo visible until the server verifies the exact resized key and its source metadata, then promote only if the pending upload ID still matches. Removal must invalidate the pending upload. A failed resize or timeout should leave the active photo available and let the patient retry. The existing schema has no pending slot. Choose and approve the durable state location before introducing a schema change or an API backing store.
+- Verify the existing Photo Operations role can put and head originals and head resized objects, and retains its existing limited list access. Verify that its presigned PUT is accepted from the browser network under the current bucket policy and any source-network conditions. Verify that checksum-enabled HEAD works with the existing encryption and permissions. For SSE-KMS, AWS documents additional key permissions for checksum retrieval. Use the current grants and encryption settings. [S3 HeadObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html) · [S3 presigned URL restrictions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
+- Verify the current resize role retains original reads, version reads where applicable, and resized writes, and that the S3 event subscription uses the original prefix only. Keep object privacy, the three IAM-authorized routes, and the application signing keys as configured.
+- The browser sends a cross-origin PUT. Check the existing bucket CORS rules first and preserve every current rule. If the HTTPS application origin is uncovered, append this rule. Bucket CORS configuration requires owner authorization using the existing permissions. No exposed response headers are needed. [S3 CORS configuration](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ManageCorsUsing.html)
 
-## Local tests and deployment prerequisites
+```json
+{
+  "AllowedOrigins": ["https://dms-app.us-east-1.elasticbeanstalk.com"],
+  "AllowedMethods": ["PUT"],
+  "AllowedHeaders": [
+    "cache-control",
+    "content-type",
+    "if-none-match",
+    "x-amz-checksum-sha256",
+    "x-amz-meta-sha256",
+    "x-amz-meta-upload-size"
+  ],
+  "MaxAgeSeconds": 300
+}
+```
 
-Run `node --test aws/photo-resize.test.mjs` for the worker with mocked S3 and synthetic images processed by Sharp. It covers key scoping, source binding, size and pixel limits, duplicate deliveries, independent out-of-order outputs, and retryable S3 failures. It does not exercise Account promotion.
+If the existing policy, CORS permissions or supported browser traffic cannot satisfy the exact signed length and create-only PUT, pause rollout. The alternative for separate approval is an authenticated same-origin endpoint that enforces a streaming 5 MiB limit and uses the same exact presigned S3 PUT from the server. That keeps image bytes out of API Gateway and browser S3 CORS and preserves the existing web role's narrower scope. Confirm Beanstalk request limits and bucket access for that server path first.
 
-The existing function entry point is `index.handler`. The supplied source imports `sharp` and `@aws-sdk/client-s3` and has no bundled dependency manifest. Before packaging, confirm the deployed Node runtime, architecture, and Linux-compatible Sharp binaries or layer. Verify the existing ObjectCreated trigger is filtered to `task2/originals/` so resized writes do not invoke it. Verify bucket privacy, the approved API boundary and its effective permissions, and exercise promotion, removal during processing and two-account isolation with fictional images only after an approved rollout.
+## Rollout and rollback
 
+1. Confirm the recorded rollback versions and hashes of both current Lambda packages and the deployed `dms-notifications-ui-v1` Beanstalk version. Keep migration 0010 and the existing `notifications.dismissed_at` column. There is no migration or infrastructure creation for this release.
+2. On the retained Linux/amd64 runtime, load both extracted ZIPs, verify native Sharp and exercise the affected handlers. Build the updated standard Beanstalk ZIP with the retained font inputs, npm cache and RPMs. The standard artifact must retain the existing HTTPS hooks. [Offline packaging baseline](deployment/task-2-lambda-node26-packaging.md) · [Standard Beanstalk bundle](deployment/eb-standard.md)
+3. With separate approval, deploy the resize worker first, then Photo Operations. Confirm the older app's upload, processing check and private read still work. Verify the exact CORS rule and the signed PUT with synthetic accounts in the supported browsers before switching application traffic. Check an exact-size upload, modified length or checksum, a replay against the same key, and rejection of a browser origin outside the rule. Redact URLs and credentials from evidence.
+4. Deploy the new standard app version to the existing Beanstalk environment. Confirm refresh recovery, completion, removal and previous-photo retention using synthetic accounts. Leave report, notification and Cognito resources outside the release.
+5. For rollback, stop new direct uploads by returning to `dms-notifications-ui-v1`. If upload writes must stop immediately, set `TASK2_ASYNC_PHOTOS_ENABLED=false` and keep `TASK2_PHOTO_STATE_ENABLED=true` for committed and cleared pictures. Keep both new photo Lambdas through the 15-minute pending-upload window if possible so outstanding direct uploads can be reconciled. After the window, restore previous Lambda versions if needed. Keep the private read route, objects, signer configuration and migration 0010 so previously promoted pictures remain readable. Restore the previous CORS rules only if the owner added a release-specific rule.
+
+## Local artifacts and evidence
+
+The local Lambda candidates reuse the retained Node.js 26 Linux/amd64 dependency and lockfile bytes. Their source files, ZIP integrity and ELF architecture were checked. The retained SDK passed an offline presigning regression with synthetic credentials. Earlier Linux runtime evidence applies to the retained dependencies. The new candidate archives still need an extracted Linux handler run. The updated standard Beanstalk ZIP is pending an available offline Linux builder. [Candidate checksums and rollback inputs](../artifacts/aws/task2-profile-photo-5mib/package-manifest.json) · [Previous Lambda verification](../artifacts/aws/task2-s3-missing-candidates/deployment-manifest.json)

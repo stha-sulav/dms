@@ -1,13 +1,13 @@
 import "server-only";
 
 import sharp from "sharp";
-import { PROFILE_PHOTO_MAX_BYTES } from "../profile-photo";
+import { LEGACY_PROFILE_PHOTO_MAX_BYTES } from "../profile-photo";
 
 export async function normalizeProfilePhoto(file: FormDataEntryValue | null) {
   if (
     !(file instanceof File) ||
     file.size === 0 ||
-    file.size > PROFILE_PHOTO_MAX_BYTES
+    file.size > LEGACY_PROFILE_PHOTO_MAX_BYTES
   )
     return undefined;
 

@@ -21,7 +21,7 @@ FUNCTIONS = {
         "required-photo", [S3, PRESIGNER, "sharp"], [],
         ["assertions.mjs", "endpoint.mjs", "object-existence.mjs", "photo-image.mjs"],
     ),
-    "dms-photo-resize": ("required-photo", [S3, "sharp"], [], []),
+    "dms-photo-resize": ("required-photo", [S3, "sharp"], [], ["photo-image.mjs"]),
     "dms-report-export": ("deferred", [DDB, S3], ["pg"], []),
     "dms-report-failure": ("deferred", [DDB], [], []),
     "dms-report-read": (
@@ -89,6 +89,9 @@ def main():
                 f"{name}/index.mjs": f"{name}/index.mjs",
                 **{file: file for file in REPORT_FILES[name]},
             }
+        if name == "dms-photo-resize":
+            paths["index.mjs"] = None
+            handler = "index.handler"
         paths.update({f"task2-shared/{file}": f"task2-shared/{file}" for file in shared})
         if name in {"dms-report-read", "dms-photo-operations"}:
             paths["package.json"] = f"{name}/package.json"

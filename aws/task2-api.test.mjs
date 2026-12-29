@@ -9,7 +9,11 @@ import {
   signAssertion,
   verifyAssertion,
 } from "./task2-shared/assertions.mjs";
-import { photoKeys } from "./task2-shared/photo-image.mjs";
+import {
+  maxPhotoBytes,
+  photoFailureType,
+  photoKeys,
+} from "./task2-shared/photo-image.mjs";
 
 const pair = generateKeyPairSync("ed25519");
 const privateKeyPem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
@@ -104,6 +108,7 @@ for (const route of [
       ETag: `"${etag}"`,
       VersionId: version,
       ContentType: "image/jpeg",
+      ContentLength: 20,
       Metadata: { sha256: digest },
     },
     missing: 404,
@@ -125,7 +130,7 @@ for (const route of [
     input: photoInput,
     key: keys.resized,
     create: createPhotoOperationsHandler,
-    metadata: {},
+    metadata: { ContentType: "image/webp" },
     missing: 404,
     signs: true,
   },
@@ -236,6 +241,7 @@ test("photo staging is write-once and reconciles an ambiguous response by digest
           throw { $metadata: { httpStatusCode: 412 } };
         objects.set(input.Key, {
           ...input,
+          ContentLength: input.Body.length,
           ETag: `"${etag}"`,
           VersionId: "fixture-1",
         });
@@ -343,4 +349,130 @@ test("photo staging is write-once and reconciles an ambiguous response by digest
     key.resized,
   );
   assert.equal(objects.has(otherKey.original), false);
+});
+
+test("direct authorization binds the 5 MiB size, ownership, checksum, MIME and create-only precondition", async () => {
+  const authorizations = [];
+  const handler = createPhotoOperationsHandler(
+    {
+      signUpload(input, headers) {
+        authorizations.push(input);
+        const expected = [
+          "host",
+          "content-length",
+          ...Object.keys(headers),
+        ].sort();
+        const url = new URL(
+          `https://dms-app-storage.s3.us-east-1.amazonaws.com/${input.Key}`,
+        );
+        url.searchParams.set("X-Amz-SignedHeaders", expected.join(";"));
+        return url.href;
+      },
+    },
+    settings,
+  );
+  const input = {
+    ...photoInput,
+    sha256: digest,
+    contentLength: 5 * 1024 * 1024,
+  };
+  const request = (body, options) => event(routes.photoStage, body, options);
+  assert.equal((await handler(request(input))).statusCode, 200);
+  assert.deepEqual(authorizations[0], {
+    Bucket: bucket,
+    Key: keys.original,
+    ContentLength: 5 * 1024 * 1024,
+    ContentType: "image/jpeg",
+    IfNoneMatch: "*",
+    CacheControl: "private, no-store",
+    ChecksumSHA256: Buffer.from(digest, "hex").toString("base64"),
+    Metadata: { sha256: digest, "upload-size": String(maxPhotoBytes) },
+  });
+  for (const contentLength of [maxPhotoBytes + 1, 0, -1, 1.5, "10"])
+    assert.equal(
+      (await handler(request({ ...input, contentLength }))).statusCode,
+      413,
+    );
+  assert.equal(
+    (await handler(request({ ...input, bytesBase64: "YQ==" }))).statusCode,
+    400,
+  );
+  assert.equal(
+    (await handler(request({ ...input, owner: otherOwner }))).statusCode,
+    400,
+  );
+  const unsigned = request(input);
+  delete unsigned.headers["x-dms-assertion"];
+  assert.equal((await handler(unsigned)).statusCode, 403);
+  const denied = request(input);
+  delete denied.requestContext.authorizer;
+  assert.equal((await handler(denied)).statusCode, 403);
+  const tampered = request(input);
+  tampered.body = JSON.stringify({ ...input, contentLength: 1 });
+  assert.equal((await handler(tampered)).statusCode, 403);
+  assert.equal(
+    (await handler(request(input, { owner: otherOwner }))).statusCode,
+    200,
+  );
+  assert.equal(authorizations.length, 2);
+  assert.equal(
+    authorizations[1].Key,
+    photoKeys(otherOwner, uploadId, "jpg").original,
+  );
+});
+
+test("direct staging verifies the stored checksum and length before returning source metadata", async () => {
+  const input = { ...photoInput, sha256: digest };
+  const original = {
+    ETag: `"${etag}"`,
+    VersionId: version,
+    ContentType: "image/jpeg",
+    ContentLength: maxPhotoBytes,
+    Metadata: { sha256: digest, "upload-size": String(maxPhotoBytes) },
+  };
+  const output = {
+    ContentType: photoFailureType,
+    Metadata: { "source-etag": etag, "source-version": version },
+  };
+  let checksum = Buffer.from(digest, "hex").toString("base64");
+  const handler = createPhotoOperationsHandler(
+    {
+      head(request) {
+        if (request.Key === keys.resized) return output;
+        if (request.Key !== keys.original) throw s3Error(404);
+        if (!request.ChecksumMode) return original;
+        assert.equal(request.IfMatch, original.ETag);
+        assert.equal(request.ChecksumMode, "ENABLED");
+        return { ...original, ChecksumSHA256: checksum };
+      },
+      list: () => listing([keys.resized]),
+    },
+    settings,
+  );
+  const reconcile = () => handler(event(routes.photoStage, input));
+  assert.deepEqual(JSON.parse((await reconcile()).body), {
+    sourceETag: etag,
+    sourceVersion: version,
+  });
+  checksum = "wrong";
+  assert.equal((await reconcile()).statusCode, 409);
+  original.ContentLength++;
+  assert.equal((await reconcile()).statusCode, 409);
+  assert.equal(
+    (await handler(event(routes.photoStage, input, { owner: otherOwner })))
+      .statusCode,
+    404,
+  );
+  const check = await handler(
+    event(routes.photoCheck, {
+      ...photoInput,
+      sourceETag: etag,
+      sourceVersion: version,
+    }),
+  );
+  assert.deepEqual(JSON.parse(check.body), { state: "failed" });
+  assert.equal(
+    (await handler(event(routes.photoRead, photoInput))).statusCode,
+    404,
+  );
 });
