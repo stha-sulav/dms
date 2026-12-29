@@ -6,6 +6,7 @@ import {
   TooManyRequestsException,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { renderToReadableStream } from "react-dom/server";
+import AdministratorDashboardPage from "@/app/(dashboard)/admin/dashboard/page";
 import AdminUserDetailPage from "@/app/(dashboard)/admin/users/[id]/page";
 import AdminUsersPage from "@/app/(dashboard)/admin/users/page";
 import { startSession } from "@/features/auth/server/session";
@@ -26,7 +27,9 @@ import {
   refresh,
   requestHeaders,
   signJwt,
+  updateUserAttributes,
 } from "@/features/auth/server/session-test-setup.mjs";
+import { submitProfile } from "@/features/users/server/profile-actions";
 import { withAppRouter } from "@/shared/components/route-button-test-support";
 import { initialFilters } from "../admin-user-types";
 import {
@@ -90,7 +93,10 @@ async function signIn(role = "ADMIN", subject = actorSub) {
   }));
   getUser.mock.mockImplementation(async () => ({
     Username: "actor-username",
-    UserAttributes: [{ Name: "sub", Value: subject }],
+    UserAttributes: [
+      { Name: "sub", Value: subject },
+      { Name: "name", Value: applicationUser.fullName },
+    ],
   }));
   findUserByCognitoSub.mock.mockImplementation(async (sub) =>
     sub === subject ? { ...applicationUser, cognitoSub: subject } : undefined,
@@ -148,6 +154,87 @@ beforeEach(async () => {
 });
 
 afterEach(() => audit.mock.restore());
+
+test("Admin provisioning links follow the runtime flag on the directory and dashboard", async (t) => {
+  const previous = process.env.PROFESSIONAL_PROVISIONING_ENABLED;
+  t.after(() => {
+    if (previous === undefined)
+      delete process.env.PROFESSIONAL_PROVISIONING_ENABLED;
+    else process.env.PROFESSIONAL_PROVISIONING_ENABLED = previous;
+  });
+  await signIn();
+  adminGetUser.mock.mockImplementation(async () => ({
+    Username: "actor-username",
+    Enabled: true,
+    UserAttributes: [{ Name: "sub", Value: actorSub }],
+  }));
+
+  for (const enabled of [false, true, false]) {
+    process.env.PROFESSIONAL_PROVISIONING_ENABLED = String(enabled);
+    const [directory, dashboard] = await renderAdminNavigation();
+    if (enabled) {
+      assert.match(
+        directory,
+        /<h1[^>]*>User management<\/h1>[\s\S]*?<a[^>]*href="\/admin\/users\/new"[^>]*>[\s\S]*?Add User<\/a>[\s\S]*?Filter accounts/,
+      );
+      assert.match(
+        dashboard,
+        /<section aria-label="Administrator dashboard"[^>]*>[\s\S]*?<a[^>]*href="\/admin\/users\/new"[^>]*>[\s\S]*?Create professional account<\/a>[\s\S]*?<\/section>/,
+      );
+      for (const markup of [directory, dashboard])
+        assert.match(
+          markup,
+          /<a[^>]*href="\/admin\/users\/provisioning"[^>]*>Unresolved provisioning operations<\/a>/,
+        );
+    } else {
+      assertNoProvisioningLinks(directory, dashboard);
+    }
+  }
+});
+
+test("Admin provisioning links stay hidden for other roles and stale or disabled Admin sessions", async (t) => {
+  const previous = process.env.PROFESSIONAL_PROVISIONING_ENABLED;
+  t.after(() => {
+    if (previous === undefined)
+      delete process.env.PROFESSIONAL_PROVISIONING_ENABLED;
+    else process.env.PROFESSIONAL_PROVISIONING_ENABLED = previous;
+  });
+  process.env.PROFESSIONAL_PROVISIONING_ENABLED = "true";
+
+  await signIn("DOCTOR");
+  assertNoProvisioningLinks(...(await renderAdminNavigation()));
+
+  cookieJar.clear();
+  await signIn();
+  groups("DOCTOR");
+  assertNoProvisioningLinks(...(await renderAdminNavigation()));
+
+  groups("ADMIN");
+  adminGetUser.mock.mockImplementation(async () => ({
+    Username: "actor-username",
+    Enabled: false,
+    UserAttributes: [{ Name: "sub", Value: actorSub }],
+  }));
+  assertNoProvisioningLinks(...(await renderAdminNavigation()));
+});
+
+async function renderAdminNavigation() {
+  return Promise.all(
+    [
+      <AdminUsersPage key="directory" />,
+      <AdministratorDashboardPage key="dashboard" />,
+    ].map(async (page) => {
+      const stream = await renderToReadableStream(withAppRouter(page));
+      await stream.allReady;
+      return new Response(stream).text();
+    }),
+  );
+}
+
+function assertNoProvisioningLinks(...pages: string[]) {
+  for (const page of pages)
+    assert.doesNotMatch(page, /href="\/admin\/users\/(new|provisioning)"/);
+}
 
 for (const role of ["signed-out", "PATIENT", "DOCTOR", "NUTRITIONIST"]) {
   test(`${role} cannot read directory or account details`, async () => {
@@ -229,6 +316,71 @@ test("ADMIN sees Cognito-only accounts and joins profiles by subject even when e
     JSON.stringify(result),
     /canonical-one|c492308e|diabetes|weight/,
   );
+});
+
+test("Admin directory displays the name projected by an Account save", async (t) => {
+  process.env.COGNITO_PROFILE_ENABLED = "true";
+  t.after(() => {
+    delete process.env.COGNITO_PROFILE_ENABLED;
+    updateUserAttributes.mock.restore();
+  });
+  await signIn("PATIENT", firstSub);
+  let cognitoName = applicationUser.fullName;
+  let databaseName = applicationUser.fullName;
+  getUser.mock.mockImplementation(async () => ({
+    Username: "actor-username",
+    UserAttributes: [
+      { Name: "sub", Value: firstSub },
+      { Name: "name", Value: cognitoName },
+    ],
+  }));
+  updateUserAttributes.mock.mockImplementation(async ({ input }) => {
+    const [attribute] = input.UserAttributes ?? [];
+    assert.equal(attribute?.Name, "name");
+    assert.ok(attribute.Value);
+    cognitoName = attribute.Value;
+    return {};
+  });
+  queryUsers.mock.mockImplementation(async ({ text }, params) => {
+    if (/^(begin|commit|rollback|SET LOCAL )/.test(text)) return { rows: [] };
+    if (text.endsWith("for update")) {
+      assert.deepEqual(params, [applicationUser.id, firstSub]);
+      return { rows: [[databaseName]] };
+    }
+    if (text.startsWith('update "users"')) {
+      assert.deepEqual(params, [
+        cognitoName,
+        applicationUser.id,
+        firstSub,
+        databaseName,
+      ]);
+      databaseName = String(params?.[0]);
+      return { rows: [[applicationUser.id]] };
+    }
+    assert.match(text, /where .*cognito_sub.* in /i);
+    assert.deepEqual(params, [firstSub]);
+    return {
+      rows: [[firstSub, databaseName, true, true, applicationUser.id, null]],
+    };
+  });
+  const form = new FormData();
+  form.set("fullName", "Synchronized Directory Name");
+  assert.equal(
+    (await submitProfile(firstSub, { status: "idle" }, form)).status,
+    "saved",
+  );
+
+  await signIn();
+  listDirectoryUsers.mock.mockImplementation(async () => ({
+    Users: [cognitoUser()],
+  }));
+  const stream = await renderToReadableStream(
+    withAppRouter(<AdminUsersPage />),
+  );
+  await stream.allReady;
+  const markup = await new Response(stream).text();
+  assert.match(markup, /Synchronized Directory Name/);
+  assert.doesNotMatch(markup, /Established Patient Name|Cognito Name/);
 });
 
 test("profile failure remains distinct and search does not skip potential application names", async () => {
